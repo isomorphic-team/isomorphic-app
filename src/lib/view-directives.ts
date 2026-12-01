@@ -17,6 +17,27 @@
 // folder notes without a rename. Order matters — earlier names win. This is the
 // single source of truth; app/core/util.ts re-exports it so the browser tree and
 // the view engine can never disagree on what a folder note is.
+
+/**
+ * The view that shows a page its record: the pages linking to it that carry a check
+ * date, with what was expected and what happened. It filters on `check_at`, not on
+ * `type`, so a page typed Bet or ADR counts and a page that links without a date does not.
+ * A page whose date is only in `due` is not listed here, though `validate` reads it.
+ */
+export const RECORD_VIEW = [
+	'```okf-view',
+	'kind: backlinks',
+	'filter: { check_at: ">= 2000-01-01" }',
+	'as: table',
+	'columns: [title, expected, check_at, outcome]',
+	'sort: check_at',
+	'order: desc',
+	'```'
+].join('\n');
+
+/** A key that names a deadline: `due`, `*_due`, `*-due`, `*_due_date`, `*-due-date`. */
+export const DUE_KEY = /(^|[_-])due([_-]date)?$/i;
+
 export const FOLDER_NOTE_NAMES = ['index.md', 'README.md'];
 export const isFolderNoteName = (name: string): boolean => FOLDER_NOTE_NAMES.includes(name);
 
@@ -90,7 +111,7 @@ function isNumeric(s: string): boolean {
 }
 
 // A field value's date part: `2026-09-01` or the date of `2026-09-01T10:00Z`.
-function datePart(value: string): string | undefined {
+export function datePart(value: string): string | undefined {
 	const d = value.trim().slice(0, 10);
 	const rest = value.trim().slice(10);
 	if (rest !== '' && !rest.startsWith('T')) return undefined;

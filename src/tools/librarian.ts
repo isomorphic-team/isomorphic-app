@@ -63,46 +63,25 @@ import {
 import { isMediaPath, mediaTypeOf } from '../lib/media.ts';
 import { tryRenderViews, type ViewDeps } from '../lib/views.ts';
 import { isToolPagePath, planCustomTools } from '../lib/custom-tools.ts';
-import { isFolderNoteName } from '../lib/view-directives.ts';
-import {
-	filterDismissed,
-	parseReviewLedger,
-	renderFindings,
-	REVIEW_LEDGER_PATH,
-	importFindings,
-	type Finding
-} from '../lib/findings.ts';
-import {
-	folderNoteSuggestions,
-	inlinedConceptSuggestions,
-	typeFieldSuggestions,
-	ambiguousTitleSuggestions,
-	brokenLinkReport,
-	wikilinkPortabilityNote,
-	describeProbe,
-	MAX_FINDINGS_SHOWN
-} from '../lib/advisories.ts';
-import { computeTensions, tensionFindings, MAX_DUP_PAGES } from '../lib/consolidate.ts';
+import { openFindings, readImportLedgers, renderOpenFindings } from '../lib/open-findings.ts';
+import { brokenLinkReport, describeProbe } from '../lib/advisories.ts';
 import { scoreProbe } from '../lib/probe.ts';
 import { OKF_PAGE_STATUSES } from '../lib/page-patch.ts';
 import { elisionNote } from '../lib/search.ts';
-import { parseLedger } from '../lib/brain-import.ts';
 import { dedupeWrite, writeFingerprint, secondsSince } from '../lib/write-dedupe.ts';
 import { d1WriteLedger } from '../lib/write-dedupe-store.ts';
 import { detectionSection } from '../lib/policy-guard.ts';
 import { readCoverage } from '../lib/policy-store.ts';
-import {
-	isPolicyKey,
-	otherBrainIds,
-	queueReport,
-	clusterFindings,
-	readReconciledFindings,
-	staleNote,
-	type ReachableBrain
-} from '../lib/review-queue.ts';
+import { type ReachableBrain } from '../lib/review-queue.ts';
 import { brainLabel, type TenantOpts, type Role, type AccessibleBrain } from '../lib/orgs.ts';
 import { brainArg, fail, ok } from './shared.ts';
-import { checkPageWrite, planPageWrite, composeCreate, composeUpdate } from '../lib/page-write.ts';
+import {
+	addedText,
+	checkPageWrite,
+	planPageWrite,
+	composeCreate,
+	composeUpdate
+} from '../lib/page-write.ts';
 import {
 	commitOpts,
 	changelogWrite,
@@ -122,11 +101,16 @@ import { advanceBaseline, baselineStepText } from '../lib/policy-baseline.ts';
 import {
 	REVIEW_CHECKS,
 	resolveComparison,
+	againstIs,
+	orgChecksRefusal,
+	AGAINST_ORGANIZATION,
+	type OrgChecksNow,
 	unopenedNote,
 	type Comparison,
 	type ConsolidationStep,
 	contradictionCoverage,
 	readContradictionPass,
+	readContradictionPassAcross,
 	reviewCheckRefusal
 } from '../lib/review-checks.ts';
 import { toolAnnotations } from '../lib/tool-annotations.ts';
@@ -441,7 +425,7 @@ async function createPageWrite(
 	const { store, locator, config, author } = ctx;
 	const today = todayIso();
 	const composed = composeCreate(target, args, today);
-	if (!composed.ok) return fail(composed.error);
+	if (!composed.ok) return fail(composed.error, composed.reason);
 	// The snapshot refresh (which may touch the index) and the changelog read are
 	// independent, so they run together rather than back to back.
 	const [newContent, log] = await Promise.all([
@@ -453,7 +437,8 @@ async function createPageWrite(
 		path: target,
 		title: composed.title,
 		status: composed.status,
-		description: args.description
+		description: args.description,
+		expectation: { frontmatter: composed.frontmatter, added: [composed.body] }
 	});
 	const writes = [{ path: target, content: newContent }];
 	const entry = changelogWrite(config, log, today, rec.bullet);
@@ -474,7 +459,7 @@ async function updatePageWrite(
 	ctx: BrainContext,
 	base: Revision,
 	existing: { content: string; version: string },
-	args: Parameters<typeof composeUpdate>[2] & { path: string; sha?: string }
+	args: Parameters<typeof composeUpdate>[2] & { path: string; sha?: string; added?: string[] }
 ) {
 	const { store, locator, config, author } = ctx;
 	const { path, sha } = args;
@@ -485,7 +470,7 @@ async function updatePageWrite(
 	logPromise.catch(() => {});
 	const today = todayIso();
 	const composed = composeUpdate(path, existing.content, args, today, MAX_FIELD_KEYS_PER_PAGE);
-	if (!composed.ok) return fail(composed.error);
+	if (!composed.ok) return fail(composed.error, composed.reason);
 	const newContent = await withFreshSnapshots(ctx, path, composed.content);
 
 	const writes = [{ path, content: newContent }];
@@ -516,7 +501,8 @@ async function updatePageWrite(
 		label: composed.label,
 		statusChanged: composed.statusChanged,
 		retitledFrom: composed.retitledFrom,
-		notes
+		notes,
+		expectation: { frontmatter: composed.frontmatter, patch: args.fields, added: args.added }
 	});
 	const entry = changelogWrite(config, log, today, rec.bullet);
 	if (entry) writes.push(entry);
@@ -884,6 +870,8 @@ async function deleteFolderWrite(
 // same search as the default.
 export interface LibrarianDeps {
 	listBrains?: () => Promise<AccessibleBrain[]>;
+	// Runs a step of an organization's checks now. Absent without a model key.
+	orgChecksNow?: OrgChecksNow;
 }
 
 // Which brains a search runs over. The active brain always leads, so it wins the
@@ -951,7 +939,7 @@ export function registerLibrarianTools(
 		{
 			...toolAnnotations('Write a brain page', 'destructive'),
 			description:
-				'Create a new page, or change an existing one, at a content path you choose (folders are free-form). ONE PAGE = ONE CONCEPT: anything another page should be able to link to — a person, vendor, system, event series, project — gets its own file, never a section inside a bigger page. If you are about to write a heading per item, write a page per item instead. To change PART of a page use `edits` (exact find/replace; each anchor must match exactly once) or `append` (add to the end): both leave the rest of the page untouched, so you do not have to read it first and cannot destroy text you have not seen. To change METADATA rather than page text, use `fields` (set or remove any frontmatter key the brain tracks, e.g. done/owner/due) or the title/type/description/status arguments: those leave the body untouched. `content` REPLACES the entire body, so pass it only for a new page or a deliberate full rewrite, and read the page first (read_page) if you did not just write it. OKF lifecycle status is optional: absent means stable; set draft, stable, or deprecated only when the distinction should be explicit. On an existing page frontmatter is preserved and merged, the "updated" date is bumped, a retitle repoints inbound links, and passing none of content/edits/append changes only metadata. Every change is logged. Pass mode: "create" to require a new path (fails if it exists) or "update" to require an existing one. If this call FAILS WITHOUT A RESULT — a timeout, a 502 or any other gateway error, a dropped connection — its outcome is ambiguous and the write may still have landed. Retrying the IDENTICAL call is the safe move: a repeat with the same arguments within a few minutes is recognised as a retry and answered from the first attempt rather than applied twice. Change anything about the call and that no longer holds, so read the page before retrying a changed one: a repeated create fails if the first attempt landed, and a repeated append would duplicate the text.',
+				'Create a new page, or change an existing one, at a content path you choose (folders are free-form). ONE PAGE = ONE CONCEPT: anything another page should be able to link to — a person, vendor, system, event series, project — gets its own file, never a section inside a bigger page. If you are about to write a heading per item, write a page per item instead. To change PART of a page use `edits` (exact find/replace; each anchor must match exactly once, so keep it to a short phrase) or `append` (add to the end): both leave the rest of the page untouched, so you do not have to read it first and cannot destroy text you have not seen. To change METADATA rather than page text, use `fields` (set or remove any frontmatter key the brain tracks, e.g. done/owner/due) or the title/type/description/status arguments: those leave the body untouched. `content` REPLACES the entire body, so pass it only for a new page or a deliberate full rewrite, and read the page first (read_page) if you did not just write it. OKF lifecycle status is optional: absent means stable; set draft, stable, or deprecated only when the distinction should be explicit. On an existing page frontmatter is preserved and merged, the "updated" date is bumped, a retitle repoints inbound links, and passing none of content/edits/append changes only metadata. Every change is logged. Pass mode: "create" to require a new path (fails if it exists) or "update" to require an existing one. If this call FAILS WITHOUT A RESULT — a timeout, a 502 or any other gateway error, a dropped connection — its outcome is ambiguous and the write may still have landed. Retrying the IDENTICAL call is the safe move: a repeat with the same arguments within a few minutes is recognised as a retry and answered from the first attempt rather than applied twice. Change anything about the call and that no longer holds, so read the page before retrying a changed one: a repeated create fails if the first attempt landed, and a repeated append would duplicate the text.',
 			inputSchema: z.object({
 				brain: brainArg,
 				path: z
@@ -977,7 +965,7 @@ export function registerLibrarianTools(
 							find: z
 								.string()
 								.describe(
-									'Exact text to replace, copied verbatim from the page (whitespace included). Must occur exactly once, or the call fails and nothing is written; include surrounding lines to disambiguate.'
+									'Exact text to replace, copied verbatim from the page (whitespace included). Keep it SHORT: the smallest phrase that occurs exactly once, never a whole paragraph or table row, since every character must match. To insert, anchor on a short phrase next to the insertion point and repeat it in `replace` with the new text before or after it. If it occurs zero times or more than once the call fails and nothing is written; then add a few words to disambiguate.'
 								),
 							replace: z.string().describe('Text to put in its place (empty string deletes it).')
 						})
@@ -1033,7 +1021,7 @@ export function registerLibrarianTools(
 				const { store, locator, config } = ctx;
 				// Refusals that need no page are answered before a round trip is spent.
 				const checked = checkPageWrite(args, config);
-				if (!checked.ok) return fail(checked.error);
+				if (!checked.ok) return fail(checked.error, checked.reason);
 				const { target } = checked;
 
 				// Capture the commit base before reading authoritative content. If the
@@ -1042,7 +1030,7 @@ export function registerLibrarianTools(
 				const base = await writeBase(ctx);
 				const existing = await store.readFile(locator, target, base.id);
 				const plan = planPageWrite(args, target, existing, config);
-				if (!plan.ok) return fail(plan.error);
+				if (!plan.ok) return fail(plan.error, plan.reason);
 				if (plan.kind === 'create')
 					return createPageWrite(ctx, base, target, {
 						content,
@@ -1063,7 +1051,8 @@ export function registerLibrarianTools(
 					description,
 					status,
 					fields,
-					sha
+					sha,
+					added: addedText(args)
 				});
 			});
 		}
@@ -1357,7 +1346,7 @@ export function registerLibrarianTools(
 		{
 			...toolAnnotations('Check the brain for problems', 'read'),
 			description:
-				'`validate` checks a brain and reports what needs attention. Two kinds of result, deliberately separate. DEFECTS: broken links — markdown links to missing pages and [[wikilinks]] that match no page. Those have one right answer and cannot be silenced. FINDINGS: everything advisory, each carrying a `[key]` — pending import decisions, Open Knowledge Format structure notes (concepts written as sections inside a folder note instead of getting their own page, pages missing a `type:`, names two pages both answer to), and consolidation tensions (a page nothing links to, a folder note that lists none of its pages, two pages telling the same story). Nothing advisory blocks a save, and any finding can be answered or permanently silenced with `resolve` using its key, so a deliberate choice stops being re-reported. For brain admins it also lists sensitive data found in writes (pages and kinds, never the values). Run after big changes or restructures, or when asked to tidy a brain up.',
+				'`validate` checks a brain and reports what needs attention. It is also the way to see which commitments are due or coming due. Two kinds of result, deliberately separate. DEFECTS: broken links — markdown links to missing pages and [[wikilinks]] that match no page. Those have one right answer and cannot be silenced. FINDINGS: everything advisory, each carrying a `[key]` — pending import decisions, Open Knowledge Format structure notes (concepts written as sections inside a folder note instead of getting their own page, pages missing a `type:`, names two pages both answer to), consolidation tensions (a page nothing links to, a folder note that lists none of its pages, two pages telling the same story), commitments whose check date has passed with no `outcome` recorded, and Decision or Commitment pages that are still open by their own `status` or `state` with no check date. To say how long a listed page has been quiet, call view_activity with its path. The check date is `check_at`, or a dated `due` when there is no `check_at`; a condition in a follow-up key is not a date and is not tracked; ask the person for a date and set `check_at` if they want it tracked. The result starts with a block of what is due or coming due within the next week, or a line saying nothing is; the overdue and undated commitment findings are listed there, with their keys, not in the findings list. After that block, for editors and above, there may be one line offering a feature the brain does not use; it carries a `[feature-offer:...]` key and is dismissed with `resolve` like a finding. A second block lists dates in other deadline-named fields (a key ending in `_due`, `-due`, `_due_date` or `-due-date`, such as a next-step date), nearest first and at most forty lines. Its header says how to move or remove a date and to ask the person first. They are not findings and have no outcome. A date under any other field name is not read: say so when answering what is due. Nothing advisory blocks a save, and any finding can be answered or permanently silenced with `resolve` using its key, so a deliberate choice stops being re-reported. For brain admins it also lists sensitive data found in writes (pages and kinds, never the values). Run after big changes or restructures, when asked to tidy a brain up, or when asked what is due or overdue.',
 			inputSchema: z.object({ brain: brainArg })
 		},
 		async ({ brain }) => {
@@ -1370,6 +1359,8 @@ export function registerLibrarianTools(
 				index,
 				role,
 				actorUserId,
+				orgId,
+				orgRole,
 				policySecret,
 				consolidate,
 				openIndex
@@ -1382,43 +1373,6 @@ export function registerLibrarianTools(
 			const problemSections = brokenLinkReport(resolved.broken, resolved.pages);
 			const problemCount = resolved.broken.length;
 			const pageCount = resolved.pages.length;
-
-			// Pending import decisions: the last sync's unanswered questions, persisted
-			// per source in its ledger (.isomorphic/imports/<source>.json). Validate is
-			// the "anything need attention?" surface; deciding happens via `resolve`,
-			// and a decision stays listed here until someone answers it.
-			const pendingSections: string[] = [];
-			const importFindingsList: Finding[] = [];
-			try {
-				const rev = await store.getRevision(locator, config.defaultBranch);
-				// listTree defaults to .md — ledgers are .json.
-				const tree = await store.listTree(locator, rev, { extension: '.json' });
-				const ledgers = tree.filter((e) => /^\.isomorphic\/imports\/[^/]+\.json$/.test(e.path));
-				for (const entry of ledgers) {
-					const source = entry.path
-						.split('/')
-						.pop()!
-						.replace(/\.json$/, '');
-					const file = await store.readFile(locator, entry.path);
-					let ledger;
-					try {
-						ledger = parseLedger(file?.content ?? null);
-					} catch {
-						pendingSections.push(
-							`Import ledger for "${source}" is corrupt (${entry.path}) — fix it before the next sync.`
-						);
-						continue;
-					}
-					if (!ledger.pending.length) continue;
-					importFindingsList.push(...importFindings(source, ledger.pending));
-					pendingSections.push(
-						`${ledger.pending.length} import decision(s) pending for "${source}".`
-					);
-				}
-			} catch {
-				// Surfacing pending questions is best-effort; link validation stands alone.
-			}
-			const pendingText = pendingSections.length ? `\n\n${pendingSections.join('\n\n')}` : '';
 
 			// Custom tools: report tool pages (under tools/) that can't register — a
 			// malformed ```tool block, an unknown op, a duplicate name — so an author
@@ -1444,103 +1398,32 @@ export function registerLibrarianTools(
 				? `\n\n${toolNotes.length} custom tool page(s) won't register — fix them, then reconnect:\n${toolNotes.join('\n')}`
 				: '';
 
-			// Folders whose overview page isn't named index.md, so the app can't open
-			// them from the folder. Advisory, not a problem, and pure over the index's
-			// page list (no extra fetch).
-			const folderNotes = folderNoteSuggestions(resolved.pages);
-
-			// OKF structure advisories: concepts inlined into a folder note instead of
-			// getting their own file, and pages missing the `type:` the format requires.
-			// Soft and best-effort — a failure here must never take link validation with it.
+			// Advisory only, and best-effort: a failure here never takes link validation with it.
 			let findingsText = '';
+			let comingDueText = '';
 			let openPolicy: number | null = null;
+			// Read first and apart: it catches its own errors, so a failure below cannot drop its lines.
+			const imports = await readImportLedgers(store, locator, config);
+			const pendingText = imports.notes.length ? `\n\n${imports.notes.join('\n\n')}` : '';
 			try {
-				const notePaths = resolved.pages
-					.filter((p) => isFolderNoteName(p.path.slice(p.path.lastIndexOf('/') + 1)))
-					.map((p) => p.path);
-				const noteContents = await index.pageContents(notePaths);
-				const fieldsByPath = await index.allFields();
-				const conceptPages = resolved.pages.filter(
-					(p) =>
-						!isFolderNoteName(p.path.slice(p.path.lastIndexOf('/') + 1)) &&
-						!isToolMaintained(p.path, config)
-				);
-
-				// Consolidation tensions need page BODIES only for near-duplicate
-				// detection, and loading a whole brain's content is the one expensive
-				// thing here — so above the cap that check is skipped rather than run.
-				const contents =
-					resolved.pages.length <= MAX_DUP_PAGES
-						? await index.pageContents(resolved.pages.map((p) => p.path))
-						: undefined;
-
-				// Stored findings. An unreadable queue costs this block, not the report.
-				let queued: { open: Finding[]; stale: Finding[] } = { open: [], stale: [] };
-				const rows = await readReconciledFindings({
-					db,
+				const open = await openFindings({
 					store,
-					repo: locator,
-					defaultBranch: config.defaultBranch,
+					locator,
+					config,
+					db,
 					brainId,
-					secret: policySecret
-				}).catch(() => []);
-				if (rows.length) {
-					queued = queueReport(
-						rows,
-						await index.pageShas(),
-						{ role, userId: actorUserId },
-						await reachableBrains(otherBrainIds(rows), deps, openIndex)
-					);
-				}
-
-				const all: Finding[] = [
-					...importFindingsList,
-					...queued.open,
-					...inlinedConceptSuggestions(
-						[...noteContents].map(([path, content]) => ({ path, content })),
-						resolved.pages
-					),
-					...typeFieldSuggestions(conceptPages, fieldsByPath),
-					...ambiguousTitleSuggestions(resolved.pages),
-					...wikilinkPortabilityNote(resolved.edges),
-					...folderNotes,
-					...tensionFindings(
-						computeTensions({
-							pages: resolved.pages,
-							edges: resolved.edges,
-							contents,
-							toolMaintained: (p) => isToolMaintained(p, config),
-							fields: fieldsByPath,
-							identityFields: config.identityFields,
-							isContent: (p) => isContentPath(p, config)
-						})
-					)
-				];
-
-				// Everything already decided about is dropped here. A best-effort read:
-				// a corrupt or unreadable ledger must not cost the caller their report,
-				// it just means nothing is filtered this run.
-				let kept = all;
-				let keptStale = queued.stale;
-				try {
-					const raw = await store.readFile(locator, REVIEW_LEDGER_PATH);
-					const ledger = parseReviewLedger(raw?.content ?? null);
-					kept = filterDismissed(all, ledger);
-					keptStale = filterDismissed(queued.stale, ledger);
-				} catch {
-					// An unparseable ledger filters nothing rather than failing the read.
-				}
-
-				if (kept.length) {
-					const { text } = renderFindings(clusterFindings(kept), MAX_FINDINGS_SHOWN);
-					const silenced = all.length - kept.length;
-					const note = silenced ? ` ${silenced} previously dismissed and not shown.` : '';
-					findingsText =
-						`\n\n${kept.length} finding(s) need a decision — advisory, nothing here is broken,` +
-						` and each can be answered or silenced with resolve.${note}\n${text}`;
-				}
-				findingsText += staleNote(keptStale.length);
-				openPolicy = kept.filter((f) => isPolicyKey(f.key)).length;
+					index,
+					graph: resolved,
+					role,
+					actorUserId,
+					orgId,
+					orgRole,
+					policySecret,
+					imports,
+					reachable: (ids) => reachableBrains(ids, deps, openIndex)
+				});
+				({ findingsText, comingDueText } = renderOpenFindings(open));
+				openPolicy = open.openPolicy;
 			} catch {
 				// Advisory only; link validation stands alone.
 			}
@@ -1557,13 +1440,14 @@ export function registerLibrarianTools(
 				policyText += contradictionCoverage(
 					role,
 					!!consolidate,
-					consolidate ? await readContradictionPass(db, brainId) : null
+					consolidate ? await readContradictionPass(db, brainId) : null,
+					consolidate ? await readContradictionPassAcross(db, brainId) : null
 				);
 			} catch {
 				// Advisory only; link validation stands alone.
 			}
 
-			const extras = `${truncationNote(truncated)}${pendingText}${toolText}${findingsText}${policyText}`;
+			const extras = `${truncationNote(truncated)}${comingDueText}${pendingText}${toolText}${findingsText}${policyText}`;
 			if (problemCount === 0) {
 				return ok(`Checked ${pageCount} page(s) — no broken links.${extras}`);
 			}
@@ -1583,7 +1467,7 @@ export function registerLibrarianTools(
 		{
 			...toolAnnotations('Run a deep review pass over a brain', 'destructive'),
 			description:
-				'review_brain runs one of a brain\'s deep review passes over everything already in it, one budgeted step per call: repeat the call until the reply says finished, and progress is saved between calls. check "sensitive-data" scans every text file in the repository for credentials, card numbers and health identifiers, with no model; it records kinds and locations, never values, and replaces the previous scan. check "contradictions" has a model compare related pages and records where they disagree about the same fact, each with quotes from both pages and a proposed fix or a note that a person must decide; it is an enterprise feature that spends model credits within the organization\'s monthly cap, and a later pass checks only pairs where a page changed since it was last checked, and a page whose status is deprecated is left out. With `against`, "contradictions" compares this brain with another brain in the same organization instead, or with every other one when `against` is "all": only pairs with one page in this brain and one in another are checked, so it finds a fact stated in one brain and restated differently in another, and the findings land in this brain\'s report, each shown only to people who can also open the other brain. Neither changes anything in the repository: results are review findings, listed with keys by the brain\'s report. Needs admin on the brain.',
+				'review_brain runs one of a brain\'s deep review passes over everything already in it, one budgeted step per call: repeat the call until the reply says finished, and progress is saved between calls. check "sensitive-data" scans every text file in the repository for credentials, card numbers and health identifiers, with no model; it records kinds and locations, never values, and replaces the previous scan. check "contradictions" has a model compare related pages and records where they disagree about the same fact, each with quotes from both pages and a proposed fix or a note that a person must decide; it is an enterprise feature that spends model credits within the organization\'s monthly cap, and a later pass checks only pairs where a page changed since it was last checked, and a page whose status is deprecated is left out. With `against`, "contradictions" compares this brain with another brain in the same organization instead, or with every other one when `against` is "all": only pairs with one page in this brain and one in another are checked, so it finds a fact stated in one brain and restated differently in another, and each finding lands in both brains\' reports, shown only to people who can open both brains; dismissing it in one dismisses it in the other. A pair of pages in two brains is checked once however it is reached: from either brain, against one brain or "all", or by the organization\'s scheduled checks. With `against` "organization", it runs those scheduled checks now instead of waiting for them: every brain that takes part (configure_brain with org_checks), each against the others, whoever can open them; that needs admin of the organization. Neither changes anything in the repository: results are review findings, listed with keys by the brain\'s report. Needs admin on the brain.',
 			inputSchema: z.object({
 				brain: brainArg,
 				fresh: z
@@ -1596,7 +1480,7 @@ export function registerLibrarianTools(
 					.string()
 					.optional()
 					.describe(
-						'For "contradictions": what to compare this brain against. A brain\'s handle or name compares it with that one brain, which must be in the same organization and one you can open. "all" compares it with every other brain in its organization that you can open, in one pass. Pass the same value again on every call that continues the pass.'
+						'For "contradictions": what to compare this brain against. A brain\'s handle or name compares it with that one brain, which must be in the same organization and one you can open. "all" compares it with every other brain in its organization that you can open, in one pass. "organization" runs the organization\'s scheduled checks now, over every brain that takes part in them. Pass the same value again on every call that continues the pass.'
 					),
 				check: z
 					.enum(REVIEW_CHECKS)
@@ -1606,6 +1490,20 @@ export function registerLibrarianTools(
 			})
 		},
 		async ({ brain, check, fresh, against }) => {
+			if (againstIs(against, AGAINST_ORGANIZATION)) {
+				const run = deps?.orgChecksNow;
+				const refusal = orgChecksRefusal(check, fresh, !!run);
+				if (refusal || !run) return fail(refusal ?? 'Nothing was run.');
+				// The organization's own checks read brains the caller may not open, so the
+				// gate is the organization role and the brain only names the organization.
+				const org = await getContext({ requiresOrg: 'admin', brain });
+				if (!org.orgId) return fail('This brain belongs to no organization. Nothing was run.');
+				const step = await run(org.orgId);
+				return {
+					content: [{ type: 'text' as const, text: step.text }],
+					structuredContent: step.wire
+				};
+			}
 			let compared: { comparison: Comparison; unopened: string[] } | undefined;
 			if (against) {
 				const resolved = await resolveComparison(

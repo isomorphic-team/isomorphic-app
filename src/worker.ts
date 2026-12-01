@@ -38,6 +38,12 @@ import { serveMcp, serverOptions } from './lib/mcp-serve.ts';
 import type { IdentityWire, OrgMembershipWire } from './lib/tool-payloads.ts';
 import type { ConsolidationStep } from './lib/review-checks.ts';
 import { consolidationWire, runConsolidationStep } from '../ee/review/consolidation.ts';
+import {
+	runOrgChecksNow,
+	runOrgPass,
+	type OrgPassDeps,
+	type OrgPassReport
+} from '../ee/review/org-pass.ts';
 import { z } from 'zod';
 import type { OAuthHelpers } from '@cloudflare/workers-oauth-provider';
 import { installationOctokit, tokenOctokit, staticAuth, type AppCreds } from './lib/github.ts';
@@ -73,6 +79,8 @@ import {
 	getAppUser,
 	assertRole,
 	listAccessibleBrains,
+	listStoredBrainsInOrg,
+	type StoredBrain,
 	linkedUserIds,
 	listAccessibleOrgs,
 	listOrgMemberships,
@@ -106,7 +114,9 @@ import { WEB_APP_HEADERS, signInRedirect, webShell } from './lib/web-shell.ts';
 import { registerLibrarianTools } from './tools/librarian.ts';
 import { registerImportTools } from './tools/importer.ts';
 import { registerBrainApp } from './tools/apps.ts';
-import { composeInstructions, SERVER_INSTRUCTIONS } from './lib/server-instructions.ts';
+import { pastDueLine } from './lib/open-findings.ts';
+import { todayIso } from './lib/wiki.ts';
+import { assembleHandshake, SERVER_INSTRUCTIONS } from './lib/server-instructions.ts';
 import { registerCoreTools } from './tools/core.ts';
 import { registerMediaTools } from './tools/media.ts';
 import { registerMemberTools } from './tools/members.ts';
@@ -118,9 +128,12 @@ import { registerFeedbackTools } from './tools/feedback.ts';
 import { registerAnalyticsTools } from './tools/analytics.ts';
 import { recordUsage } from './lib/usage-store.ts';
 import { dayKey, countedCall } from './lib/usage.ts';
+import type { FailureReason } from './lib/failure-reason.ts';
 import { loadCustomToolDefs, registerCustomTools, type CustomToolLoad } from './tools/custom.ts';
 import { resolveInstallationOrg, connectCustomerOrg } from './lib/org-connect.ts';
 import { loadBrainConfig, type BrainConfig } from './lib/brain-config.ts';
+import { FEATURES, hasFeature, listEntitledOrgs } from './lib/entitlements.ts';
+import { countOrgChecks } from './lib/org-pass.ts';
 import {
 	ASSET_ROUTE_PREFIX,
 	assetLinkKey,
@@ -316,6 +329,82 @@ function consolidationFor(
 		});
 		return { text, wire: { consolidation: state && consolidationWire(state) } };
 	};
+}
+
+// One run of the scheduled organization pass (ee/review/org-pass.ts), or undefined when
+// the deployment holds no model key. It covers the organizations with the enterprise
+// entitlement, opening each brain by its storage binding, with no person behind it.
+const hasModelKey = (env: Env) =>
+	!!(env.ANTHROPIC_API_KEY?.trim() || env.OPENROUTER_API_KEY?.trim());
+
+// Whether an organization's scheduled checks run: how many of its brains take part and
+// whether the organization and the deployment have what the pass needs. Every brain's
+// config is read, including brains the asker cannot open, and only the count leaves.
+async function orgChecksStatus(env: Env, orgId: string, self: { brainId: string; on: boolean }) {
+	const db = env.PLATFORM_DB;
+	const [counts, entitled] = await Promise.all([
+		countOrgChecks(await listStoredBrainsInOrg(db, orgId), self, async (row) => {
+			const { store } = await openStorage(env, row);
+			return (await loadBrainConfig(store, { owner: row.repo_owner, repo: row.repo_name }))
+				.orgChecks;
+		}),
+		hasFeature(db, orgId, FEATURES.enterprise)
+	]);
+	return { ...counts, entitled, modelKey: hasModelKey(env) };
+}
+
+// How the organization pass reaches this deployment's brains and its model gateway, or
+// nothing without a model key.
+function orgPassDeps(env: Env): Omit<OrgPassDeps<StoredBrain>, 'orgs'> | undefined {
+	const anthropicKey = env.ANTHROPIC_API_KEY?.trim() || undefined;
+	const openRouterKey = env.OPENROUTER_API_KEY?.trim() || undefined;
+	if (!hasModelKey(env)) return undefined;
+	const db = env.PLATFORM_DB;
+	return {
+		db,
+		listBrains: (orgId) => listStoredBrainsInOrg(db, orgId),
+		open: async (row) => {
+			const { store } = await openStorage(env, row);
+			const repo = { owner: row.repo_owner, repo: row.repo_name };
+			return {
+				brainId: row.brain_id,
+				handle: row.handle || row.brain_id,
+				index: indexFor(env)(row.brain_id),
+				store,
+				repo,
+				config: await loadBrainConfig(store, repo)
+			};
+		},
+		advance: async (orgId, home, against) => {
+			const step = await runConsolidationStep({
+				db,
+				index: home.index,
+				brainId: home.brainId,
+				orgId,
+				config: home.config,
+				store: home.store,
+				repo: home.repo,
+				anthropicKey,
+				openRouterKey,
+				against
+			});
+			// A step that ran always has a state; one the gateway refused says why.
+			return step.refused || !step.state ? { refused: step.refused ?? 'no-key' } : step.state;
+		}
+	};
+}
+
+// The scheduled run over every organization with the entitlement.
+async function orgPass(env: Env, now = Date.now()): Promise<OrgPassReport | undefined> {
+	const deps = orgPassDeps(env);
+	return (
+		deps &&
+		runOrgPass({
+			...deps,
+			now,
+			orgs: await listEntitledOrgs(deps.db, FEATURES.enterprise, now)
+		})
+	);
 }
 
 function assetKeyFor(env: Env): Promise<CryptoKey> | undefined {
@@ -520,6 +609,10 @@ interface TenantContext {
 // static instructions.
 const HANDSHAKE_LOOKUP_MS = 1_500;
 
+// How long the handshake waits for the past-due line. Shorter than the lookup above, so a
+// slow index drops only that line and the brain list still answers.
+const HANDSHAKE_DUE_MS = 900;
+
 // Per-request MCP session. The transport is stateless (a fresh server + transport
 // per POST, response on the same request). This carries the request env, the
 // decrypted OAuth token props (identity), and the ExecutionContext, and holds all
@@ -650,7 +743,7 @@ class McpSession {
 	// Records nothing without BOTH a product identity and a resolved org, so the
 	// single-tenant paths and calls that failed before resolution write no
 	// rows rather than writing anonymous ones.
-	private recordCall(tool: string, ok: boolean): void {
+	private recordCall(tool: string, ok: boolean, reason?: FailureReason): void {
 		if (!this.usageEnabled()) return;
 		const userId = this.props?.user_id;
 		const scope = this._resolvedScope;
@@ -662,7 +755,8 @@ class McpSession {
 				brainId: scope.brainId,
 				userId,
 				tool,
-				ok
+				ok,
+				reason
 			}).catch(() => {})
 		);
 	}
@@ -1019,7 +1113,7 @@ class McpSession {
 				before: () => {
 					this._resolvedScope = undefined;
 				},
-				after: (ok) => this.recordCall(name, ok)
+				after: (ok, reason) => this.recordCall(name, ok, reason)
 			})
 		);
 	}
@@ -1031,16 +1125,27 @@ class McpSession {
 	// request a user cannot retry past, so a slow or failed lookup answers with the
 	// static text rather than holding the connection open.
 	async handshakeInstructions(): Promise<string> {
-		const lookup = (async () => {
-			const [brains] = await Promise.all([
-				this.listAccessibleBrainsForCaller(),
-				this.loadActiveBrain()
-			]);
-			return composeInstructions(brains, this.activeBrainId);
-		})();
+		const lookup = assembleHandshake({
+			brains: () => this.listAccessibleBrainsForCaller(),
+			loadActive: async () => {
+				await this.loadActiveBrain();
+				return this.activeBrainId;
+			},
+			dueLine: () => this.activeBrainDueLine(),
+			dueMs: HANDSHAKE_DUE_MS,
+			onDueError: (err) =>
+				console.warn(`[instructions] due: ${err instanceof Error ? err.message : String(err)}`)
+		});
 		return withFallback(lookup, HANDSHAKE_LOOKUP_MS, SERVER_INSTRUCTIONS, (err) =>
 			console.warn(`[instructions] ${err instanceof Error ? err.message : String(err)}`)
 		);
+	}
+
+	// The handshake's past-due line for the active brain: empty unless the brain's index is
+	// current for its branch tip, so it never starts an index pass.
+	private async activeBrainDueLine(): Promise<string> {
+		const ctx = await this.tenantContext();
+		return pastDueLine({ ...ctx, today: todayIso() });
 	}
 
 	buildServer(instructions: string = SERVER_INSTRUCTIONS): McpServer {
@@ -1155,8 +1260,10 @@ class McpSession {
 		// reach (scope: "all"). It is the SAME dep the brain tools take below, deliberately:
 		// the accessible set is one question with one answer, and a second way of computing
 		// it would eventually disagree with the switcher about which brains exist.
+		const orgChecks = orgPassDeps(this.env);
 		registerLibrarianTools(server, (opts) => this.tenantContext(opts), {
-			listBrains: () => this.listAccessibleBrainsForCaller()
+			listBrains: () => this.listAccessibleBrainsForCaller(),
+			orgChecksNow: orgChecks && ((orgId) => runOrgChecksNow(orgChecks, orgId))
 		});
 
 		// ---------- bulk import (derived-views PRD Phase 3) ----------
@@ -1298,7 +1405,8 @@ class McpSession {
 				}
 				return githubClientFor(this.env, credential);
 			},
-			drive: driveAccess(this.env)
+			drive: driveAccess(this.env),
+			orgChecksStatus: (orgId, self) => orgChecksStatus(this.env, orgId, self)
 		});
 
 		// ---------- user-defined tools (brain-tools) ----------
@@ -1820,5 +1928,12 @@ export default {
 			return new Response('Unauthorized', { status: 401 });
 		}
 		return mcpApiHandler.fetch(request, env, ctx);
+	},
+
+	// The cron trigger (`triggers.crons` in the wrangler template): one run of the
+	// scheduled organization pass. The log line carries counts and brain ids, no content.
+	async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+		const report = await orgPass(env);
+		if (report?.steps) console.log(JSON.stringify({ orgPass: report }));
 	}
 } satisfies ExportedHandler<Env>;

@@ -42,7 +42,10 @@ Licensed under `ee/LICENSE`, not the AGPL. Placement rule and history:
   checked pair is remembered in `brain_pass_items` with a fingerprint of both pages' blob shas
   and the check's own version (prompts, gates, models), so a later pass skips a pair whose
   fingerprint is unchanged and keeps its findings as they were; `fresh` starts a pass that
-  ignores the memory. A page with a
+  ignores the memory. A pair that is checked again keeps only that check's findings: the
+  queue's other rows for the pair, in both brains for a pair between two, are deleted
+  (`replacePairFindings`, by `conflictPairPrefix` through `pairQueues`). A finding's
+  explanation names the pages as its quotes do, never "page A" (`namePages`). A page with a
   high-severity detection never reaches the gateway. A page whose `status` field is
   `deprecated` (`isDeprecated`) is left out and counted in the reply: an old copy is expected
   to disagree with what replaced it. With an OpenRouter key, Jev screens each
@@ -56,10 +59,34 @@ Licensed under `ee/LICENSE`, not the AGPL. Placement rule and history:
   passed into the brains to compare. Every brain's pages go in one list (`comparablePages`,
   `pageTexts`), another brain's as an `otherPage` carrying its brain and its path there, and `planStep` pairs a page of the first
   brain only with pages of the others that hold every word of its title, and the reverse.
-  Two other brains are never paired. Run state and pair memory are per scope (kind
-  `consolidation:<brain id>` or `consolidation:all`), each pass row and remembered pair names
-  the other brain it is about in `other_brain_id`, all brains together stay under
-  `MAX_DUP_PAGES`, and a finding carries no patch. The other brain's pages go to the model under the first brain's
+  Two other brains are never paired. Run state is per scope (kind
+  `consolidation:<brain id>` or `consolidation:all`). Pair memory is per pair, shared by
+  every scope and both brains (`acrossMemory`, kind `ACROSS_KIND`, held under the brain
+  whose id sorts first with the second in `other_brain_id`, read from either side by
+  `readPassItems`), so one check of a pair stands for both. A finding carries no patch
+  and is written to both queues (`triageFindings` returns the copy with the finding, each row holding the other's key in
+  `linked_key`); `resolve` closes or reopens the copy (`answerLinkedFindings`) once its
+  ledger write has landed, not while it waits in a pull request (`linkedAnswers`), and
+  `readFindings` leaves out a row closed from the other side. All brains together stay
+  under `MAX_DUP_PAGES`. The other brain's pages go to the model under the first brain's
   organization's entitlement and cap, which is why both must be in that organization.
+- **The scheduled organization pass** (`runOrgPass`, `ee/review/org-pass.ts`; what it covers
+  and in what order is pure, `src/lib/org-pass.ts`) is the Worker's `scheduled` handler, on
+  the cron in `wrangler.template.jsonc`. For each entitled organization (`listEntitledOrgs`)
+  it opens every brain by its storage binding (`listStoredBrainsInOrg`), keeps those whose
+  config has `orgChecks` (`"charter": {"orgChecks": true}`, parsed by `parseOrgChecks`, off
+  unless exactly `true`), and advances each one's `AGAINST_ALL` pass against the others. It
+  runs as the organization: no person's access decides what it reads, no actor is recorded,
+  and a brain that does not take part has only its config read. Visibility plays no part;
+  the opt-in is the brain admin's. One run takes `ORG_PASS_STEPS_PER_RUN` steps, a finished
+  pass stands for `ORG_PASS_EVERY_MS`, and a stopped pass ends its organization's run.
+  A pair one brain's pass checked is not checked again from the other. `review_brain` with
+  `against: "organization"` runs one step of it for one organization when its admin asks
+  (`runOrgChecksNow`, a finished pass standing for `ORG_PASS_NOW_STANDS_MS`);
+  `orgPassNowText` replies with no brain's name and with counts over every brain's current
+  pass (`orgPassTotals`: the brains stepped, those under way, those whose finished pass
+  still stands), since one call steps one brain. A step the gateway refuses (no
+  entitlement, the cap) is a stopped step with that reason, whatever the brain's row says. The run logs counts and brain
+  ids, never content.
 - **No outside contributions**, and no customer names here either: the public-repo hygiene rules
   apply to `ee/` exactly as to the core.

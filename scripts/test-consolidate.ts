@@ -15,7 +15,18 @@ import {
 	type Tension,
 	type TensionInput
 } from '../src/lib/consolidate.ts';
-import { parseIdentityFields } from '../src/lib/brain-config.ts';
+import { parseIdentityFields, parseOrgChecks, withOrgChecks } from '../src/lib/brain-config.ts';
+import {
+	ORG_PASS_EVERY_MS,
+	orgPassBrains,
+	countOrgChecks,
+	orgChecksStatusText,
+	type OrgChecksStatus,
+	orgPassDue,
+	orgPassOrder,
+	orgPassTotals,
+	orgPassStart
+} from '../src/lib/org-pass.ts';
 import {
 	parseReviewLedger,
 	serializeReviewLedger,
@@ -46,6 +57,7 @@ import {
 	otherPageRef,
 	readFactLabels,
 	valuesOnPages,
+	linkedAnswers,
 	type QueueFinding
 } from '../src/lib/review-queue.ts';
 import { localD1 } from '../src/local/d1-sqlite.ts';
@@ -59,7 +71,9 @@ import {
 	unopenedNote,
 	type ComparedBrain,
 	contradictionCoverage,
-	reviewCheckRefusal
+	reviewCheckRefusal,
+	orgChecksRefusal,
+	againstIs
 } from '../src/lib/review-checks.ts';
 import { checker } from './check.ts';
 
@@ -494,6 +508,232 @@ const of = (ts: Tension[], kind: string) => ts.filter((t) => t.kind === kind);
 		'config: no declaration is email alone',
 		JSON.stringify(parseIdentityFields({})) === JSON.stringify(['email'])
 	);
+
+	check(
+		'config: a brain takes part in organization checks only when its charter says true',
+		parseOrgChecks({ charter: { orgChecks: true } }) &&
+			!parseOrgChecks({}) &&
+			!parseOrgChecks({ charter: {} }) &&
+			!parseOrgChecks({ charter: { orgChecks: 'true' } }) &&
+			!parseOrgChecks({ charter: { orgChecks: 1 } })
+	);
+	const existing = JSON.stringify({ paths: { 'docs/': 'content' }, charter: { owns: ['rates'] } });
+	const on = withOrgChecks(existing, true);
+	check(
+		'config: opting in sets the one field and keeps the rest of the file',
+		'content' in on &&
+			JSON.stringify(JSON.parse(on.content)) ===
+				JSON.stringify({
+					paths: { 'docs/': 'content' },
+					charter: { owns: ['rates'], orgChecks: true }
+				}) &&
+			on.content.endsWith('\n')
+	);
+	const fromNothing = withOrgChecks(null, true);
+	check(
+		'config: a brain with no config file gets one holding only the charter',
+		'content' in fromNothing &&
+			JSON.stringify(JSON.parse(fromNothing.content)) ===
+				JSON.stringify({ charter: { orgChecks: true } })
+	);
+	check(
+		'config: asking for what the file already says changes nothing',
+		'unchanged' in withOrgChecks(null, false) &&
+			'unchanged' in withOrgChecks('content' in on ? on.content : '', true)
+	);
+	const off = withOrgChecks('content' in on ? on.content : '', false);
+	check(
+		'config: opting out writes false',
+		'content' in off && JSON.parse(off.content).charter.orgChecks === false
+	);
+	check(
+		'config: a file that is not a JSON object is left alone',
+		'problem' in withOrgChecks('{ not json', true) && 'problem' in withOrgChecks('[]', true)
+	);
+}
+
+// ---------- the scheduled organization pass: which brains, and which next ----------
+{
+	const brain = (brainId: string, orgChecks = true) => ({ brainId, config: { orgChecks } });
+	const picked = orgPassBrains([brain('c'), brain('a'), brain('b', false)]);
+	check(
+		'org pass: covers the brains that take part, in a stable order',
+		picked.brains.map((b) => b.brainId).join() === 'a,c' && picked.leftOut.length === 0
+	);
+	check(
+		'org pass: one brain taking part is nothing to compare',
+		orgPassBrains([brain('a'), brain('b', false)]).brains.length === 0 &&
+			orgPassBrains([]).brains.length === 0
+	);
+	const crowd = orgPassBrains(
+		Array.from({ length: MAX_COMPARED_BRAINS + 3 }, (_, i) =>
+			brain(`b${String(i).padStart(2, '0')}`)
+		)
+	);
+	check(
+		'org pass: more brains than one pass compares are cut, and the rest named',
+		crowd.brains.length === MAX_COMPARED_BRAINS + 1 &&
+			crowd.leftOut.map((b) => b.brainId).join() === 'b21,b22'
+	);
+
+	// What the person who opts a brain in is told about its organization.
+	const rows = ['a', 'b', 'c', 'd'].map((brain_id) => ({ brain_id }));
+	const counted = await countOrgChecks(rows, { brainId: 'a', on: true }, async (r) => {
+		if (r.brain_id === 'a') throw new Error('the brain just written is not read back');
+		if (r.brain_id === 'd') throw new Error('unreachable');
+		return r.brain_id === 'b';
+	});
+	check(
+		'org checks: the count is the brains that take part, the one just set as given',
+		counted.takingPart === 2 && counted.unread === 1,
+		JSON.stringify(counted)
+	);
+	check(
+		'org checks: a brain just opted out is not counted',
+		(await countOrgChecks(rows.slice(0, 2), { brainId: 'a', on: false }, async () => true))
+			.takingPart === 1
+	);
+	const told = (s: Partial<OrgChecksStatus>) =>
+		orgChecksStatusText({
+			orgLabel: 'Acme',
+			takingPart: 3,
+			unread: 0,
+			entitled: true,
+			modelKey: true,
+			...s
+		});
+	check(
+		'org checks: with two brains, the feature and a key, the reply says they run',
+		/^In Acme, 3 brains take part\. The scheduled checks run across them/.test(told({})) &&
+			!/do not run/.test(told({ takingPart: 2 })),
+		told({})
+	);
+	check(
+		'org checks: one brain alone waits for a second',
+		/1 brain takes part\. The scheduled checks do not run until a second brain takes part\.$/.test(
+			told({ takingPart: 1 })
+		),
+		told({ takingPart: 1 })
+	);
+	check(
+		'org checks: an organization without the feature is told so',
+		/do not run until Acme has the contradictions check\.$/.test(told({ entitled: false })),
+		told({ entitled: false })
+	);
+	check(
+		'org checks: everything missing is named at once',
+		/until a second brain takes part, and Acme has the contradictions check, and this deployment has a model key\.$/.test(
+			told({ takingPart: 1, entitled: false, modelKey: false })
+		)
+	);
+	check(
+		'org checks: brains that could not be read are said to be uncounted',
+		/2 brains could not be read and are not counted\./.test(told({ unread: 2 })) &&
+			/1 brain could not be read and is not counted\./.test(told({ unread: 1 }))
+	);
+
+	const T = 1_000_000_000_000;
+	const done = (finishedAt: number) => ({ status: 'done' as const, startedAt: 0, finishedAt });
+	check(
+		'org pass: a brain never checked, or with a pass under way or stopped, has a step to take',
+		orgPassDue(null, T) &&
+			orgPassDue({ status: 'running', startedAt: T, finishedAt: null }, T) &&
+			orgPassDue({ status: 'stopped', startedAt: T, finishedAt: null }, T)
+	);
+	check(
+		'org pass: a finished pass stands for a day',
+		!orgPassDue(done(T - ORG_PASS_EVERY_MS + 1), T) && orgPassDue(done(T - ORG_PASS_EVERY_MS), T)
+	);
+	check(
+		'org checks now: only for contradictions, never fresh, and only with a model key',
+		/only applies to check "contradictions"/.test(
+			orgChecksRefusal('sensitive-data', false, true) ?? ''
+		) &&
+			/`fresh` does not apply/.test(orgChecksRefusal('contradictions', true, true) ?? '') &&
+			/needs a model key/.test(orgChecksRefusal('contradictions', undefined, false) ?? '') &&
+			orgChecksRefusal('contradictions', undefined, true) === null &&
+			againstIs(' Organization ', 'organization') &&
+			!againstIs('organization-wiki', 'organization') &&
+			!againstIs(undefined, 'organization')
+	);
+	{
+		const decided = [
+			{ finding: 'conflict:a', action: 'dismiss' },
+			{ finding: 'conflict:b', action: 'undismiss' }
+		];
+		check(
+			'linked findings: a ledger write that landed carries each answer to the other brain',
+			JSON.stringify(linkedAnswers(decided, {})) ===
+				JSON.stringify([
+					{ key: 'conflict:a', dismissed: true },
+					{ key: 'conflict:b', dismissed: false }
+				]) && linkedAnswers(decided, { prUrl: 'u', merged: true }).length === 2
+		);
+		check(
+			'linked findings: one still waiting in a pull request carries nothing',
+			linkedAnswers(decided, { prUrl: 'u' }).length === 0 &&
+				linkedAnswers(decided, { prUrl: 'u', merged: false }).length === 0
+		);
+	}
+	check(
+		'org pass: asked for now, a finished pass stands only as long as it is told to',
+		orgPassDue(done(T - 1000), T, 1000) &&
+			!orgPassDue(done(T - 999), T, 1000) &&
+			orgPassOrder([{ brain: 'a', run: done(T - 1000) }], T, 1000).length === 1 &&
+			orgPassOrder([{ brain: 'a', run: done(T - 1000) }], T).length === 0
+	);
+	{
+		const counted = (finishedAt: number | null, n: number) => ({
+			status: finishedAt === null ? ('running' as const) : ('done' as const),
+			startedAt: 0,
+			finishedAt,
+			pairsChecked: n,
+			findings: n / 10,
+			costUsd: n / 1000
+		});
+		const totals = orgPassTotals(
+			[
+				{ run: counted(T - 10, 200), stepped: false },
+				{ run: counted(null, 60), stepped: true },
+				{ run: counted(null, 30), stepped: false },
+				{ run: counted(T - 5000, 1000), stepped: false },
+				{ run: counted(T - 5000, 7), stepped: true },
+				{ run: null, stepped: false }
+			],
+			T,
+			1000
+		);
+		check(
+			'org pass: the totals cover every brain in this round, not only the one just stepped',
+			totals.pairsChecked === 297 &&
+				Math.abs(totals.findings - 29.7) < 1e-9 &&
+				Math.abs(totals.costUsd - 0.297) < 1e-9,
+			JSON.stringify(totals)
+		);
+	}
+	const order = orgPassOrder(
+		[
+			{ brain: 'old', run: done(T - 3 * ORG_PASS_EVERY_MS) },
+			{ brain: 'recent', run: done(T - 10) },
+			{ brain: 'new', run: null },
+			{ brain: 'older', run: done(T - 5 * ORG_PASS_EVERY_MS) },
+			{ brain: 'midway', run: { status: 'running' as const, startedAt: T - 5, finishedAt: null } }
+		],
+		T
+	);
+	check(
+		'org pass: passes under way go first, then brains never checked, then the longest finished',
+		order.join() === 'midway,new,older,old',
+		order.join()
+	);
+	const hour = 60 * 60 * 1000;
+	check(
+		'org pass: where a run starts among the organizations moves on each hour',
+		orgPassStart(3, 0) === 0 &&
+			orgPassStart(3, hour) === 1 &&
+			orgPassStart(3, 3 * hour) === 0 &&
+			orgPassStart(0, hour) === 0
+	);
 }
 
 // ---------- the findings queue ----------
@@ -709,6 +949,12 @@ const of = (ts: Tension[], kind: string) => ts.filter((t) => t.kind === kind);
 		seen.open.length === 1 &&
 			seen.open[0].headline.includes('The other brain is "Handbook" (brain: "handbook-1a2b3c").'),
 		JSON.stringify(seen)
+	);
+	check(
+		"a finding between two brains is listed ahead of a brain's own, so both copies are inside the cap",
+		seen.open[0].weight > queueReport([row()], shas, { role: 'editor' }).open[0].weight &&
+			seen.open[0].weight < 4.5,
+		String(seen.open[0]?.weight)
 	);
 	const hidden = queueReport([cross], home, { role: 'admin' });
 	check(
@@ -1193,6 +1439,29 @@ console.log('\nreview_brain: what may run, and what validate says about the cont
 			contradictionCoverage('admin', true, { ...done, status: 'stopped', pairsChecked: 40 })
 		)
 	);
+	{
+		const across = { ...done, finishedAt: Date.UTC(2026, 10, 3, 9), pairsChecked: 60, findings: 5 };
+		const line = contradictionCoverage('admin', true, null, across);
+		check(
+			"a brain checked only by the organization's checks says so, not that it was never checked",
+			/not run on this brain's own pages yet\./.test(line) &&
+				line.endsWith(
+					" Against the organization's other brains: last finished 2026-11-03 over 60 page pair(s), 5 finding(s) raised."
+				) &&
+				!/not run on this brain yet/.test(line),
+			line
+		);
+		check(
+			'a brain with both passes reports both, and one under way against the others says how far',
+			/last finished 2026-11-02 over 157 .* Against the organization's other brains: last finished 2026-11-03 over 60/.test(
+				contradictionCoverage('admin', true, done, across)
+			) &&
+				/Against the organization's other brains: in progress, 60 page pair\(s\) checked so far\.$/.test(
+					contradictionCoverage('admin', true, done, { ...across, status: 'running' })
+				) &&
+				contradictionCoverage('editor', true, null, across) === ''
+		);
+	}
 	check(
 		'a finished pass says when, over how much, and that running it again checks only later edits',
 		contradictionCoverage('owner', true, done) ===

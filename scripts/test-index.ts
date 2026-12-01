@@ -21,6 +21,9 @@ import {
 	ensureFresh,
 	INDEX_SCHEMA_VERSION,
 	listIndexedPages,
+	loadDatedPages,
+	MAX_DATED_PAGES,
+	d1Index,
 	resetIndex,
 	writeThroughIndex as writeThroughWithTags,
 	REBUILD_PAGE_BUDGET,
@@ -36,6 +39,7 @@ import { checker } from './check.ts';
 import { checkFtsIndex, rebuildFtsIndex, searchIndexFts } from '../src/lib/search-fts-index.ts';
 import { BRAIN_INDEX_TABLES } from '../src/lib/brain-forget.ts';
 import { openFolderAsBrain } from './local-brain.ts';
+import { pastDueLine } from '../src/lib/open-findings.ts';
 import { fakeGithub, type FakePage } from './fake-github.ts';
 
 const { check, done } = checker('content-index checks');
@@ -1080,6 +1084,116 @@ console.log('\nDerived state keyed by brain_id: the 0011 re-key');
 		"usage keeps its counts under the brain's key, and org-scope rows stay ''",
 		JSON.stringify(keys('usage_daily')) === JSON.stringify(['', 'brain-acme-wiki']),
 		JSON.stringify(keys('usage_daily'))
+	);
+}
+
+// ---------------------------------------------------------------- dated pages
+// loadDatedPages answers only from a current index and never reindexes.
+{
+	console.log('\ndated pages: current index only');
+	resetDb();
+	const dated = (check_at: string): FakePage => ({
+		path: 'wiki/d.md',
+		sha: 'sha-d-' + check_at,
+		content: `---\ntype: Decision\ncheck_at: ${check_at}\n---\n\n# Dated\n`
+	});
+	gh.pages = [...makePages(3), dated('2026-11-01')];
+	gh.head = 'commit-dated';
+	check(
+		'never built: nothing, and nothing is built',
+		(await loadDatedPages(db, store, repo, brainId, config)) === null && meta() === undefined
+	);
+	await readUntilConverged(5);
+	const got = await loadDatedPages(db, store, repo, brainId, config);
+	check(
+		'current: the dated page with its fields',
+		got?.length === 1 &&
+			got[0].path === 'wiki/d.md' &&
+			got[0].fields.get('check_at')?.[0] === '2026-11-01',
+		JSON.stringify(got)
+	);
+	// The local runtime: ensureFresh, then the line, from the real index.
+	{
+		const line = await pastDueLine({
+			store,
+			locator: repo,
+			config,
+			index: d1Index(db)(brainId),
+			today: '2026-11-23'
+		});
+		check('past-due line over the real index', /1 commitment has reached/.test(line), line);
+		check(
+			'and none the day before the check date',
+			(await pastDueLine({
+				store,
+				locator: repo,
+				config,
+				index: d1Index(db)(brainId),
+				today: '2026-10-31'
+			})) === ''
+		);
+	}
+	gh.head = 'commit-dated-2';
+	const rows = () =>
+		(sqlite.prepare('SELECT COUNT(*) AS n FROM brain_pages').get() as { n: number }).n;
+	const before = rows();
+	check(
+		'behind the branch tip: dropped',
+		(await loadDatedPages(db, store, repo, brainId, config)) === null
+	);
+	check(
+		'and the index is left as it was',
+		rows() === before && meta()?.indexed_commit_sha === 'commit-dated'
+	);
+	gh.head = 'commit-dated';
+	sqlite.prepare('UPDATE brain_index_meta SET schema_version = 0 WHERE brain_id = ?').run(brainId);
+	check(
+		'behind the row shape: dropped',
+		(await loadDatedPages(db, store, repo, brainId, config)) === null
+	);
+	sqlite
+		.prepare(
+			'UPDATE brain_index_meta SET schema_version = ?, rebuild_cursor = ? WHERE brain_id = ?'
+		)
+		.run(INDEX_SCHEMA_VERSION, 'wiki/p-0001.md', brainId);
+	check('mid-rebuild: dropped', (await loadDatedPages(db, store, repo, brainId, config)) === null);
+}
+
+// Closed pages (an `outcome`) do not count toward the dated-page cap.
+{
+	console.log('\ndated pages: closed pages cannot fill the cap');
+	resetDb();
+	const closed = Array.from({ length: MAX_DATED_PAGES + 5 }, (_, i) => ({
+		path: `wiki/a-${String(i).padStart(4, '0')}.md`,
+		sha: `sha-closed-${i}`,
+		content: `---\ntype: Decision\ncheck_at: 2026-10-01\noutcome: shipped\n---\n\n# Closed ${i}\n`
+	}));
+	const open = {
+		path: 'wiki/z-open.md',
+		sha: 'sha-open',
+		content: '---\ntype: Decision\ncheck_at: 2026-10-02\n---\n\n# Open\n'
+	};
+	gh.pages = [...closed, open];
+	gh.head = 'commit-closed';
+	await readUntilConverged(5);
+	const got = await loadDatedPages(db, store, repo, brainId, config);
+	check(
+		'only the open dated page is returned, past the cap of closed ones',
+		got?.length === 1 && got[0].path === 'wiki/z-open.md',
+		`${got?.length} pages`
+	);
+	// A blank outcome is not a recorded one (openCheck trims). The index drops blank values
+	// itself, so the row is written directly.
+	sqlite
+		.prepare(
+			`INSERT INTO brain_page_fields (brain_id, path, key, value, value_num) VALUES (?, 'wiki/z-open.md', 'outcome', '   ', NULL)`
+		)
+		.run(brainId);
+	const blank = await loadDatedPages(db, store, repo, brainId, config);
+	check(
+		'a whitespace-only outcome still counts as open',
+		blank?.length === 1 && blank[0].path === 'wiki/z-open.md',
+		`${blank?.length} pages`
 	);
 }
 

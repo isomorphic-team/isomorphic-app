@@ -84,7 +84,7 @@ import {
 	githubConnectionForAccount,
 	platformFilesBinding
 } from '../src/lib/storage-connections.ts';
-import { localD1 } from '../src/local/d1-sqlite.ts';
+import { INDEX_MIGRATIONS_DIR, localD1 } from '../src/local/d1-sqlite.ts';
 import { bindFixtureStorage } from './fixture-storage.ts';
 import { listAccessibleBrains } from '../src/lib/orgs.ts';
 import { d1Index, indexRefs } from '../src/lib/brain-index.ts';
@@ -800,6 +800,23 @@ for (const backend of BACKENDS) {
 			nul.content === b64([0x61, 0x00, 0x62])
 	);
 
+	{
+		const d = mkdtempSync(join(tmpdir(), 'iso-rev-'));
+		tmpDirs.push(d);
+		await ensureGitRepo(d);
+		const s = fsBrainStore({ dir: d });
+		const before = await s.branchRevision(repo, 'main');
+		mkdirSync(join(d, '.isomorphic'), { recursive: true });
+		for (const f of ['index.sqlite', 'index.sqlite-wal', 'index.sqlite-shm'])
+			writeFileSync(join(d, '.isomorphic', f), 'x');
+		check(
+			'fs: the local index database is not part of the revision',
+			(await s.branchRevision(repo, 'main')) === before
+		);
+		writeFileSync(join(d, '.isomorphic', 'review.json'), '{}');
+		check('fs: the review ledger beside it is', (await s.branchRevision(repo, 'main')) !== before);
+	}
+
 	const dir = mkdtempSync(join(tmpdir(), 'iso-copy-'));
 	tmpDirs.push(dir);
 	await ensureGitRepo(dir);
@@ -927,7 +944,7 @@ for (const backend of BACKENDS) {
 	const to3 = { store: dest3, locator: repo };
 	const scope = { brainId: 'b1', orgId: 'o1', actorUserId: 'ann' };
 	// The page index, built while the brain was in its repository.
-	const { index } = indexRefs(d1Index(db), 'b1');
+	const { index } = indexRefs(d1Index(localD1(':memory:', INDEX_MIGRATIONS_DIR).db), 'b1');
 	await index.ensureFresh(source, repo, DEFAULT_BRAIN_CONFIG);
 	const indexed = async () => (await index.listPages()).map((p) => p.path).sort();
 	const before = await indexed();

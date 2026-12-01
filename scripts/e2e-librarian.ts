@@ -43,11 +43,15 @@ import { d1Index, indexRefs, readPageShas } from '../src/lib/brain-index.ts';
 import { registerImportTools } from '../src/tools/importer.ts';
 import { registerLibrarianTools } from '../src/tools/librarian.ts';
 import { registerBrainTools } from '../src/tools/brains.ts';
+import { countOrgChecks } from '../src/lib/org-pass.ts';
+import { FEATURES, hasFeature } from '../src/lib/entitlements.ts';
+import { entitlementSql } from '../ee/entitlements.ts';
 import type { ConsolidationStep } from '../src/lib/review-checks.ts';
 import { savePass } from '../src/lib/brain-pass.ts';
 import {
 	listAccessibleBrains,
 	listAccessibleOrgs,
+	listStoredBrainsInOrg,
 	resolveOrgForPerson,
 	assertRole,
 	type Role
@@ -66,9 +70,12 @@ import {
 	conflictKey,
 	policyKey,
 	upsertFindings,
+	readFindings,
+	deleteFindings,
 	type QueueFinding
 } from '../src/lib/review-queue.ts';
 import { webUrlFor } from '../src/lib/web-app.ts';
+import { todayIso } from '../src/lib/wiki.ts';
 import { checker } from './check.ts';
 import { BIND_FIXTURE_STORAGE } from './fixture-storage.ts';
 import { orgStorage } from '../src/lib/storage-connections.ts';
@@ -155,9 +162,14 @@ const server = new McpServer({ name: 'librarian-e2e', version: '0.0.0' });
 // request, and a write tool that skips it plans against the default branch instead.
 let writeHeadCalls = 0;
 // The brain role every tool sees; flipped to prove a gate through the tool itself.
-let callerRole: 'owner' | 'editor' = 'owner';
+let callerRole: 'owner' | 'editor' | 'viewer' = 'owner';
+// The caller's organization role and id; set only where a section proves an organization gate.
+let callerOrgRole: 'owner' | 'admin' | 'editor' = 'owner';
+let callerOrgId: string | undefined;
 // The Worker wires the enterprise consolidation pass in only when it holds a model key.
 let consolidate: ConsolidationStep | undefined;
+// Makes the advisory part of validate throw, to prove the parts that stand apart survive.
+let breakAdvisory = false;
 // Wrapped in the guard as the Worker and the local runtime wrap it, so writes here raise
 // the same policy findings.
 const getContext = async () => {
@@ -179,12 +191,21 @@ const getContext = async () => {
 		),
 		locator,
 		role: callerRole,
-		orgRole: 'owner' as const,
+		orgRole: callerOrgRole,
+		orgId: callerOrgId,
 		config,
 		author: undefined,
 		db,
 		brainId,
-		...indexRefs(d1Index(indexDb), brainId),
+		...(() => {
+			const refs = indexRefs(d1Index(indexDb), brainId);
+			if (!breakAdvisory) return refs;
+			const index = Object.create(refs.index) as typeof refs.index;
+			index.allFields = async () => {
+				throw new Error('advisory read failed');
+			};
+			return { ...refs, index };
+		})(),
 		policySecret: 'e2e-secret',
 		consolidate,
 		activeBrain: { id: name, label: name }
@@ -1013,6 +1034,395 @@ try {
 	);
 	await tools.close();
 
+	// ══ commitments: the write reply prompts, validate lists what is coming due ═══
+	const inDays = (n: number) =>
+		new Date(Date.parse(todayIso()) + n * 86_400_000).toISOString().slice(0, 10);
+	const comingBlock = (text: string) =>
+		/Due and coming due[^\n]*\n(?:[^\n]+\n?)+/.exec(text)?.[0] ?? '';
+	r = await call('validate', {});
+	check(
+		'validate says nothing is due when nothing is',
+		r.text.includes(
+			'Nothing due or coming due. Tell the person that dates kept under other field names (not `check_at`, `due`, or a key ending in `_due`, `-due`, `_due_date` or `-due-date`) are not read.'
+		),
+		r.text
+	);
+	r = await call('write_page', {
+		path: 'wiki/decisions/pricing.md',
+		title: 'Raise the price',
+		type: 'Decision',
+		content: 'We raise the price in the spring.'
+	});
+	check(
+		'creating a Decision page prompts for check_at',
+		/check_at: YYYY-MM-DD/.test(r.text),
+		r.text
+	);
+	check(
+		'the create reply offers the record view',
+		/does not already show its record/.test(r.text) && r.text.includes('kind: backlinks'),
+		r.text
+	);
+	r = await call('write_page', {
+		path: 'wiki/decisions/pricing.md',
+		fields: { expected: 'Churn stays under 5%', check_at: inDays(3) }
+	});
+	check('setting check_at silences the prompt', !/check_at: YYYY-MM-DD/.test(r.text), r.text);
+	await call('write_page', {
+		path: 'wiki/decisions/hiring.md',
+		title: 'Hire a designer',
+		type: 'Decision',
+		content: 'Hire one.',
+		fields: { expected: 'Offer accepted', check_at: inDays(30) }
+	});
+	await call('write_page', {
+		path: 'wiki/notes/standup.md',
+		title: 'Standup',
+		type: 'Meeting',
+		content: 'Notes.'
+	});
+	r = await call('write_page', {
+		path: 'wiki/notes/standup.md',
+		append: 'Pat sends the draft by Friday.'
+	});
+	check(
+		'a deadline in appended text prompts for its own page',
+		/reads like a commitment/.test(r.text),
+		r.text
+	);
+	r = await call('write_page', { path: 'wiki/notes/standup.md', append: 'Lunch was fine.' });
+	check(
+		'an append with no deadline gets no prompt',
+		!/reads like a commitment/.test(r.text),
+		r.text
+	);
+	await settledHead();
+	r = await call('validate', {});
+	check(
+		'validate lists a commitment due in 3 days',
+		comingBlock(r.text).includes(
+			'wiki/decisions/pricing.md): check due ' + inDays(3) + ' (in 3 days)'
+		) && comingBlock(r.text).includes('Churn stays under 5%'),
+		r.text
+	);
+	check(
+		'validate leaves out a commitment due in 30 days',
+		comingBlock(r.text) !== '' && !comingBlock(r.text).includes('wiki/decisions/hiring.md'),
+		r.text
+	);
+	check(
+		'a coming-due line carries no finding key',
+		!/\[[a-z-]+:[^\]]*\]/.test(
+			comingBlock(r.text)
+				.split('\n')
+				.find((l) => l.includes('wiki/decisions/pricing.md') && l.includes('in 3 days')) ?? '['
+		),
+		r.text
+	);
+	check(
+		'the due block header is the instruction, with what is not read',
+		r.text.includes(
+			'Due and coming due. Answer from these lines first, give the findings further down one line, and tell the person that dates kept under other field names (not `check_at`, `due`, or a key ending in `_due`, `-due`, `_due_date` or `-due-date`) are not read. For each open one with no date, ask the person which: set a check date, record what was decided, or dismiss it.'
+		),
+		r.text
+	);
+	check(
+		'the coming-due list comes before the findings',
+		!r.text.includes('need a decision') ||
+			r.text.indexOf('Due and coming due') < r.text.indexOf('need a decision'),
+		r.text
+	);
+	r = await call('write_page', {
+		path: 'wiki/decisions/vendor.md',
+		title: 'Pick a vendor',
+		type: 'Decision',
+		content: 'Pick one.',
+		fields: { expected: 'Shortlist agreed', due: inDays(2) }
+	});
+	check('a dated due gets no check_at prompt', !/check_at: YYYY-MM-DD/.test(r.text), r.text);
+	await settledHead();
+	r = await call('validate', {});
+	check(
+		'validate lists a commitment kept in due, naming the key',
+		comingBlock(r.text).includes('wiki/decisions/vendor.md): due ' + inDays(2)) &&
+			comingBlock(r.text).includes('(from `due`'),
+		r.text
+	);
+	await call('write_page', { path: 'wiki/decisions/pricing.md', fields: { outcome: 'held' } });
+	await settledHead();
+	r = await call('validate', {});
+	check(
+		'an outcome removes it from the list',
+		!comingBlock(r.text).includes('wiki/decisions/pricing.md'),
+		r.text
+	);
+
+	await call('write_page', {
+		path: 'wiki/decisions/ship.md',
+		title: 'Ship the draft',
+		type: 'Decision',
+		content: 'Ship it.',
+		fields: { expected: 'Draft out', due: inDays(-3) }
+	});
+	await settledHead();
+	r = await call('validate', {});
+	check(
+		'an overdue due is a finding in the due area, with its title, ahead of the findings',
+		comingBlock(r.text).includes(
+			`Ship the draft (wiki/decisions/ship.md): due ${inDays(-3)} (from \`due\`), nothing recorded.`
+		) &&
+			comingBlock(r.text).includes(`[prediction-due:wiki/decisions/ship.md@${inDays(-3)}]`) &&
+			r.text.indexOf('Ship the draft') < r.text.indexOf('need a decision') &&
+			r.text.split('[prediction-due:wiki/decisions/ship.md@').length === 2,
+		r.text
+	);
+	await call('write_page', { path: 'wiki/decisions/ship.md', fields: { outcome: 'sent' } });
+	await settledHead();
+
+	// A commitment finding renders in the due area, outside the cap on the rest.
+	await call('write_page', {
+		path: 'wiki/decisions/vendor-review.md',
+		title: 'Review the vendor',
+		type: 'Decision',
+		content: 'Review it.',
+		fields: { state: 'proposed', owner: 'Pat' }
+	});
+	await settledHead();
+	r = await call('validate', {});
+	check(
+		'an open decision with no date is a finding in the due area, with title and owner',
+		comingBlock(r.text).includes(
+			'Review the vendor (wiki/decisions/vendor-review.md), owner Pat: open (state proposed), no check date.'
+		) &&
+			comingBlock(r.text).includes('[undated-commitment:wiki/decisions/vendor-review.md]') &&
+			r.text.split('[undated-commitment:wiki/decisions/vendor-review.md]').length === 2,
+		r.text
+	);
+	await call('write_page', {
+		path: 'wiki/decisions/vendor-review.md',
+		fields: { state: 'decided' }
+	});
+	await settledHead();
+	r = await call('validate', {});
+	check(
+		'closing it in its state field removes the finding',
+		!r.text.includes('wiki/decisions/vendor-review.md), owner'),
+		r.text
+	);
+
+	// Commitment findings show once, in the due area, even when the other findings fill their cap.
+	const crowd = Array.from({ length: 14 }, (_, i) => `wiki/crowd/lonely-${i}.md`);
+	const addCrowd = async (from: number, to: number) => {
+		for (const path of crowd.slice(from, to))
+			await call('write_page', { path, title: `Lonely ${path}`, content: 'Nothing links here.' });
+	};
+	await addCrowd(0, 3);
+	await call('write_page', {
+		path: 'wiki/decisions/ship.md',
+		fields: { outcome: '', due: inDays(-3) }
+	});
+	await call('write_page', {
+		path: 'wiki/decisions/vendor-review.md',
+		fields: { state: 'proposed' }
+	});
+	await settledHead();
+	r = await call('validate', {});
+	check(
+		'with a few other findings listed, each commitment finding still shows once, in the due area',
+		r.text.includes('need a decision') &&
+			r.text.split('[prediction-due:wiki/decisions/ship.md@').length === 2 &&
+			r.text.split('[undated-commitment:wiki/decisions/vendor-review.md]').length === 2 &&
+			r.text.indexOf('[prediction-due:') < r.text.indexOf('need a decision'),
+		r.text
+	);
+	await addCrowd(3, 14);
+	await settledHead();
+	r = await call('validate', {});
+	const once = (needle: string) => r.text.split(needle).length - 1 === 1;
+	const listAt = r.text.indexOf('need a decision');
+	check(
+		'commitment findings show once each, in the due area, while other findings fill their cap',
+		listAt > 0 &&
+			once('[prediction-due:wiki/decisions/ship.md@') &&
+			once('[undated-commitment:wiki/decisions/vendor-review.md]') &&
+			r.text.indexOf('[prediction-due:') < listAt &&
+			r.text.indexOf('[undated-commitment:') < listAt &&
+			(r.text.slice(listAt).match(/^\s+\[[a-z-]+:/gm) ?? []).length >= 12,
+		r.text
+	);
+	await call('write_page', { path: 'wiki/decisions/ship.md', fields: { outcome: 'sent' } });
+	await call('write_page', {
+		path: 'wiki/decisions/vendor-review.md',
+		fields: { state: 'decided' }
+	});
+	for (const path of crowd) await call('delete_page', { path });
+	await settledHead();
+
+	await call('write_page', {
+		path: 'wiki/deals/northwind.md',
+		title: 'Northwind renewal',
+		type: 'Deal',
+		content: 'Renewal.',
+		fields: { next_step_due: inDays(-4) }
+	});
+	await settledHead();
+	r = await call('validate', {});
+	const otherAt = r.text.indexOf('Dates in other deadline-named fields');
+	check(
+		'validate lists a next-step date after the due block and before the findings',
+		otherAt > r.text.indexOf('Due and coming due') &&
+			otherAt > r.text.indexOf('Nothing due or coming due') &&
+			(!r.text.includes('need a decision') || otherAt < r.text.indexOf('need a decision')) &&
+			r.text.includes('wiki/deals/northwind.md): next_step_due ' + inDays(-4) + ' (4 days ago).') &&
+			r.text.includes('{key: YYYY-MM-DD}') &&
+			r.text.includes('read the page first') &&
+			r.text.includes('ask the person what comes next') &&
+			r.text.includes('{key: null}') &&
+			!r.text.includes('If the step moved'),
+		r.text
+	);
+	await call('write_page', { path: 'wiki/deals/northwind.md', fields: { stage: 'lost' } });
+	await settledHead();
+	r = await call('validate', {});
+	check(
+		'a closed stage removes it from the block',
+		!r.text.includes('wiki/deals/northwind.md): next_step_due'),
+		r.text
+	);
+
+	// ══ feature offers: one line after the due area, dismissed through resolve ═══
+	// The earlier sections leave dated decisions behind; clear them so the brain is the
+	// motivating shape: many decisions, none with a check date or outcome.
+	for (const name of ['hiring', 'pricing', 'ship', 'vendor-review', 'vendor'])
+		await call('delete_page', { path: `wiki/decisions/${name}.md` });
+	for (let i = 1; i <= 6; i++)
+		await call('write_page', {
+			path: `wiki/offers/d${i}.md`,
+			title: `Offer decision ${i}`,
+			type: 'Decision',
+			content: `Decision ${i}.`,
+			fields: { next_step_due: inDays(90) }
+		});
+	await settledHead();
+	const OFFER_KEY = '[feature-offer:commitments]';
+	r = await call('validate', {});
+	const offerAt = r.text.indexOf(OFFER_KEY);
+	check(
+		'validate offers the commitments feature right after the due area',
+		offerAt > r.text.indexOf('Nothing due or coming due') &&
+			r.text.slice(0, offerAt).includes('Tell the person:') &&
+			r.text.includes('Only if yes:') &&
+			r.text.split(OFFER_KEY).length === 2 &&
+			(!r.text.includes('need a decision') || offerAt < r.text.indexOf('need a decision')),
+		r.text
+	);
+	check(
+		'the offer is not counted in the findings intro',
+		!/\n\d+ finding\(s\) need a decision/.test(r.text) ||
+			!r.text.slice(r.text.indexOf('need a decision')).includes(OFFER_KEY),
+		r.text
+	);
+	// Each wire from the caller and the findings to the offer, driven through validate.
+	callerRole = 'viewer';
+	r = await call('validate', {});
+	check('a viewer is shown no offer', !r.text.includes('[feature-offer:'), r.text);
+	callerRole = 'owner';
+	await call('write_page', {
+		path: 'wiki/offers/open.md',
+		title: 'Open decision',
+		type: 'Decision',
+		content: 'Still open.',
+		fields: { state: 'proposed' }
+	});
+	await settledHead();
+	r = await call('validate', {});
+	check(
+		'commitment findings suppress the offer and the due header says what a check date gets',
+		r.text.includes('[undated-commitment:wiki/offers/open.md]') &&
+			!r.text.includes('[feature-offer:') &&
+			r.text.includes('A check date puts a commitment in this list when it comes due.'),
+		r.text
+	);
+	await call('delete_page', { path: 'wiki/offers/open.md' });
+	await settledHead();
+
+	r = await call('resolve', {
+		decisions: [
+			{ finding: 'feature-offer:commitments', action: 'dismiss', why: 'tracked elsewhere' }
+		]
+	});
+	check('resolve dismisses an offer by its key', !r.isError, r.text);
+	await settledHead();
+	r = await call('validate', {});
+	check('a dismissed offer is gone from validate', !r.text.includes(OFFER_KEY), r.text);
+	await call('write_page', {
+		path: 'wiki/offers/d1.md',
+		fields: { expected: 'Done', check_at: inDays(3) }
+	});
+	await settledHead();
+
+	// The enterprise offer: a tension this run, an organization admin, no entitlement.
+	const EE_OFFER = 'enterprise edition can check';
+	const OFFER_ORG = 'org-e2e-offers';
+	callerOrgId = OFFER_ORG;
+	callerOrgRole = 'admin';
+	r = await call('validate', {});
+	check('no tension, no enterprise offer', !r.text.includes(EE_OFFER), r.text);
+	const twin =
+		'The vendor review covers security posture, data residency, uptime history, support response times, pricing tiers, renewal terms, exit provisions and audit rights for the supplier.';
+	for (const n of [1, 2])
+		await call('write_page', {
+			path: `wiki/twins/twin-${n}.md`,
+			title: `Twin ${n}`,
+			content: twin
+		});
+	await settledHead();
+	r = await call('validate', {});
+	check(
+		'a near-duplicate tension, an org admin and no entitlement shows the enterprise offer',
+		/\[near-duplicate:/.test(r.text) &&
+			r.text.includes(EE_OFFER) &&
+			r.text.includes('[feature-offer:consolidation]') &&
+			r.text.indexOf('[feature-offer:consolidation]') < r.text.indexOf('need a decision'),
+		r.text
+	);
+	callerOrgRole = 'editor';
+	r = await call('validate', {});
+	check('an organization editor is shown no enterprise offer', !r.text.includes(EE_OFFER), r.text);
+	callerOrgRole = 'admin';
+	callerOrgId = undefined;
+	r = await call('validate', {});
+	check(
+		'a brain with no organization is shown no enterprise offer',
+		!r.text.includes(EE_OFFER),
+		r.text
+	);
+	callerOrgId = OFFER_ORG;
+	await db
+		.prepare(
+			entitlementSql({
+				kind: 'grant',
+				orgId: OFFER_ORG,
+				feature: FEATURES.enterprise,
+				source: 'manual',
+				now: Date.now()
+			})
+		)
+		.run();
+	r = await call('validate', {});
+	check(
+		'an entitled organization is shown no enterprise offer',
+		!r.text.includes(EE_OFFER),
+		r.text
+	);
+	await db
+		.prepare(entitlementSql({ kind: 'revoke', orgId: OFFER_ORG, feature: FEATURES.enterprise }))
+		.run();
+	for (const n of [1, 2]) await call('delete_page', { path: `wiki/twins/twin-${n}.md` });
+	await settledHead();
+	callerOrgId = undefined;
+	callerOrgRole = 'owner';
+
 	// ══ findings: validate surfaces, resolve records, validate stops re-raising ═══
 	// The whole point of keying findings. Driven end to end because the ledger is a
 	// real file in the repo and the round trip is what a user actually performs: the
@@ -1583,7 +1993,13 @@ try {
 	const brainServer = new McpServer({ name: 'librarian-e2e-brains', version: '0.0.0' });
 	registerBrainTools(brainServer, {
 		multiUser: true,
-		getContext,
+		getContext: async () => ({ ...(await getContext()), orgId: ORG_MAIN }),
+		// The Worker's wiring over the same database, with no other brain taking part.
+		orgChecksStatus: async (orgId, self) => ({
+			...(await countOrgChecks(await listStoredBrainsInOrg(db, orgId), self, async () => false)),
+			entitled: await hasFeature(db, orgId, FEATURES.enterprise),
+			modelKey: true
+		}),
 		orgContext,
 		listOrgs: () => listAccessibleOrgs(db, [USER]),
 		listBrains: () => listAccessibleBrains(db, [USER]),
@@ -2119,6 +2535,34 @@ try {
 			decisions: [{ finding: rateKey, action: 'dismiss', why: 'different contracts' }]
 		});
 		check('resolve dismisses a queue finding by key', !dismissal.isError, dismissal.text);
+		{
+			// A finding between this brain and another one, with its copy in that brain's queue.
+			const elsewhere = 'b-e2e-elsewhere';
+			const linked = (key: string, linkedKey: string, other: string) => ({
+				...finding(key, ['May', 'June'], 'r1'),
+				paths: [left],
+				other: { brainId: other, path: 'wiki/far.md', sha: 's' },
+				linkedKey
+			});
+			await upsertFindings(db as never, brainId, [
+				linked('conflict:near', 'conflict:far', elsewhere)
+			]);
+			await upsertFindings(db as never, elsewhere, [
+				linked('conflict:far', 'conflict:near', brainId)
+			]);
+			const copyOpen = async () => (await readFindings(db as never, elsewhere)).length === 1;
+			const answer = (action: string) =>
+				call('resolve', { decisions: [{ finding: 'conflict:near', action, why: 'settled' }] });
+			const closed = await answer('dismiss');
+			check(
+				'resolve dismissing a finding between two brains closes its copy in the other brain',
+				!closed.isError && !(await copyOpen()),
+				closed.text
+			);
+			const reopened = await answer('undismiss');
+			check('...and restoring it opens the copy again', !reopened.isError && (await copyOpen()));
+			await deleteFindings(db as never, brainId, ['conflict:near']);
+		}
 		report = await call('validate', {});
 		check(
 			'the dismissal silences that fact and not the other on the same pages',
@@ -2233,6 +2677,14 @@ try {
 				!(await call('view_review', {})).text.includes(flagged),
 			report.text
 		);
+		// The admin section counts open policy findings, never dismissed ones.
+		const openPolicyCount = (text: string): number | null =>
+			/no open findings\. /.test(text)
+				? 0
+				: /(\d+) open finding\(s\) among those above/.test(text)
+					? Number(/(\d+) open finding\(s\) among those above/.exec(text)![1])
+					: null;
+		const policyOpenWhileDismissed = openPolicyCount(report.text);
 
 		// A dismissal covers the values reviewed, and leaves the repository alone.
 		const ledgerText = (await fileText('.isomorphic/review.json')) ?? '';
@@ -2264,6 +2716,63 @@ try {
 		await call('resolve', { decisions: [{ finding: flaggedKey, action: 'undismiss' }] });
 		report = await call('validate', {});
 		check('undismiss brings it back', report.text.includes(`[${flaggedKey}]`), report.text);
+		check(
+			'the admin section counts open policy findings and leaves out dismissed ones',
+			policyOpenWhileDismissed !== null &&
+				openPolicyCount(report.text) === policyOpenWhileDismissed + 1,
+			report.text
+		);
+
+		// A dismissal held in the review ledger (hand-edited) hides a policy finding from the
+		// admin count as well as the list.
+		const ledgerBefore = await fileText('.isomorphic/review.json');
+		const openBefore = openPolicyCount(report.text);
+		const ledgerObj = JSON.parse(ledgerBefore ?? '{"version":1,"dismissed":[]}');
+		ledgerObj.dismissed.push({ key: flaggedKey, why: 'hand edit', at: '2026-11-23' });
+		await store.write(locator, {
+			message: 'hand-dismiss a policy finding',
+			writes: [{ path: '.isomorphic/review.json', content: JSON.stringify(ledgerObj) }]
+		});
+		await settledHead();
+		report = await call('validate', {});
+		check(
+			'a ledger dismissal leaves a policy finding out of the admin count',
+			openBefore !== null && openPolicyCount(report.text) === openBefore - 1,
+			report.text
+		);
+		await store.write(locator, {
+			message: 'restore the review ledger',
+			writes: [
+				{ path: '.isomorphic/review.json', content: ledgerBefore ?? '{"version":1,"dismissed":[]}' }
+			]
+		});
+		await settledHead();
+
+		// Pending-import lines stand apart from the advisory part: they print when it throws.
+		await store.write(locator, {
+			message: 'corrupt import ledger',
+			writes: [{ path: '.isomorphic/imports/e2e.json', content: 'not json' }]
+		});
+		await settledHead();
+		breakAdvisory = true;
+		report = await call('validate', {});
+		breakAdvisory = false;
+		check(
+			'pending-import lines survive a failure in the advisory part',
+			report.text.includes('Import ledger for "e2e" is corrupt') &&
+				!report.text.includes(`[${flaggedKey}]`),
+			report.text
+		);
+		await store.write(locator, {
+			message: 'remove the corrupt import ledger',
+			writes: [
+				{
+					path: '.isomorphic/imports/e2e.json',
+					content: '{"version":1,"imported":[],"suppressed":[],"pending":[]}'
+				}
+			]
+		});
+		await settledHead();
 
 		before = await commitCount();
 		br = await callBrain('configure_brain', {});
@@ -2285,6 +2794,50 @@ try {
 			'...and the new config is what landed',
 			((await fileText('.isomorphic.json')) ?? '').includes('"docs/": "content"'),
 			(await fileText('.isomorphic.json')) ?? ''
+		);
+
+		// Organization checks: one field of the config, set without replacing the file.
+		const layout = JSON.parse((await fileText('.isomorphic.json')) ?? '{}');
+		before = await commitCount();
+		br = await callBrain('configure_brain', { org_checks: true });
+		check('configure_brain opts the brain into organization checks', !br.isError, br.text);
+		check(
+			'...and says where that leaves the organization: one brain and no feature, so nothing runs',
+			/In [^.]+, 1 brain takes part\. The scheduled checks do not run until a second brain takes part, and [^.]+ has the contradictions check\.$/.test(
+				br.text
+			) &&
+				(br.sc.organization as { takingPart?: number; entitled?: boolean } | undefined)
+					?.takingPart === 1,
+			br.text
+		);
+		await assertOneCommit('configure_brain org_checks', before);
+		const optedIn = JSON.parse((await fileText('.isomorphic.json')) ?? '{}');
+		check(
+			'...setting the one field and keeping the layout the file already had',
+			optedIn.charter?.orgChecks === true &&
+				JSON.stringify({ ...optedIn, charter: undefined }) === JSON.stringify(layout),
+			JSON.stringify(optedIn)
+		);
+		before = await commitCount();
+		br = await callBrain('configure_brain', { org_checks: true });
+		check(
+			'...and asking again writes nothing',
+			!br.isError &&
+				/already takes part.*1 brain takes part/.test(br.text) &&
+				(await commitCount()) === before,
+			br.text
+		);
+		br = await callBrain('configure_brain', { org_checks: false, name: 'Renamed' });
+		check(
+			'...and it is refused alongside another setting, changing nothing',
+			br.isError && /call of its own/.test(br.text) && (await commitCount()) === before,
+			br.text
+		);
+		br = await callBrain('configure_brain', { org_checks: false });
+		check('configure_brain opts it out again', !br.isError && /left out/.test(br.text), br.text);
+		check(
+			'...by writing false, the layout still as it was',
+			JSON.parse((await fileText('.isomorphic.json')) ?? '{}').charter?.orgChecks === false
 		);
 	}
 

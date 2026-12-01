@@ -76,6 +76,66 @@ are in the list, with keys.
   tuned against false positives), `typeFieldSuggestions` (inconsistency, not absence),
   `ambiguousTitleSuggestions`, `wikilinkPortabilityNote`, plus `brokenLinkReport`. Anything
   needing a `BrainContext` belongs back in the tool.
+- **`predictionDueFindings`** (`advisories.ts`, pure) lists a concept page whose check date
+  is on or before today and that has no non-empty `outcome`. `checkDateOf` reads the date: the
+  first `check_at` (via `datePart`; unparseable values are ignored), else the first dated `due`,
+  unless the page has `source_key` or `source_keys` or a closed `status`,
+  `state` or `stage` (`CLOSED_STATUSES`, which includes `lost` and `won`). A page's `check_at` closes only on `outcome`. A follow-up date gets a neutral line
+  ("due D (from `due`), nothing recorded") offering an outcome or a new date. `RECORD_VIEW` still lists `check_at` pages only. The line quotes `expected`. Key
+  `prediction-due:<path>@<date>`, so a dismissal covers that date and re-dating raises it again. Computed on each `validate` call
+  and never queued (the queue is for findings that take work to produce). It reads indexed
+  fields, so a brain whose `indexedFields` omits `check_at` (or `due`), or a page whose `check_at` sits
+  past `MAX_FIELD_KEYS_PER_PAGE`, is never raised. The Review screen (`view_review`) shows only
+  policy findings, so this appears in `validate` alone.
+  **`comingDueLines`** is the same read for a check date after today and within
+  `COMING_DUE_DAYS` (7): an unkeyed list opening the `validate` result (earliest first,
+  at most `MAX_COMING_DUE_LINES`), not a finding, so there is nothing to
+  dismiss, and a page is never in it and in `prediction-due`.
+  **`dueBlock`** is the one function that builds the due area `validate` opens with. Its header
+  is the instruction the reader acts on (answer from these lines first, give the findings
+  below one line, say what is not read); with nothing due it is one line saying the same.
+  `openFindings` (`src/lib/open-findings.ts`) assembles everything open (pending imports, the advisory and queued
+  findings, dismissals, the due area, the feature offer, the other-dates block) and returns it
+  structured (`due`, `findings`, `otherDates`, `offer`); `renderOpenFindings` makes the two texts `validate` prints; `validate` adds only the
+  link defects and tool notes around it. `openFindings` partitions: `partitionCommitments` (`findings.ts`, by the kind in the
+  key) splits `prediction-due` and `undated-commitment` from the other findings after
+  clustering, each group goes through `renderFindings` with its own cap, and the commitment
+  group renders in the due area ahead of the coming-due lines, keyed and dismissable. The
+  lines of both groups and the other-dates block name a page "title (path), owner x" (owner
+  only when the page has one; the bare path when there is no title). The `write_page` reply carries
+  `expectationNote` (`change-record.ts`), at most one per write: for a new Decision or
+  Commitment page with no check date or `outcome`, for an update that set `expected` on a page
+  with no check date, or, on a page of another type with no check date or `outcome`, when the
+  text the write added matches `hasDeadlinePhrase` (by, before, until or due, then a weekday,
+  month, ISO date or "next week").
+- **`otherDueLines`** (`advisories.ts`, pure) lists, unkeyed and after the due block, the dates
+  kept under any other deadline-named key (`DUE_KEY` in `view-directives.ts`: a key ending in
+  `_due`, `-due`, `_due_date` or `-due-date`, shared with the `display` rendering; never `check_at` or a `FOLLOW_UP_DATE_KEYS` key) that are today, past or
+  within `COMING_DUE_DAYS`, on a concept page with no `outcome`, `source_key` or closed value.
+  Next days first, then the most recently passed; `MAX_OTHER_DUE_LINES` (40), then a tail line
+  counting the rest, which are further from today. Each line is label, key, date and when; the
+  header (`otherDueBlock`) states once how to move a date (read the page first, ask the person what comes next if its next step is past), how to remove one with `{key: null}`, and to ask the person first. Not a finding: these dates recur, so an outcome does not fit. Both
+  lists share `capLines`.
+- **`undatedCommitmentFindings`** (`advisories.ts`, pure) is the absence half of a commitment:
+  a concept page whose first `type` matches `COMMITMENT_TYPE_RE` (decision or commitment),
+  that says it is open (a `state` value, or a `status` value that is neither closed nor one of
+  `OKF_PAGE_STATUSES`, which describe the page, not the commitment) and has no closed value in
+  either key, with no `checkDateOf` date,
+  no non-empty `outcome` or `revisit`, and no `source_key` or `source_keys`. A page with no
+  status field raises nothing, because a brain whose decisions are records would otherwise be
+  flooded. Key `undated-commitment:<path>` (the path alone, so a dismissal survives edits),
+  weight 2, below `prediction-due`. The headline names the key and value the page uses and,
+  when present, its `raised` date as found; nothing is computed from it. `updated` is not shown:
+  it is stamped on every save. Commitment findings and the rest are each capped separately by `renderFindings`.
+- **`FEATURE_OFFERS`** (`src/lib/feature-offers.ts`, pure) holds the features `validate` offers
+  when a brain does not use them: at most one line (`pickOffer`), directly after the due area,
+  keyed `feature-offer:<id>` with no count or date, dismissed through `resolve` like any finding.
+  It is rendered apart from the findings, so it never counts in the intro or the cap. Shown to
+  editors and above. Core entries go first; an `ee` entry is offered only to an organization admin
+  whose organization lacks the entitlement, and `hasFeature` is read only then. `commitments`
+  stays silent when commitment findings already fire (`dueBlock`'s header says what a check
+  date gets instead). Every registered tool is either in an entry's `uses` or in `NO_OFFER`
+  (`scripts/test-structure.ts`, with a reason), so a new tool forces the decision.
 - **`src/lib/consolidate.ts`** (pure, `pnpm test:consolidate`) detects where a brain's cheap
   surface disagrees with its content: islands, orphans, note-less and hollow folder notes,
   mixed conventions, folder-echo pages, near-duplicates (bigram Jaccard with each folder's
@@ -95,15 +155,24 @@ are in the list, with keys.
   in `paths` and the other brain's in `other`. It quotes both, so `queueReport` shows it only
   to a viewer who can open the other brain (`reachableBrains` in `librarian.ts`), a change to
   either page makes it stale, its key names the other page by a digest (`otherPageRef`), and
-  it is never clustered.
+  it is never clustered. It is listed ahead of a brain's own conflict findings
+  (`ACROSS_WEIGHT`), so both copies fall inside `validate`'s cap and can be compared.
 - **`review_brain` runs the deep passes; `validate` only reports.** Separate tools because
   hosts approve per tool and `validate` is a free read they run unasked, while a pass takes
   minutes and, for `contradictions`, model credits. What may run and `validate`'s line about
-  the contradictions pass (admins only, where it can run) are `src/lib/review-checks.ts`.
+  the contradictions pass (admins only, where it can run) are `src/lib/review-checks.ts`: the
+  line covers the brain's own pass and, when there is one, its pass against the
+  organization's other brains (`readContradictionPassAcross`), which the organization's
+  checks also advance.
   `against` on `review_brain` compares the brain with another in the same organization
   (`againstRefusal`); the caller needs admin on the first and any access to the second.
   `against: "all"` compares it with every other brain of its organization the caller can open
   (`brainsToCompare`), and names in its reply any it could not open (`resolveComparison`).
+  The same pass runs on a schedule between the brains of an organization that take part
+  (`BrainConfig.orgChecks`, set by `configure_brain` with `org_checks`), and at once with
+  `against: "organization"` (`orgChecksRefusal`), which gates on the ORG role
+  (`requiresOrg: 'admin'`, `pnpm test:scope`): see `ee.md`. A finding between two brains is
+  in both queues, and `resolve` carries a dismissal to the copy (`answerLinkedFindings`).
   `configure_brain` still accepts the old `baseline_scan` / `consolidate` arguments only to
   answer with a pointer: dropped from the schema, they would make the call a layout write.
 - `resolve` actions: `dismiss` / `undismiss` for structure, consolidation and policy findings

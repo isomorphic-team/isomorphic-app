@@ -3,7 +3,8 @@
 // Design: docs/design/consistency-checks.md, Part 2 (C4).
 //
 // A pass is budgeted and resumable. Each call plans up to PAIRS_PER_STEP page pairs from
-// its cursor (D1 `brain_passes`, kind 'consolidation', through src/lib/brain-pass.ts),
+// its cursor (D1 `brain_passes`, kind 'consolidation' or, against other brains, one kind
+// per scope, through src/lib/brain-pass.ts),
 // through the gateway, and writes what survives the filters to review_findings. Nothing is written to the brain: every finding waits for a person
 // (the auto tier is off).
 //
@@ -42,6 +43,8 @@ import {
 	continuePass,
 	readPass,
 	readPassItems,
+	passItemKey,
+	type PassItem,
 	savePass,
 	savePassItems,
 	type PassScope,
@@ -53,10 +56,12 @@ import { applyPageEdits } from '../../src/lib/page-patch.ts';
 import { detectSensitive } from '../../src/lib/policy-detectors.ts';
 import {
 	conflictKey,
+	conflictPairPrefix,
 	normalizeDisputedValue,
 	normalizeFactLabel,
 	otherPageRef,
 	readFactLabels,
+	replacePairFindings,
 	upsertFindings,
 	valuesOnPages,
 	type QueueFinding
@@ -385,6 +390,40 @@ export function blockShape(markdown: string): string {
 	return out.join('');
 }
 
+// The model's sentence about a claim calls the pages "page A" and "page B", an order the
+// quotes beside it do not keep. Each is renamed to what the quotes call that page. A name
+// that is a phrase, not a path, takes a capital where it starts a sentence.
+export function namePages(why: string, a: string, b: string, phrase = false): string {
+	return why.replace(/\bpage[ _]([ab])\b/gi, (_, letter: string, at: number) => {
+		const name = letter.toLowerCase() === 'a' ? a : b;
+		const opens = phrase && /(^|[.!?]\s+)$/.test(why.slice(0, at));
+		return opens ? name.charAt(0).toUpperCase() + name.slice(1) : name;
+	});
+}
+
+// The queues that hold a pair's findings, with what every key of the pair starts with in
+// each: this brain's (null), and for a pair between two brains the other brain's.
+export async function pairQueues(
+	a: PageText,
+	b: PageText,
+	homeBrainId?: string
+): Promise<{ brainId: string | null; prefix: string }[]> {
+	const [here, there] = a.other ? [b, a] : [a, b];
+	if (!there.other) return [{ brainId: null, prefix: conflictPairPrefix([a.path, b.path]) }];
+	const { brainId, path } = there.other;
+	return [
+		{ brainId: null, prefix: conflictPairPrefix([here.path, await otherPageRef(brainId, path)]) },
+		...(homeBrainId
+			? [
+					{
+						brainId,
+						prefix: conflictPairPrefix([path, await otherPageRef(homeBrainId, here.path)])
+					}
+				]
+			: [])
+	];
+}
+
 export interface Proposal {
 	// `review` for a patch that passed the checks, `person` for everything else.
 	tier: 'review' | 'person';
@@ -408,7 +447,10 @@ export async function triageFindings(input: {
 	pageShas: Readonly<Record<string, string>>;
 	runId: string;
 	misleading?: (claim: Claim) => Promise<number | undefined>;
-}): Promise<{ findings: QueueFinding[]; dropped: number }> {
+	// The brain the pass runs from. With it, a finding between two brains comes with its
+	// copy for the other brain's queue.
+	homeBrainId?: string;
+}): Promise<{ findings: QueueFinding[]; copies: FindingCopy[]; dropped: number }> {
 	const { a, b } = input;
 	// This brain's page first, when one of the two is another brain's. The finding then
 	// carries this brain's page in `paths`, the other in `other`, and no patch: a finding
@@ -419,6 +461,11 @@ export async function triageFindings(input: {
 	const cited = across ? [here] : [a, b];
 	// Two brains can hold a page at the same path, so the other brain's line says so.
 	const cite = (p: PageText) => (p.other ? `In the other brain, ${p.other.path}` : p.path);
+	// What the explanation calls a page, as the brain holding `mine` reads it.
+	const called = (p: PageText, mine: PageText) =>
+		!across ? p.path : p === mine ? "this brain's page" : "the other brain's page";
+	const why = (c: Claim, mine: PageText) =>
+		namePages(c.why, called(a, mine), called(b, mine), across);
 	const contents = new Map([
 		[a.path, a.content],
 		[b.path, b.content]
@@ -441,6 +488,7 @@ export async function triageFindings(input: {
 	});
 	const scores = await Promise.all(passed.map((c) => input.misleading?.(c)));
 	const out = new Map<string, QueueFinding>();
+	const copies = new Map<string, FindingCopy>();
 	let dropped = input.claims.length - passed.length;
 	for (const [i, c] of passed.entries()) {
 		const misleading = scores[i];
@@ -471,15 +519,21 @@ export async function triageFindings(input: {
 			[c.value_a, c.value_b]
 		);
 		const standing = c.stands === 'a' ? a : c.stands === 'b' ? b : null;
-		out.set(key, {
+		const quote = (p: PageText) => (p === a ? c.quote_a : c.quote_b);
+		// The key the other brain's own pass would give the same disagreement.
+		const linkedKey =
+			there.other && input.homeBrainId
+				? await conflictKey(
+						[there.other.path, await otherPageRef(input.homeBrainId, here.path)],
+						[c.value_a, c.value_b]
+					)
+				: null;
+		const finding: QueueFinding = {
 			key,
 			kind: 'conflict',
 			paths: cited.map((p) => p.path).sort(),
 			headline: `${c.subject}: "${a.title}" says ${c.value_a}, "${b.title}" says ${c.value_b}.`,
-			evidence: [
-				...[here, there].map((p) => `${cite(p)}: "${p === a ? c.quote_a : c.quote_b}"`),
-				c.why
-			],
+			evidence: [...[here, there].map((p) => `${cite(p)}: "${quote(p)}"`), why(c, here)],
 			proposal: {
 				tier: patch ? 'review' : 'person',
 				action: across ? 'person' : c.action,
@@ -494,11 +548,64 @@ export async function triageFindings(input: {
 			runId: input.runId,
 			clusterId: normalizeFactLabel(c.fact ?? '') || null,
 			authorUserId: null,
-			other: there.other ? { ...there.other, sha: input.pageShas[there.path] ?? '' } : null
-		});
+			other: there.other ? { ...there.other, sha: input.pageShas[there.path] ?? '' } : null,
+			linkedKey
+		};
+		out.set(key, finding);
+		if (there.other && input.homeBrainId && linkedKey) {
+			// The same finding as the other brain reads it: its page is the one here, and
+			// this brain's page is the one elsewhere.
+			copies.set(key, {
+				brainId: there.other.brainId,
+				finding: {
+					...finding,
+					key: linkedKey,
+					linkedKey: key,
+					paths: [there.other.path],
+					evidence: [
+						`${there.other.path}: "${quote(there)}"`,
+						`In the other brain, ${here.path}: "${quote(here)}"`,
+						why(c, there)
+					],
+					pageShas: { [there.other.path]: input.pageShas[there.path] ?? '' },
+					other: {
+						brainId: input.homeBrainId,
+						path: here.path,
+						sha: input.pageShas[here.path] ?? ''
+					}
+				}
+			});
+		}
 	}
-	return { findings: [...out.values()], dropped };
+	return { findings: [...out.values()], copies: [...copies.values()], dropped };
 }
+
+// A finding as it goes into another brain's queue.
+export interface FindingCopy {
+	brainId: string;
+	finding: QueueFinding;
+}
+
+// How a pair of pages in two brains is remembered, whichever of the two the pass runs
+// from: under the brain whose id sorts first, naming the second. One check of the pair
+// then stands for both brains, and for a pass against one brain as for one against all.
+export const ACROSS_KIND = 'consolidation:pairs';
+export function acrossMemory(
+	one: { brainId: string; path: string; sha: string },
+	two: { brainId: string; path: string; sha: string },
+	version: string
+): PassItem & { otherBrainId: string } {
+	const [first, second] = one.brainId < two.brainId ? [one, two] : [two, one];
+	return {
+		brainId: first.brainId,
+		otherBrainId: second.brainId,
+		item: `${first.path}|${otherPageId(second.brainId, second.path)}`,
+		fingerprint: pairFingerprint(version, first.sha, second.sha)
+	};
+}
+// What decides whether a pair is checked again: the check's version and both pages'.
+const pairFingerprint = (version: string, shaA: string, shaB: string) =>
+	`${version}:${shaA}:${shaB}`;
 
 // ---------- what earlier passes checked ----------
 
@@ -538,8 +645,8 @@ function checkVersion(): Promise<string> {
 
 const KIND = 'consolidation';
 
-// A pass against other brains keeps its own cursor and pair memory, per scope: one other
-// brain's id, or AGAINST_ALL.
+// A pass against other brains keeps its own cursor per scope: one other brain's id, or
+// AGAINST_ALL. What it has checked is remembered once for all of them (ACROSS_KIND).
 const passKind = (scope?: string) => (scope ? `${KIND}:${scope}` : KIND);
 const scopeOf = (c?: Comparison) => c && (c.all ? AGAINST_ALL : c.brains[0].brainId);
 // What the caller passed as `against`, for a reply that says how to continue.
@@ -665,7 +772,7 @@ export interface ConsolidationTarget {
 	// Start a new pass that checks every pair, ignoring what earlier passes checked.
 	fresh?: boolean;
 	// The brains to compare this one against. Only pairs with one page in this brain
-	// are checked, and the findings land in this brain's queue.
+	// are checked, and each finding lands in this brain's queue and the other's.
 	against?: Comparison;
 	// The step's clock, for STEP_TIME_MS. Date.now unless a test drives it.
 	clock?: () => number;
@@ -749,20 +856,51 @@ export async function advanceConsolidation(
 	});
 	// What earlier passes checked: a pair whose fingerprint still matches costs nothing.
 	const version = await checkVersion();
+	const itemsKind = t.against ? ACROSS_KIND : kind;
 	const lastChecked = state.fresh
 		? new Map<string, string>()
-		: await readPassItems(t.db, t.brainId, kind);
-	const fingerprint = ([a, b]: Pair) =>
-		shas[a] && shas[b] ? `${version}:${shas[a]}:${shas[b]}` : null;
-	const unchanged = (pair: Pair) => {
-		const fp = fingerprint(pair);
-		return fp !== null && lastChecked.get(pair.join('|')) === fp;
+		: await readPassItems(
+				t.db,
+				t.brainId,
+				itemsKind,
+				// A pass against one brain needs only what is remembered between the two.
+				t.against && !t.against.all ? t.against.brains[0].brainId : undefined
+			);
+	// What a pair is remembered by, or null when a page has no version to remember. Planning
+	// asks about a pair many times, so each is worked out once.
+	const memories = new Map<string, PassItem | null>();
+	const memory = (pair: Pair): PassItem | null => {
+		const id = pair.join('|');
+		if (!memories.has(id)) memories.set(id, remembered(pair));
+		return memories.get(id) ?? null;
 	};
-	const checked: { item: string; fingerprint: string; otherBrainId?: string }[] = [];
+	const remembered = ([a, b]: Pair): PassItem | null => {
+		if (!shas[a] || !shas[b]) return null;
+		if (!t.against) {
+			return {
+				brainId: t.brainId,
+				item: `${a}|${b}`,
+				fingerprint: pairFingerprint(version, shas[a], shas[b])
+			};
+		}
+		const [here, there] = byPath.get(a)?.other ? [b, a] : [a, b];
+		const other = byPath.get(there)?.other;
+		return other
+			? acrossMemory(
+					{ brainId: t.brainId, path: here, sha: shas[here] },
+					{ ...other, sha: shas[there] },
+					version
+				)
+			: null;
+	};
+	const unchanged = (pair: Pair) => {
+		const m = memory(pair);
+		return m !== null && lastChecked.get(passItemKey(m.brainId, m.item)) === m.fingerprint;
+	};
+	const checked: PassItem[] = [];
 	const remember = (pair: Pair) => {
-		const fp = fingerprint(pair);
-		const otherBrainId = pair.map((id) => byPath.get(id)?.other?.brainId).find(Boolean);
-		if (fp) checked.push({ item: pair.join('|'), fingerprint: fp, otherBrainId });
+		const m = memory(pair);
+		if (m) checked.push(m);
 	};
 	const plan = planStep(
 		pages,
@@ -774,6 +912,20 @@ export async function advanceConsolidation(
 	);
 	const knownFacts = await readFactLabels(t.db, t.brainId);
 	const found: QueueFinding[] = [];
+	// The copies of findings between two brains, by the brain whose queue each goes into.
+	const copies = new Map<string, QueueFinding[]>();
+	// The pairs this step checked, by the brain whose queue holds their findings (null is
+	// this one), each with the keys the check gave. They replace what the queue held for
+	// the pair.
+	const rechecked = new Map<string | null, { prefix: string; keep: string[] }[]>();
+	const settle = async (a: PageText, b: PageText, keys: ReadonlyMap<string | null, string[]>) => {
+		for (const q of await pairQueues(a, b, t.brainId)) {
+			rechecked.set(q.brainId, [
+				...(rechecked.get(q.brainId) ?? []),
+				{ prefix: q.prefix, keep: keys.get(q.brainId) ?? [] }
+			]);
+		}
+	};
 	// The first pair a refused gateway stopped. Pairs after it may have run in the same
 	// batch; the cursor stays before it, so the next step checks them again.
 	let firstStopped = Infinity;
@@ -836,6 +988,7 @@ export async function advanceConsolidation(
 			if (!passesScreen(conflict)) {
 				state.pairsChecked++;
 				state.pairsScreened++;
+				await settle(a, b, new Map());
 				remember(pair);
 				return;
 			}
@@ -845,7 +998,8 @@ export async function advanceConsolidation(
 				TRIAGE_SCHEMA as unknown as Record<string, unknown>
 			);
 			count(served.model, served.costUsd);
-			const { findings } = await triageFindings({
+			const triaged = await triageFindings({
+				homeBrainId: t.brainId,
 				a,
 				b,
 				claims: served.value.claims ?? [],
@@ -863,7 +1017,13 @@ export async function advanceConsolidation(
 						count
 					)
 			});
-			found.push(...findings);
+			found.push(...triaged.findings);
+			const keys = new Map<string | null, string[]>([[null, triaged.findings.map((f) => f.key)]]);
+			for (const c of triaged.copies) {
+				copies.set(c.brainId, [...(copies.get(c.brainId) ?? []), c.finding]);
+				keys.set(c.brainId, [...(keys.get(c.brainId) ?? []), c.finding.key]);
+			}
+			await settle(a, b, keys);
 			state.pairsChecked++;
 			remember(pair);
 		} catch (err) {
@@ -891,8 +1051,14 @@ export async function advanceConsolidation(
 		await Promise.all(batch);
 	}
 
+	for (const [brainId, pairs] of rechecked) {
+		await replacePairFindings(t.db, brainId ?? t.brainId, pairs);
+	}
 	await upsertFindings(t.db, t.brainId, found, now);
-	await savePassItems(t.db, t.brainId, kind, checked, now);
+	// Each finding between two brains goes into the other brain's queue as well. One batch
+	// at a time: the local database runs a batch as a transaction and cannot nest them.
+	for (const [brainId, list] of copies) await upsertFindings(t.db, brainId, list, now);
+	await savePassItems(t.db, itemsKind, checked, now);
 	state.findings += found.length;
 
 	const firstOpen = Math.min(firstStopped, firstUnstarted);
@@ -922,6 +1088,13 @@ const STOP_TEXT: Record<string, string> = {
 	'too-many-pages-together': `the brains together have more than ${MAX_DUP_PAGES} pages`
 };
 
+// Why a pass stopped, in words.
+export const stopText = (reason: string | null | undefined) =>
+	STOP_TEXT[reason ?? ''] ?? reason ?? 'unknown';
+// The call that starts or continues a pass, as a reply names it.
+export const reviewCall = (against?: string) =>
+	`Call review_brain with check "contradictions"${against ? ` and against "${against}"` : ''}`;
+
 // What the tool says about a step, for the model and for an admin reading the reply.
 // `against` is what the caller passed to compare against: a brain's handle, or AGAINST_ALL.
 export function consolidationStepText(s: ConsolidationState, against?: string): string {
@@ -930,9 +1103,7 @@ export function consolidationStepText(s: ConsolidationState, against?: string): 
 		: against === AGAINST_ALL
 			? 'The check against every other brain'
 			: `The check against "${against}"`;
-	const call = against
-		? `Call review_brain with check "contradictions" and against "${against}"`
-		: 'Call review_brain with check "contradictions"';
+	const call = reviewCall(against);
 	const cost = `$${s.costUsd.toFixed(4)}`;
 	const screened = s.pairsScreened ? ` (${s.pairsScreened} cleared by the screen)` : '';
 	const unchanged = s.pairsUnchanged
@@ -944,8 +1115,7 @@ export function consolidationStepText(s: ConsolidationState, against?: string): 
 	const counts = `${s.pairsChecked} page pair(s) checked${screened}, ${s.pairsSkipped} skipped, ${s.findings} conflict finding(s), ${cost} spent.${unchanged}${deprecated}`;
 	if (s.status === 'done') return `${name} finished: ${counts} validate lists the findings.`;
 	if (s.status === 'stopped') {
-		const why = STOP_TEXT[s.stoppedReason ?? ''] ?? s.stoppedReason ?? 'unknown';
-		return `${name} stopped: ${why}. ${counts} ${call} to resume once that changes.`;
+		return `${name} stopped: ${stopText(s.stoppedReason)}. ${counts} ${call} to resume once that changes.`;
 	}
 	return `${name} in progress: ${counts} ${call} again to continue.`;
 }
@@ -968,6 +1138,9 @@ export function consolidationWire(s: ConsolidationState): ConsolidationStepWire[
 export interface ConsolidationStepReply {
 	text: string;
 	state: ConsolidationState | null;
+	// Set when the step did not run: why the gateway would not open. `state` is then the
+	// pass as it stood.
+	refused?: string;
 }
 
 // Open the gateway for the brain's org and advance its pass one step. The one entry point
@@ -996,8 +1169,9 @@ export async function runConsolidationStep(opts: {
 	});
 	if (!opened.ok) {
 		return {
-			text: `Consolidation did not run: ${STOP_TEXT[opened.reason]}.`,
-			state: await readRun(opts.db, opts.brainId, scopeOf(opts.against))
+			text: `Consolidation did not run: ${stopText(opened.reason)}.`,
+			state: await readRun(opts.db, opts.brainId, scopeOf(opts.against)),
+			refused: opened.reason
 		};
 	}
 	const state = await advanceConsolidation({ ...opts, gateway: opened.gateway });

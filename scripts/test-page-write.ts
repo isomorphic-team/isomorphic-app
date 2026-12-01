@@ -15,6 +15,7 @@
 import {
 	applyPageEdits,
 	applyFieldPatch,
+	nearMiss,
 	validateFieldPatch,
 	MANAGED_FIELD_KEYS,
 	OKF_PAGE_STATUSES
@@ -27,9 +28,12 @@ import {
 	composeCreate,
 	composeUpdate,
 	isPatching,
+	addedText,
 	type PageWriteArgs
 } from '../src/lib/page-write.ts';
 import { parsePaths } from '../src/lib/brain-config.ts';
+import { describeChange, expectationNote, hasDeadlinePhrase } from '../src/lib/change-record.ts';
+import { RECORD_VIEW } from '../src/lib/view-directives.ts';
 
 import { checker } from './check.ts';
 
@@ -136,6 +140,71 @@ check(
 	'edit: empty find refused',
 	!applyPageEdits(BODY, { edits: [{ find: '', replace: 'x' }] }).ok
 );
+
+// ---------- why an edit failed: the usage reason, and the near-miss hint ----------
+{
+	const reasonOf = (r: ReturnType<typeof applyPageEdits>) => (r.ok ? 'ok' : r.reason);
+	check(
+		'reason: a missing anchor is `anchor`',
+		reasonOf(applyPageEdits(BODY, { edits: [{ find: 'nonexistent text', replace: 'x' }] })) ===
+			'anchor'
+	);
+	check(
+		'reason: an ambiguous anchor is `anchor`',
+		reasonOf(applyPageEdits(BODY, { edits: [{ find: 'which', replace: 'that' }] })) === 'anchor'
+	);
+	check(
+		'reason: an empty find is `invalid`, not an anchor miss',
+		reasonOf(applyPageEdits(BODY, { edits: [{ find: '', replace: 'x' }] })) === 'invalid'
+	);
+	check(
+		'reason: an empty append is `invalid`',
+		reasonOf(applyPageEdits(BODY, { append: ' ' })) === 'invalid'
+	);
+	check(
+		'reason: a field patch refusal is `invalid`',
+		(() => {
+			const r = applyFieldPatch({}, { 'bad key': 'x' });
+			return !r.ok && r.reason === 'invalid';
+		})()
+	);
+
+	// A whole table row re-quoted with one digit wrong: the failure the hint is for.
+	const table =
+		'| Date | Total |\n|---|---|\n| 2026-01-02 | 412,300 |\n| 2026-01-05 | 398,516 |\n\nFootnote.';
+	const r = applyPageEdits(table, {
+		edits: [{ find: '| 2026-01-05 | 398,561 |', replace: 'x' }]
+	});
+	const error = r.ok ? '' : r.error;
+	check(
+		'near miss: says how much of the anchor matched',
+		error.includes('The first 20 of its 24 characters match the page'),
+		error
+	);
+	check(
+		'near miss: shows the page side and the sent side of the difference',
+		error.includes('the page has "16 |') && error.includes('where you wrote "61 |"'),
+		error
+	);
+	check('near miss: advises a short anchor', error.includes('Use a short anchor'), error);
+
+	check(
+		'near miss: a whitespace difference is visible',
+		nearMiss('Ask the platform team for access.', 'Ask the platform team\nfor access.').includes(
+			'"\\nfor access."'
+		)
+	);
+	check(
+		'near miss: an anchor running past the end of the page says the page ends',
+		nearMiss('Ask the platform team.', 'Ask the platform team. Then wait.').includes(
+			'the page ends'
+		)
+	);
+	check(
+		'near miss: nothing when too little matches to point anywhere',
+		nearMiss(BODY, 'Completely different text') === ''
+	);
+}
 {
 	// An edit that fails leaves NOTHING applied, including earlier edits in the batch.
 	const r = applyPageEdits(BODY, {
@@ -357,18 +426,26 @@ console.log('\nwrite_page: what it decides before the repository is read (checkP
 // ---------------------------------------------------------------------------
 // wiki/ is content, raw/ is source, wiki/log.md is the changelog.
 const POLICY = { paths: parsePaths({}) };
-const refuses = (r: { ok: boolean; error?: string }, text: string) =>
-	!r.ok && (r as { error: string }).error.includes(text);
+// A refusal pins its message AND the category the usage counters record for it.
+const refuses = (
+	r: { ok: boolean; error?: string; reason?: string },
+	text: string,
+	reason: string
+) => !r.ok && (r as { error: string }).error.includes(text) && r.reason === reason;
 {
 	const ok = checkPageWrite({ path: ' /wiki/a.md', content: 'x' }, POLICY);
 	check('check: the target is normalized', ok.ok && ok.target === 'wiki/a.md');
 	check(
 		'check: a non-.md path',
-		refuses(checkPageWrite({ path: 'wiki/a' }, POLICY), 'must end in .md')
+		refuses(checkPageWrite({ path: 'wiki/a' }, POLICY), 'must end in .md', 'invalid')
 	);
 	check(
 		'check: content AND a patch is refused, not one silently dropped',
-		refuses(checkPageWrite({ path: 'wiki/a.md', content: 'x', append: 'y' }, POLICY), 'not both')
+		refuses(
+			checkPageWrite({ path: 'wiki/a.md', content: 'x', append: 'y' }, POLICY),
+			'not both',
+			'invalid'
+		)
 	);
 	check(
 		'check: an EMPTY edits list is not a patch, so content alone passes',
@@ -376,11 +453,11 @@ const refuses = (r: { ok: boolean; error?: string }, text: string) =>
 	);
 	check(
 		'check: source material',
-		refuses(checkPageWrite({ path: 'raw/a.md' }, POLICY), 'source material')
+		refuses(checkPageWrite({ path: 'raw/a.md' }, POLICY), 'source material', 'invalid')
 	);
 	check(
 		'check: the changelog',
-		refuses(checkPageWrite({ path: 'wiki/log.md' }, POLICY), 'maintained automatically')
+		refuses(checkPageWrite({ path: 'wiki/log.md' }, POLICY), 'maintained automatically', 'invalid')
 	);
 	check(
 		'check: outside content is NOT refused yet (an existing page there stays updatable)',
@@ -388,7 +465,11 @@ const refuses = (r: { ok: boolean; error?: string }, text: string) =>
 	);
 	check(
 		'check: a bad field patch is refused before any read',
-		refuses(checkPageWrite({ path: 'wiki/a.md', fields: { title: 'x' } }, POLICY), 'title')
+		refuses(
+			checkPageWrite({ path: 'wiki/a.md', fields: { title: 'x' } }, POLICY),
+			'title',
+			'invalid'
+		)
 	);
 	check('isPatching: append', isPatching({ append: '' }));
 	check('isPatching: edits', isPatching({ edits: [{ find: 'a', replace: 'b' }] }));
@@ -422,19 +503,19 @@ console.log('\nwrite_page: create, update, or refuse (planPageWrite)');
 	);
 	check(
 		'plan: mode update on a MISSING page is refused',
-		refuses(plan({ content: 'x', mode: 'update' }, null), 'does not exist')
+		refuses(plan({ content: 'x', mode: 'update' }, null), 'does not exist', 'not_found')
 	);
 	check(
 		'plan: append to a missing page is refused, naming the verb',
-		refuses(plan({ append: 'x' }, null), 'nothing to append to')
+		refuses(plan({ append: 'x' }, null), 'nothing to append to', 'not_found')
 	);
 	check(
 		'plan: edits to a missing page is refused, naming the verb',
-		refuses(plan({ edits: [{ find: 'a', replace: 'b' }] }, null), 'nothing to edit')
+		refuses(plan({ edits: [{ find: 'a', replace: 'b' }] }, null), 'nothing to edit', 'not_found')
 	);
 	check(
 		'plan: a new page OUTSIDE content is refused here',
-		refuses(plan({ content: 'x' }, null, 'README.md'), 'outside')
+		refuses(plan({ content: 'x' }, null, 'README.md'), 'outside', 'invalid')
 	);
 	check(
 		'plan: an existing page outside content is still updatable',
@@ -446,11 +527,15 @@ console.log('\nwrite_page: create, update, or refuse (planPageWrite)');
 
 	check(
 		'plan: mode create on an existing page is the clobber guard',
-		refuses(plan({ content: 'x', mode: 'create' }, PAGE_NOW), 'already exists')
+		refuses(plan({ content: 'x', mode: 'create' }, PAGE_NOW), 'already exists', 'conflict')
 	);
 	check(
 		'plan: a STALE sha is refused (the editor must not save over a newer version)',
-		refuses(plan({ content: 'x', sha: 'sha-old' }, PAGE_NOW), 'changed since you opened it')
+		refuses(
+			plan({ content: 'x', sha: 'sha-old' }, PAGE_NOW),
+			'changed since you opened it',
+			'conflict'
+		)
 	);
 	check(
 		'plan: the current sha passes',
@@ -462,12 +547,19 @@ console.log('\nwrite_page: create, update, or refuse (planPageWrite)');
 	check('plan: no sha is a conversational caller and passes', plan({ content: 'x' }, PAGE_NOW).ok);
 	check(
 		'plan: the clobber guard outranks the sha guard',
-		refuses(plan({ content: 'x', mode: 'create', sha: 'sha-old' }, PAGE_NOW), 'already exists')
+		refuses(
+			plan({ content: 'x', mode: 'create', sha: 'sha-old' }, PAGE_NOW),
+			'already exists',
+			'conflict'
+		)
 	);
-	check('plan: nothing to update is refused', refuses(plan({}, PAGE_NOW), 'Nothing to update'));
+	check(
+		'plan: nothing to update is refused',
+		refuses(plan({}, PAGE_NOW), 'Nothing to update', 'invalid')
+	);
 	check(
 		'plan: an empty edits list is still nothing',
-		refuses(plan({ edits: [] }, PAGE_NOW), 'Nothing to update')
+		refuses(plan({ edits: [] }, PAGE_NOW), 'Nothing to update', 'invalid')
 	);
 	for (const [label, args] of [
 		['title', { title: 'B' }],
@@ -673,6 +765,321 @@ const TODAY = '2026-09-23';
 		f.ok && !f.notes.some((n) => n.startsWith('heads up:'))
 	);
 	check('update: a bad field is refused', !up({ fields: { title: 'x' } }).ok);
+}
+
+console.log('\nwrite_page: the commitment prompt (expectationNote)');
+{
+	const NOTE = 'check_at: YYYY-MM-DD';
+	const create = (args: Parameters<typeof composeCreate>[1]) => {
+		const c = composeCreate('wiki/decisions/pricing.md', args, TODAY);
+		if (!c.ok) throw new Error('compose failed');
+		return describeChange({
+			kind: 'create',
+			path: 'wiki/decisions/pricing.md',
+			title: c.title,
+			expectation: { frontmatter: c.frontmatter }
+		});
+	};
+	const dec = create({ content: 'Raise the price.', title: 'Pricing', type: 'Decision' });
+	check(
+		'create: a Decision page without check_at carries the prompt in done',
+		dec.done.includes(NOTE)
+	);
+	check('create: ... and in proposed', dec.proposed.includes(NOTE));
+	const GUARD = 'does not already show its record (read it first)';
+	check(
+		'create: the note offers the record view with its guard, in done and proposed',
+		[dec.done, dec.proposed].every((t) => t.includes(GUARD) && t.includes(RECORD_VIEW)),
+		dec.proposed
+	);
+	check(
+		'create: the note says the offer applies when this page links to the claim page',
+		[dec.done, dec.proposed].every((t) =>
+			t.includes('If this page links to the page whose claim it tests')
+		),
+		dec.done
+	);
+	check(
+		'create: the record offer appears once per write',
+		dec.done.split(RECORD_VIEW).length === 2 && dec.proposed.split(RECORD_VIEW).length === 2
+	);
+	check(
+		'create: a Commitment type matches too, any case',
+		create({ content: 'x', title: 'T', type: 'commitment' }).done.includes(NOTE)
+	);
+	check(
+		'create: another type gets none',
+		!create({ content: 'x', title: 'T', type: 'Meeting' }).done.includes(NOTE) &&
+			!create({ content: 'x', title: 'T', type: 'Meeting' }).proposed.includes(NOTE)
+	);
+	check('create: no type gets none', !create({ content: 'x', title: 'T' }).done.includes(NOTE));
+	check(
+		'create: a check_at already set silences it',
+		!create({
+			content: 'x',
+			title: 'T',
+			type: 'Decision',
+			fields: { check_at: '2026-12-01' }
+		}).done.includes(NOTE)
+	);
+	check(
+		'create: an outcome already set silences it',
+		!create({
+			content: 'x',
+			title: 'T',
+			type: 'Decision',
+			fields: { outcome: 'held' }
+		}).done.includes(NOTE)
+	);
+
+	const up = (
+		fields: Record<string, string | null>,
+		existing: Frontmatter = { type: 'Decision' }
+	) => {
+		const c = composeUpdate(
+			'wiki/decisions/pricing.md',
+			withFrontmatter(existing, 'Body.'),
+			{ fields },
+			TODAY,
+			24
+		);
+		if (!c.ok) throw new Error('compose failed');
+		return describeChange({
+			kind: 'update',
+			path: 'wiki/decisions/pricing.md',
+			label: c.label,
+			notes: c.notes,
+			expectation: { frontmatter: c.frontmatter, patch: fields }
+		});
+	};
+	check(
+		'update: setting expected without check_at carries the prompt',
+		up({ expected: 'Churn under 5%' }).done.includes(NOTE)
+	);
+	check(
+		'update: expected with check_at set in the same call gets none',
+		!up({ expected: 'Churn under 5%', check_at: '2026-12-01' }).done.includes(NOTE)
+	);
+	check(
+		'update: a page that already has check_at gets none',
+		!up({ expected: 'x' }, { type: 'Decision', check_at: '2026-12-01' }).done.includes(NOTE)
+	);
+	check(
+		'update: a write that does not touch expected gets none',
+		!up({ owner: 'pat' }).done.includes(NOTE)
+	);
+	check(
+		'update: removing expected gets none',
+		!up({ expected: null }, { type: 'Decision', expected: 'x' }).done.includes(NOTE)
+	);
+	check(
+		'update: expectationNote is empty with no patch',
+		expectationNote({ kind: 'update', frontmatter: { expected: 'x' } }) === ''
+	);
+}
+
+console.log('\nwrite_page: the compare note (outcome set on a page with expected)');
+{
+	const COMPARE = 'If it met what was expected, say so in one line and stop';
+	const note = (
+		frontmatter: Frontmatter,
+		patch?: Record<string, unknown>,
+		kind: 'create' | 'update' = 'update'
+	) => expectationNote({ kind, frontmatter, patch });
+	const dec: Frontmatter = {
+		type: 'Decision',
+		expected: 'Churn falls below 3%',
+		outcome: 'Churn was 5%'
+	};
+	check(
+		'compare: outcome in this call on a page with expected fires',
+		note(dec, { outcome: 'Churn was 5%' }).includes(COMPARE)
+	);
+	{
+		// The real create path: composeCreate, then describeChange with no patch.
+		const made = (fields: Record<string, unknown>) => {
+			const c = composeCreate(
+				'wiki/decisions/pricing.md',
+				{ content: 'Raised the price.', title: 'Pricing', type: 'Decision', fields } as Parameters<
+					typeof composeCreate
+				>[1],
+				TODAY
+			);
+			if (!c.ok) throw new Error('compose failed');
+			return describeChange({
+				kind: 'create',
+				path: 'wiki/decisions/pricing.md',
+				title: c.title,
+				expectation: { frontmatter: c.frontmatter }
+			});
+		};
+		const both = made({ expected: 'Churn falls below 3%', outcome: 'Churn was 5%' });
+		check(
+			'compare: a create with expected and outcome carries it in done and proposed',
+			both.done.includes(COMPARE) && both.proposed.includes(COMPARE)
+		);
+		check(
+			'compare: a create with expected only gets the commitment prompt, not the compare',
+			!made({ expected: 'x' }).done.includes(COMPARE)
+		);
+	}
+	check(
+		'compare: no expected, none',
+		note({ type: 'Decision', outcome: 'x' }, { outcome: 'x' }) === ''
+	);
+	check(
+		'compare: outcome not in this call, none',
+		!note(dec, { check_at: '2026-12-01' }).includes(COMPARE) && !note(dec).includes(COMPARE)
+	);
+	check(
+		'compare: an empty outcome in the patch, none',
+		!note({ ...dec, outcome: '' }, { outcome: '' }).includes(COMPARE)
+	);
+	const both = note(dec, { expected: 'Churn falls below 3%', outcome: 'Churn was 5%' });
+	check(
+		'compare: {expected, outcome} yields only the compare text',
+		both.includes(COMPARE) &&
+			!both.includes('check_at') &&
+			!both.includes('One commitment per page')
+	);
+	check(
+		'compare: names the revise branch, the no-linked-claim branch and the yes gate',
+		[
+			'ONE question offering to revise that page',
+			'do not edit it in this reply',
+			'no claim page is linked and ask which page'
+		].every((t) => dec.expected && note(dec, { outcome: 'z' }).includes(t))
+	);
+	check(
+		'compare: no quoted opening and no new-commitment line',
+		!note(dec, { outcome: 'z' }).includes('Happened:') &&
+			!note(dec, { outcome: 'z' }).includes('new commitment')
+	);
+	check('compare: never says surprise', !/surprise/i.test(note(dec, { outcome: 'z' })));
+}
+
+console.log('\nwrite_page: the deadline-phrase note');
+{
+	const DEADLINE = 'This reads like a commitment';
+	const MEETING: Frontmatter = { type: 'Meeting', title: 'Weekly' };
+	const note = (
+		added: string[],
+		frontmatter: Frontmatter = MEETING,
+		kind: 'create' | 'update' = 'update',
+		patch?: Record<string, unknown>
+	) => expectationNote({ kind, frontmatter, added, patch });
+	const fired = (n: string) => n.includes(DEADLINE);
+	check(
+		'deadline: "by Friday" in an append gets the note',
+		fired(note(['Ship the draft by Friday.']))
+	);
+	check('deadline: before a month', fired(note(['Sign before March'])));
+	check('deadline: until an ISO date', fired(note(['Hold until 2026-12-01'])));
+	check('deadline: due next week', fired(note(['Report due next week'])));
+	check('deadline: case-insensitive', fired(note(['BY MONDAY'])));
+	check(
+		'deadline: the text names the page type and the field call',
+		note(['by Friday']).includes('type Commitment') &&
+			note(['by Friday']).includes('{expected, check_at: YYYY-MM-DD}')
+	);
+	for (const text of [
+		'sent by the team',
+		'before the merger',
+		'a decision on 2026-12-01',
+		'Friday works',
+		'standby',
+		'by 5pm'
+	])
+		check(`deadline: "${text}" gets none`, !fired(note([text])));
+	check('deadline: nothing added gets none', note([]) === '' && note([], MEETING, 'create') === '');
+	check(
+		'deadline: a page with check_at gets none',
+		note(['by Friday'], { ...MEETING, check_at: '2026-12-01' }) === ''
+	);
+	check(
+		'deadline: a page with an outcome gets none',
+		note(['by Friday'], { ...MEETING, outcome: 'held' }) === ''
+	);
+	check(
+		'deadline: a new page of another type gets it from its body',
+		fired(note(['by Friday'], MEETING, 'create'))
+	);
+	const decision: Frontmatter = { type: 'Decision' };
+	check(
+		'deadline: a Decision page is the type trigger, not this one',
+		note(['by Friday'], decision, 'update') === '' &&
+			note(['by Friday'], decision, 'create') !== '' &&
+			!fired(note(['by Friday'], decision, 'create'))
+	);
+	check(
+		'deadline: expected set on another type gives the field note, once',
+		(() => {
+			const n = note(['by Friday'], { ...MEETING, expected: 'x' }, 'update', { expected: 'x' });
+			return n !== '' && !fired(n);
+		})()
+	);
+	check(
+		'deadline: the note states the consequence and the remedy',
+		[
+			'will not appear in validate',
+			'its own page',
+			'Create it now',
+			'keep your own follow-up field'
+		].every((t) => note(['by Friday']).includes(t)),
+		note(['by Friday'])
+	);
+	check(
+		'deadline: the note tells an agent that already made the page to ignore it',
+		note(['by Friday']).endsWith(' (If you already made it, ignore this.)')
+	);
+	check(
+		'deadline and update notes do not carry the record offer',
+		!note(['by Friday']).includes(RECORD_VIEW) &&
+			!expectationNote({
+				kind: 'update',
+				frontmatter: { type: 'Decision', expected: 'x' },
+				patch: { expected: 'x' }
+			}).includes(RECORD_VIEW)
+	);
+	// A page that already carries a check date under its own key is not asked for check_at.
+	{
+		const prompts = (frontmatter: Frontmatter, kind: 'create' | 'update' = 'create') =>
+			expectationNote({ kind, frontmatter }) !== '';
+		check(
+			'follow-up date: a dated due on a Decision gets no check_at prompt',
+			!prompts({ type: 'Decision', due: '2026-12-01' })
+		);
+		check(
+			'follow-up date: a due that is not a date still gets the prompt',
+			prompts({ type: 'Decision', due: 'when the audit lands' })
+		);
+		check(
+			'follow-up date: an update that set expected on a page with a dated due is silent',
+			expectationNote({
+				kind: 'update',
+				frontmatter: { type: 'Decision', expected: 'x', due: '2026-12-01' },
+				patch: { expected: 'x' }
+			}) === ''
+		);
+	}
+	check('deadline: hasDeadlinePhrase matches the plain case', hasDeadlinePhrase('due Tuesday'));
+
+	// Added text only: the existing page body is never read.
+	check(
+		'added: an append and the new side of each edit count',
+		addedText({ append: 'a', edits: [{ find: 'x', replace: 'b' }] }).join('|') === 'a|b'
+	);
+	check(
+		'added: the text an edit replaces does not count',
+		!addedText({ edits: [{ find: 'by Friday', replace: 'soon' }] }).some(hasDeadlinePhrase)
+	);
+	check('added: nothing patched, nothing added', addedText({}).length === 0);
+	const withDeadline = withFrontmatter({ ...MEETING }, 'Old text: ship by Friday.');
+	const c = composeUpdate('wiki/m.md', withDeadline, { fields: { owner: 'pat' } }, TODAY, 24);
+	check(
+		'added: a metadata-only write to a page that already says "by Friday" gets none',
+		c.ok && note(addedText({}), c.frontmatter) === ''
+	);
 }
 
 done();

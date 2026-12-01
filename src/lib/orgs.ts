@@ -26,6 +26,7 @@ import {
 	githubAppConnectionId,
 	type StorageConnection
 } from './storage-connections.ts';
+import { tagFailure } from './failure-reason.ts';
 
 // Four roles, ordered least → most privileged. Writes require `editor`+;
 // `viewer` is read-only. `admin`/`owner` add member-management powers. `owner`
@@ -203,15 +204,24 @@ export interface TenantOpts {
 // `actual` is nullable because a caller can reach a brain without holding any role in
 // the organization that owns it. A null has to read as "you are not a member", never
 // as "your role is undefined" or as "no gate".
+/** A role below what an action requires. Its usage reason is `permission`. */
+export class RoleError extends Error {
+	override readonly name = 'RoleError';
+	constructor(message: string) {
+		super(message);
+		tagFailure(this, 'permission');
+	}
+}
+
 export function assertRole(actual: Role | null, required?: Role): void {
 	if (!required) return;
 	if (!actual) {
-		throw new Error(
+		throw new RoleError(
 			`This action requires ${required} access in the organization, and you are not a member of it.`
 		);
 	}
 	if (!roleAtLeast(actual, required)) {
-		throw new Error(
+		throw new RoleError(
 			`This action requires ${required} access or higher, but your role is ${actual}.`
 		);
 	}
@@ -470,6 +480,47 @@ export async function listBrainsInOrg(db: D1Database, orgId: string): Promise<Br
 		.prepare(`SELECT * FROM brains WHERE org_id = ?1 ORDER BY created_at ASC, brain_id ASC`)
 		.bind(orgId)
 		.all<Brain>();
+	return results ?? [];
+}
+
+// A brain with what opening its storage takes, and no person's role on it.
+export type StoredBrain = Pick<
+	AccessibleBrain,
+	| 'brain_id'
+	| 'handle'
+	| 'org_id'
+	| 'repo_owner'
+	| 'repo_name'
+	| 'installation_id'
+	| 'storage_connection_id'
+	| 'storage_kind'
+	| 'storage_root'
+>;
+
+// Every brain an org holds that has storage to open, ignoring who can reach it, and
+// none when the org is suspended. NOT an access query. Its callers are the scheduled
+// organization pass (src/lib/org-pass.ts), which runs as the organization and decides
+// for itself which of these it reads, and the count of brains taking part that
+// `configure_brain` reports, from which only the number leaves. Anything that decides
+// what a PERSON may open goes through listAccessibleBrains and effectiveBrainRole.
+export async function listStoredBrainsInOrg(db: D1Database, orgId: string): Promise<StoredBrain[]> {
+	const { results } = await db
+		.prepare(
+			`SELECT b.brain_id AS brain_id, b.handle AS handle, b.org_id AS org_id,
+			        b.repo_owner AS repo_owner, b.repo_name AS repo_name,
+			        CAST(c.external_id AS INTEGER) AS installation_id,
+			        b.storage_connection_id AS storage_connection_id,
+			        c.kind AS storage_kind, b.storage_root AS storage_root
+			   FROM brains b
+			   JOIN orgs o ON o.org_id = b.org_id
+			   JOIN storage_connections c ON c.connection_id = b.storage_connection_id
+			  WHERE b.org_id = ?1
+			    AND o.suspended_at IS NULL
+			    AND b.archived_at IS NULL
+			  ORDER BY b.created_at ASC, b.brain_id ASC`
+		)
+		.bind(orgId)
+		.all<StoredBrain>();
 	return results ?? [];
 }
 
