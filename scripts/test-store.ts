@@ -84,7 +84,7 @@ import {
 	githubConnectionForAccount,
 	platformFilesBinding
 } from '../src/lib/storage-connections.ts';
-import { localD1 } from '../src/local/d1-sqlite.ts';
+import { INDEX_MIGRATIONS_DIR, localD1 } from '../src/local/d1-sqlite.ts';
 import { bindFixtureStorage } from './fixture-storage.ts';
 import { listAccessibleBrains } from '../src/lib/orgs.ts';
 import { d1Index, indexRefs } from '../src/lib/brain-index.ts';
@@ -944,7 +944,7 @@ for (const backend of BACKENDS) {
 	const to3 = { store: dest3, locator: repo };
 	const scope = { brainId: 'b1', orgId: 'o1', actorUserId: 'ann' };
 	// The page index, built while the brain was in its repository.
-	const { index } = indexRefs(d1Index(db), 'b1');
+	const { index } = indexRefs(d1Index(localD1(':memory:', INDEX_MIGRATIONS_DIR).db), 'b1');
 	await index.ensureFresh(source, repo, DEFAULT_BRAIN_CONFIG);
 	const indexed = async () => (await index.listPages()).map((p) => p.path).sort();
 	const before = await indexed();

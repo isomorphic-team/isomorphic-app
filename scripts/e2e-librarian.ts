@@ -198,7 +198,7 @@ const getContext = async () => {
 		db,
 		brainId,
 		...(() => {
-			const refs = indexRefs(d1Index(indexDb, { fullText: true }), brainId);
+			const refs = indexRefs(d1Index(indexDb), brainId);
 			if (!breakAdvisory) return refs;
 			const index = Object.create(refs.index) as typeof refs.index;
 			index.allFields = async () => {
@@ -2003,7 +2003,7 @@ try {
 		orgContext,
 		listOrgs: () => listAccessibleOrgs(db, [USER]),
 		listBrains: () => listAccessibleBrains(db, [USER]),
-		openIndex: d1Index(indexDb, { fullText: true }),
+		openIndex: d1Index(indexDb),
 		activeBrainId: () => activeId,
 		setActiveBrain: async (id: string) => {
 			activeId = id;
