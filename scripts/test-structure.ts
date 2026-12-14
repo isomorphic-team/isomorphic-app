@@ -381,6 +381,81 @@ Body text.
 	);
 }
 
+// ---------- frontmatter survives an edit that does not touch it ----------
+//
+// Each block is valid YAML another producer may write. Adding one key to the page must
+// leave every line of it as it was, and `read` is what the parser must make of `k`.
+
+{
+	const opaque = Symbol('opaque');
+	const CASES: [name: string, block: string, read: string | string[] | typeof opaque][] = [
+		['flow mapping', 'k: { by: agent/1, at: "2026-06-20T22:53:05Z" }', opaque],
+		['flow mapping over two lines', 'k: { by: agent/1,\n  at: "2026-06-20" }', opaque],
+		['list of flow mappings', 'k:\n  - { name: year, type: integer }\n  - { name: seg }', opaque],
+		['flow list of mappings', 'k: [{ by: "human:x", at: "2026-06-25" }]', opaque],
+		['list of mappings at the margin', 'k:\n- id: x\n  resource: /a.md', opaque],
+		['blank line inside a nested value', 'k:\n  - id: x\n\n  - id: y', opaque],
+		['literal scalar, chomped', 'k: |-\n  one\n\n  two', opaque],
+		['folded scalar', 'k: >-\n  one\n  two', 'one two'],
+		['plain scalar over two lines', 'k: one\n  two', 'one two'],
+		['list at the margin', 'k:\n- a\n- b', ['a', 'b']],
+		['comment inside a list', 'k:\n  - a\n  # why\n  - b', ['a', 'b']],
+		['flow list with a quoted comma', 'k: ["a, b", c]', ['a, b', 'c']],
+		['flow list over lines', 'k: [\n  a,\n  b,\n]', ['a', 'b']],
+		['flow list holding an apostrophe', "k: [it's, b]", ["it's", 'b']],
+		['empty flow list', 'k: []', []],
+		['quoted number', 'k: "02134"', '02134'],
+		['quoted boolean', "k: 'true'", 'true'],
+		['doubled single quote', "k: 'it''s'", "it's"],
+		['hash inside quotes', 'k: "Room # 4"', 'Room # 4'],
+		['trailing comment', 'k: draft # for now', 'draft'],
+		['comment after a quoted value', 'k: "a" # note', 'a'],
+		['null', 'k: null', ''],
+		['tilde', 'k: ~', ''],
+		['quoted null', 'k: "null"', 'null'],
+		['comment lines and an unreadable key', '# top\nk: v\nx-acme.owner: z\n# end', 'v']
+	];
+	for (const [name, block, read] of CASES) {
+		const page = `---\ntype: Metric\n${block}\nlast: z\n---\n\nBody.\n`;
+		const { frontmatter, body } = parseFrontmatter(page);
+		const value = frontmatter?.k;
+		check(
+			`kept fm: ${name}: read`,
+			read === opaque ? isFrontmatterBlock(value) : JSON.stringify(value) === JSON.stringify(read),
+			JSON.stringify(value)
+		);
+		check(`kept fm: ${name}: next key still read`, frontmatter?.last === 'z');
+		const edited = withFrontmatter({ ...frontmatter!, added: 'x' }, body, { onto: page });
+		check(
+			`kept fm: ${name}: an unrelated edit leaves it alone`,
+			edited === page.replace('\nlast: z\n', '\nlast: z\nadded: x\n'),
+			edited
+		);
+	}
+}
+
+{
+	const page = '---\n# owner below\nowner: "007"\nstage: won # final\nstage: lost\n---\n\nBody.\n';
+	const { frontmatter, body } = parseFrontmatter(page);
+	const changed = withFrontmatter({ ...frontmatter!, owner: 'sam' }, body, { onto: page });
+	check(
+		'kept fm: a changed key is rewritten in place, a repeated key written once',
+		changed === '---\n# owner below\nowner: sam\nstage: lost\n---\n\nBody.\n',
+		changed
+	);
+	const { owner: _gone, ...rest } = frontmatter!;
+	const removed = withFrontmatter(rest, body, { onto: page });
+	check('kept fm: a removed key is not resurrected', !removed.includes('007'), removed);
+	check(
+		'kept fm: the text "null" is quoted, so it does not read back as empty',
+		parseFrontmatter(withFrontmatter({ a: 'null' }, '')).frontmatter?.a === 'null'
+	);
+	check(
+		'kept fm: only a line of exactly --- closes the block',
+		parseFrontmatter('---\na: b\n---- not a fence\nc: d\n---\n\nBody.\n').frontmatter?.c === 'd'
+	);
+}
+
 // ---------- page title: ONE resolver, H1 included ----------
 //
 // Redundancy #1: a page states its name three ways (frontmatter, body H1, filename)

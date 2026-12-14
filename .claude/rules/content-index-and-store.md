@@ -123,7 +123,7 @@ a derived index in D1 (`src/lib/brain-index.ts`, schema in `migrations/`).
 - **Queryable frontmatter** (`brain_page_fields`): every scalar or list-of-scalar key, capped
   per page (`MAX_FIELD_KEYS_PER_PAGE`); optional `indexedFields` in `.isomorphic.json`
   restricts. Nested frontmatter blocks are not indexed.
-- **`INDEX_SCHEMA_VERSION` (4) bumps trigger a lazy rebuild from stored content**
+- **`INDEX_SCHEMA_VERSION` (5) bumps trigger a lazy rebuild from stored content**
   (`rebuildDerivedFromStore`: titles, fields and links, no refetch). Bump it when stored rows
   would be wrong under new derivation rules.
 - **No unbounded work in one read.** `rebuildDerivedFromStore` walks `REBUILD_PAGE_BUDGET`
