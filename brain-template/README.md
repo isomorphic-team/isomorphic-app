@@ -18,6 +18,6 @@ your pages are data, not a derivative work of the software. Pick whatever licens
 for this repo, or none.
 
 Pages are ordinary markdown in the
-[Open Knowledge Format](https://github.com/GoogleCloudPlatform/knowledge-catalog/blob/main/okf/SPEC.md),
+[Open Knowledge Format](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md),
 so they stay readable, greppable, and editable without any of the platform's tooling. Clone
 this repo and you have everything, whether or not you keep using Isomorphic.

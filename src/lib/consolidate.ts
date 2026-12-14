@@ -263,6 +263,8 @@ export function computeTensions(input: TensionInput): Tension[] {
 	// no inbound link is not stranded the way a concept page is.
 	for (const p of content) {
 		if (isFolderNoteName(baseOf(p.path))) continue;
+		// A retired page is kept for what once linked to it, so it needs no new links.
+		if (input.fields?.get(p.path)?.get('status')?.[0] === 'deprecated') continue;
 		const inn = inbound.get(p.path) ?? 0;
 		const outn = outbound.get(p.path) ?? 0;
 		if (inn === 0 && outn === 0) {
@@ -272,7 +274,7 @@ export function computeTensions(input: TensionInput): Tension[] {
 				paths: [p.path],
 				headline: `"${p.title}" is an island: nothing links to it and it links to nothing.`,
 				evidence: [p.path, '0 inbound links, 0 outbound links'],
-				move: 'Read it. Either link it into the folder note and out to what it depends on, or archive it (status: archived via write_page fields) if it is spent.',
+				move: 'Read it. Either link it into the folder note and out to what it depends on, or set its status to deprecated if it is spent.',
 				weight: 3
 			});
 		} else if (inn === 0) {

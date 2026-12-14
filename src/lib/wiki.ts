@@ -374,7 +374,14 @@ export interface PageLink {
 	raw: string;
 }
 
-const MD_LINK_RE = /!?\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
+// A link destination: bare, or in angle brackets when it holds a space.
+const DEST = String.raw`<[^<>\n]*>|[^)\s<][^)\s]*`;
+const MD_LINK_RE = new RegExp(String.raw`(!?\[[^\]]*\]\()(${DEST})((?:\s+"[^"]*")?\))`, 'g');
+// A reference link's definition, `[label]: target "title"`. A footnote (`[^id]:`) is not one.
+const LINK_DEF_RE =
+	/^( {0,3}\[(?!\^)[^\]\n]+\]:[ \t]+)(<[^<>\n]*>|[^\s<]\S*)((?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*)$/gm;
+// The frontmatter fields whose value is a path to another page (OKF §6.2).
+const PATH_FIELDS = ['superseded_by'];
 const WIKI_LINK_RE = /\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g;
 const FENCE_RE = /^[ \t]*(```+|~~~+)/;
 const INLINE_CODE_RE = /(`+)(?:(?!\1)[\s\S])*?\1/g;
@@ -410,13 +417,32 @@ export function nextFence(line: string, fence: string | null): string | null {
 	return m && m[1][0] === fence[0] && m[1].length >= fence.length ? null : fence;
 }
 
-export function extractLinks(body: string): PageLink[] {
-	const scannable = maskCode(body);
+// Is this href a URL, or an anchor on the same page, rather than a path in the brain?
+export function isExternalHref(href: string): boolean {
+	return /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(href.trim());
+}
+
+const unbracket = (dest: string) => (dest.startsWith('<') ? dest.slice(1, -1).trim() : dest);
+
+// Every link in a page or a body: inline links, reference definitions, [[wikilinks]], and,
+// when the text has frontmatter, its path fields.
+export function extractLinks(content: string): PageLink[] {
+	const scannable = maskCode(content);
 	const links: PageLink[] = [];
-	for (const m of scannable.matchAll(MD_LINK_RE)) {
-		const href = m[2];
-		if (/^(https?:|mailto:|#)/i.test(href)) continue;
-		links.push({ kind: 'md', target: href, raw: m[0] });
+	for (const re of [MD_LINK_RE, LINK_DEF_RE]) {
+		for (const m of scannable.matchAll(re)) {
+			const href = unbracket(m[2]);
+			if (href === '' || isExternalHref(href)) continue;
+			links.push({ kind: 'md', target: href, raw: m[0] });
+		}
+	}
+	const { frontmatter } = parseFrontmatter(content);
+	for (const key of PATH_FIELDS) {
+		const value = frontmatter?.[key];
+		// A value written as a link was found above.
+		if (typeof value !== 'string' || value === '' || value.includes('](')) continue;
+		if (value.startsWith('[[') || isExternalHref(value)) continue;
+		links.push({ kind: 'md', target: value, raw: value });
 	}
 	for (const m of scannable.matchAll(WIKI_LINK_RE)) {
 		links.push({ kind: 'wiki', target: m[1].trim(), raw: m[0] });
@@ -496,10 +522,25 @@ export function resolveWikilink(index: WikilinkIndex, rawTarget: string): string
 	return index.byPath.get(key) ?? index.byName.get(key) ?? index.byTitle.get(key);
 }
 
+function decodePath(path: string): string {
+	try {
+		return decodeURIComponent(path);
+	} catch {
+		return path; // a bare `%` in a file name, not an escape
+	}
+}
+
+// The characters that would end or change a markdown destination.
+const encodePath = (path: string) =>
+	path.replace(
+		/[\s%()<>#?"\\]/g,
+		(c) => encodeURIComponent(c).replace(/[()]/, (p) => '%' + p.charCodeAt(0).toString(16)) // encodeURIComponent leaves parentheses
+	);
+
 // Resolve a relative href written in `fromPath` to a repo-root path.
-// Strips #fragments. A leading "/" means repo root.
+// Strips #fragments and decodes percent-escapes. A leading "/" means repo root.
 export function resolveRelative(fromPath: string, href: string): string {
-	const clean = href.split('#')[0].split('?')[0];
+	const clean = decodePath(href.split('#')[0].split('?')[0]);
 	if (clean === '') return fromPath;
 	const parts = clean.startsWith('/')
 		? clean.slice(1).split('/')
@@ -513,8 +554,8 @@ export function resolveRelative(fromPath: string, href: string): string {
 	return out.join('/');
 }
 
-// Relative href from one repo path to another (for writing links).
-export function relativeHref(fromPath: string, toPath: string): string {
+// The relative path from one repo path to another, as plain text.
+export function relativePath(fromPath: string, toPath: string): string {
 	const from = fromPath.split('/').slice(0, -1);
 	const to = toPath.split('/');
 	let common = 0;
@@ -523,34 +564,71 @@ export function relativeHref(fromPath: string, toPath: string): string {
 	return [...Array(ups).fill('..'), ...to.slice(common)].join('/');
 }
 
-// Rewrite every markdown link in `body` (written in page `fromPath`) that
-// resolves to `oldTarget` so it points at `newTarget` instead. Returns the
-// new body and how many links changed.
+// The same path as a link destination: percent-encoded, so it needs no brackets.
+export function relativeHref(fromPath: string, toPath: string): string {
+	return encodePath(relativePath(fromPath, toPath));
+}
+
+// Rewrite every in-brain destination in a page or a body: inline links, reference
+// definitions and, when the text has frontmatter, path fields. `to` returns the new href,
+// or null to leave the link exactly as it is.
+function mapHrefs(text: string, to: (href: string) => string | null): string {
+	const site = (raw: string, before: string, dest: string, after: string) => {
+		const href = unbracket(dest);
+		const next = href === '' || isExternalHref(href) ? null : to(href);
+		return next === null ? raw : before + next + after;
+	};
+	const out = text.replace(MD_LINK_RE, site).replace(LINK_DEF_RE, site);
+	const split = splitFrontmatter(out);
+	if (!split) return out;
+	const block = split.block
+		.split('\n')
+		.map((line) => {
+			const m = line.match(
+				/^([A-Za-z0-9_-]+:[ \t]+)("[^"]*"|'[^']*'|[^\s"'[{|>#](?:(?!\s#).)*?)(\s*|\s+#.*)$/
+			);
+			if (!m || !PATH_FIELDS.includes(m[1].split(':')[0]) || m[2].includes('](')) return line;
+			const href = stripQuotes(m[2]);
+			const next = href === '' || isExternalHref(href) || href.startsWith('[[') ? null : to(href);
+			return next === null ? line : m[1] + scalar(next) + m[3];
+		})
+		.join('\n');
+	return block === split.block ? out : `---\n${block}${out.slice(4 + split.block.length)}`;
+}
+
+const fragmentOf = (href: string) => (href.includes('#') ? href.slice(href.indexOf('#')) : '');
+
+// Rewrite every markdown link in `content` (the page at `fromPath`, or its body) that
+// resolves to `oldTarget` so it points at `newTarget` instead, keeping a root-relative
+// link root-relative. Returns the new text and how many links changed.
 export function rewriteMdLinks(
-	body: string,
+	content: string,
 	fromPath: string,
 	oldTarget: string,
 	newTarget: string
 ): { body: string; changed: number } {
 	let changed = 0;
-	const out = body.replace(MD_LINK_RE, (raw, label: string, href: string) => {
-		if (/^(https?:|mailto:|#)/i.test(href)) return raw;
-		if (resolveRelative(fromPath, href) !== oldTarget) return raw;
+	const body = mapHrefs(content, (href) => {
+		if (resolveRelative(fromPath, href) !== oldTarget) return null;
 		changed++;
-		const fragment = href.includes('#') ? '#' + href.split('#').slice(1).join('#') : '';
-		return raw.replace(href, relativeHref(fromPath, newTarget) + fragment);
+		const path = href.startsWith('/')
+			? `/${encodePath(newTarget)}`
+			: relativeHref(fromPath, newTarget);
+		return path + fragmentOf(href);
 	});
-	return { body: out, changed };
+	return { body, changed };
 }
 
 // Rewrite a moved page's own outbound relative links so they still resolve
 // from its new location (targets are unchanged; only the relative form is).
-export function rebaseMdLinks(body: string, oldPath: string, newPath: string): string {
-	return body.replace(MD_LINK_RE, (raw, _label: string, href: string) => {
-		if (/^(https?:|mailto:|#)/i.test(href)) return raw;
+export function rebaseMdLinks(content: string, oldPath: string, newPath: string): string {
+	return mapHrefs(content, (href) => {
+		// A root-relative link does not depend on where the page is.
+		if (href.startsWith('/')) return null;
 		const target = resolveRelative(oldPath, href);
-		const fragment = href.includes('#') ? '#' + href.split('#').slice(1).join('#') : '';
-		return raw.replace(href, relativeHref(newPath, target) + fragment);
+		// Already the right path, whichever way it is escaped.
+		if (decodePath(href.split('#')[0]) === relativePath(newPath, target)) return null;
+		return relativeHref(newPath, target) + fragmentOf(href);
 	});
 }
 

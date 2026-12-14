@@ -45,7 +45,7 @@ And one thing you own that is not code:
 
 - **A brain**, which is an ordinary git repository full of markdown, on GitHub or on your own
   disk. Your knowledge lives there, in
-  [Open Knowledge Format](https://github.com/GoogleCloudPlatform/knowledge-catalog/blob/main/okf/SPEC.md),
+  [Open Knowledge Format](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md),
   readable and editable without any of this software. If you stop using Isomorphic, you still
   have a git repo full of markdown.
 

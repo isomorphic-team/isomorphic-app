@@ -25,6 +25,9 @@ import {
 	MAX_FINDINGS_SHOWN,
 	ambiguousTitleSuggestions,
 	wikilinkPortabilityNote,
+	staleFindings,
+	supersededFindings,
+	statusVocabularyNote,
 	folderNoteSuggestions
 } from '../src/lib/advisories.ts';
 import {
@@ -378,6 +381,102 @@ Body text.
 		'backslash fm: legacy unescaped value unchanged',
 		legacy.frontmatter?.title === 'Notes: C:\\temp',
 		String(legacy.frontmatter?.title)
+	);
+}
+
+// ---------- OKF lifecycle: stale_after, superseded_by, status ----------
+
+{
+	const brain = (rows: Record<string, Record<string, string>>) => ({
+		pages: Object.keys(rows).map((path) => ({ path })),
+		fields: new Map(
+			Object.entries(rows).map(([path, f]) => [
+				path,
+				new Map(Object.entries(f).map(([k, v]) => [k, [v]]))
+			])
+		)
+	});
+	const keys = (fs: { key: string }[]) =>
+		fs
+			.map((f) => f.key)
+			.sort()
+			.join(' ');
+
+	const NOW = new Date('2026-06-30T12:00:00Z');
+	const STALE: [value: string, kind: 'stale' | 'stale-date' | ''][] = [
+		['2026-06-30', 'stale'], // the start of that day in UTC
+		['2026-07-01', ''],
+		['2026-06-30T12:00:00Z', 'stale'], // on the instant, not only after it
+		['2026-06-30T12:00:01Z', ''],
+		['2026-06-30T13:00:00+02:00', 'stale'], // 11:00Z
+		['2026-06-30T11:00:00-02:00', ''], // 13:00Z
+		['2026-06-30 11:00:00Z', 'stale'], // how YAML prints a native timestamp
+		['2026-06-30T11:00:00', 'stale-date'], // no offset
+		['2026-02-30', 'stale-date'],
+		['next quarter', 'stale-date'],
+		['', '']
+	];
+	for (const [value, kind] of STALE) {
+		const b = brain({ 'a.md': { stale_after: value } });
+		const want = kind === 'stale' ? `stale:a.md@${value}` : kind ? `${kind}:a.md` : '';
+		const got = keys(staleFindings(b.pages, b.fields, NOW));
+		check(`stale: "${value}" → ${kind || 'nothing'}`, got === want, got);
+	}
+	const retired = brain({ 'a.md': { stale_after: '2020-01-01', status: 'deprecated' } });
+	check(
+		'stale: a deprecated page is not raised',
+		staleFindings(retired.pages, retired.fields, NOW).length === 0
+	);
+
+	const b = brain({
+		'w/old.md': { status: 'deprecated', superseded_by: 'new.md' },
+		'w/new.md': {},
+		'w/reader.md': {},
+		'w/retired-reader.md': { status: 'deprecated' },
+		'w/still-current.md': { superseded_by: '/w/new.md' },
+		'w/own-word.md': { status: 'superseded', superseded_by: '/w/new.md' },
+		'w/unlinked.md': { status: 'deprecated', superseded_by: '/w/new.md' },
+		'w/dangling.md': { status: 'deprecated', superseded_by: '/w/gone.md' }
+	});
+	const to = (target: string) => (source: string) => ({ source, target });
+	const edges = [
+		...['w/reader.md', 'w/new.md', 'w/retired-reader.md', 'w/index.md'].map(to('w/old.md')),
+		to('w/dangling.md')('w/reader.md')
+	];
+	const found = supersededFindings(b.pages, b.fields, edges);
+	check(
+		'superseded: one page still current, one still linked, the rest silent',
+		keys(found) === 'links-to-superseded:w/old.md superseded-current:w/still-current.md',
+		keys(found)
+	);
+	const linked = found.find((f) => f.key.startsWith('links-to'))!.headline;
+	check(
+		'superseded: names only the current page that links, and the replacement',
+		linked.startsWith('- 1 page(s)') &&
+			linked.includes('w/reader.md') &&
+			linked.includes('w/new.md'),
+		linked
+	);
+
+	const v = brain({
+		'a.md': { status: 'open' },
+		'b.md': { status: 'open' },
+		'c.md': { status: 'won' },
+		'd.md': { status: 'draft' },
+		'e.md': { status: 'lost', source_key: 'crm-1' }
+	});
+	const note = statusVocabularyNote(v.pages, v.fields);
+	check(
+		'status: one note counts the values OKF does not know, imported pages aside',
+		note.length === 1 &&
+			note[0].headline.startsWith('- 3 page(s)') &&
+			note[0].headline.includes('open (2), won (1)'),
+		note[0]?.headline
+	);
+	const plain = brain({ 'a.md': { status: 'stable' }, 'b.md': {} });
+	check(
+		'status: OKF values raise nothing',
+		statusVocabularyNote(plain.pages, plain.fields).length === 0
 	);
 }
 
@@ -1110,7 +1209,7 @@ console.log('\nfolder-note advisory: a note-less folder holding its own overview
 	// the block validate opens with
 	{
 		const NOT_READ =
-			'dates kept under other field names (not `check_at`, `due`, or a key ending in `_due`, `-due`, `_due_date` or `-due-date`) are not read.';
+			'dates kept under other field names (not `check_at`, `due`, `stale_after`, or a key ending in `_due`, `-due`, `_due_date` or `-due-date`) are not read.';
 		const nothing = dueBlock('', []);
 		check(
 			'due block: nothing due is one imperative sentence naming what is not read',
