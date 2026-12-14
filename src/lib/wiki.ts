@@ -107,7 +107,7 @@ function scalarText(raw: string): string {
 		const end = quotedEnd(t, 0);
 		if (end > 0 && /^\s*(#.*)?$/.test(t.slice(end))) return stripQuotes(t.slice(0, end));
 	}
-	const plain = t.replace(/\s+#\s.*$/, '');
+	const plain = t.replace(/\s#\s.*$/, '').trimEnd();
 	return NULL_RE.test(plain) ? '' : stripQuotes(plain);
 }
 
@@ -584,13 +584,14 @@ function mapHrefs(text: string, to: (href: string) => string | null): string {
 	const block = split.block
 		.split('\n')
 		.map((line) => {
-			const m = line.match(
-				/^([A-Za-z0-9_-]+:[ \t]+)("[^"]*"|'[^']*'|[^\s"'[{|>#](?:(?!\s#).)*?)(\s*|\s+#.*)$/
-			);
-			if (!m || !PATH_FIELDS.includes(m[1].split(':')[0]) || m[2].includes('](')) return line;
-			const href = stripQuotes(m[2]);
-			const next = href === '' || isExternalHref(href) || href.startsWith('[[') ? null : to(href);
-			return next === null ? line : m[1] + scalar(next) + m[3];
+			const key = PATH_FIELDS.find((k) => line.startsWith(`${k}: `));
+			if (!key) return line;
+			const value = line.slice(key.length + 2).trim();
+			const comment = value.match(/\s#\s.*$/)?.[0] ?? '';
+			const href = scalarText(value);
+			if (href === '' || isExternalHref(href) || /^[[{|>]/.test(href)) return line;
+			const next = to(href);
+			return next === null ? line : `${key}: ${scalar(next)}${comment}`;
 		})
 		.join('\n');
 	return block === split.block ? out : `---\n${block}${out.slice(4 + split.block.length)}`;
