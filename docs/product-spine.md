@@ -236,7 +236,8 @@ Open seams:
   joins the computed and queued findings into one result, which `validate` prints and the Review
   screen lists for any reader, with the policy block for brain admins. That screen also serves
   job 4 (Be reminded, the due area) and job 5 (Rank, what is open). Both surfaces also
-  show unanswered top-level bullets in `wiki/open-questions.md`. Readers can open that page
+  show unanswered top-level bullets in `wiki/open-questions.md`. For just these questions the
+  agent calls `validate` with `focus: "questions"`. Readers can open that page
   from Review. Editors can answer a unique, complete single-line bullet in Review. A save
   checks the box and records the answer on the same line. For longer or repeated questions,
   edit the source page. The next read drops answered questions.
@@ -250,16 +251,16 @@ Open seams:
 
 A decision or commitment is made, with a result that can be checked later.
 
-| Step        | Today                                                                                                                | Surface                                          |
-| ----------- | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
-| Trigger     | Someone commits to something, or a decision expects a result                                                         | The conversation                                 |
-| Record      | A Decision or Commitment page with `expected` and `check_at`, linked to the claim it tests                           | `write_page` (its reply asks for a date)         |
-| Be reminded | The session opens with the count of commitments past their check date; the person asks what is due or on their plate | Handshake instructions, `validate`, its due area |
-| Close       | The outcome is recorded on the page                                                                                  | `write_page` or Record outcome in Review         |
-| Compare     | The outcome is set on a page that has `expected`                                                                     | `write_page` reply                               |
-| Revise      | The result departed from what was expected                                                                           | `write_page` reply                               |
-| Revisit     | A person defers judgment and the agent saves a question linked to the decision                                       | `wiki/open-questions.md`, Review, `validate`     |
-| Learn       | The claim's page shows the decisions that tested it                                                                  | `RECORD_VIEW` on the claim's page                |
+| Step        | Today                                                                                                                | Surface                                                |
+| ----------- | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| Trigger     | Someone commits to something, or a decision expects a result                                                         | The conversation                                       |
+| Record      | A Decision or Commitment page with `expected` and `check_at`, linked to the claim it tests                           | `write_page` (its reply asks for a date)               |
+| Be reminded | The session opens with the count of commitments past their check date; the person asks what is due or on their plate | Handshake instructions, `validate` with `focus: "due"` |
+| Close       | The outcome is recorded on the page                                                                                  | `write_page` or Record outcome in Review               |
+| Compare     | The outcome is set on a page that has `expected`                                                                     | `write_page` reply                                     |
+| Revise      | The result departed from what was expected                                                                           | `write_page` reply                                     |
+| Revisit     | A person defers judgment and the agent saves a question linked to the decision                                       | `wiki/open-questions.md`, Review, `validate`           |
+| Learn       | The claim's page shows the decisions that tested it                                                                  | `RECORD_VIEW` on the claim's page                      |
 
 Where the vision takes it:
 

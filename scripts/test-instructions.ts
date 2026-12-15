@@ -101,6 +101,10 @@ console.log('\ncommitments');
 		line.includes('`expected`') && line.includes('`check_at`')
 	);
 	check(
+		'it routes conversational due and open question requests to focused validation',
+		line.includes('focus: "due"') && line.includes('focus: "questions"')
+	);
+	check(
 		'it sends what-is-due questions to validate',
 		/what is due/.test(line) && /run validate/.test(line)
 	);

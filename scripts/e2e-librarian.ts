@@ -2714,6 +2714,17 @@ try {
 			callerRole = 'viewer';
 			const asReader = await call('view_review', {});
 			const validation = await call('validate', {});
+			const onlyQuestions = await call('validate', { focus: 'questions' });
+			check(
+				'questions focus gives the source and answer path without maintenance output',
+				onlyQuestions.text.includes(question) &&
+					onlyQuestions.text.includes(path) &&
+					onlyQuestions.text.includes('write_page') &&
+					!onlyQuestions.text.includes('Already answered') &&
+					!onlyQuestions.text.includes('broken link') &&
+					!onlyQuestions.text.includes('coming due'),
+				onlyQuestions.text
+			);
 			callerRole = 'owner';
 			const questions = (r: typeof asReader) =>
 				JSON.stringify((r.sc.open as { questions?: unknown })?.questions ?? null);
@@ -2733,6 +2744,7 @@ try {
 			check(
 				'answering on the page clears both surfaces',
 				!answered.isError &&
+					(await call('validate', { focus: 'questions' })).text.includes('No open questions') &&
 					!questions(await call('view_review', {})).includes(question) &&
 					!(await call('validate', {})).text.includes(question),
 				answered.text
@@ -2757,6 +2769,16 @@ try {
 				);
 			callerRole = 'viewer';
 			const readOnly = await dueRow();
+			const dueOnly = await call('validate', { focus: 'due' });
+			check(
+				'due focus keeps the expected result and omits maintenance advice',
+				dueOnly.text.includes(decision) &&
+					dueOnly.text.includes('Churn stays under 5%') &&
+					!dueOnly.text.includes('broken link') &&
+					!dueOnly.text.includes('view_review') &&
+					!dueOnly.text.includes('feature-offer:'),
+				dueOnly.text
+			);
 			callerRole = 'owner';
 			const dueItem = await dueRow();
 			check(
@@ -2777,6 +2799,7 @@ try {
 				'recording an outcome offers a linked follow-up without adding it',
 				!outcome.isError &&
 					!(await dueRow()) &&
+					!(await call('validate', { focus: 'due' })).text.includes(decision) &&
 					outcome.text.includes(link) &&
 					outcome.text.includes(path) &&
 					(await fileText(path)) === before,
