@@ -131,11 +131,24 @@ export function renderOpenFindings(open: OpenFindings): {
  * admin's `openFindings` includes the queued ones, and the Review screen's own policy block
  * lists them from `groupDetections`. Date rows have display keys only, never dismissal keys.
  */
-export function openListRows(open: OpenFindings): OpenListWire {
+export function openListRows(
+	open: OpenFindings,
+	versions?: ReadonlyMap<string, string>
+): OpenListWire {
 	const rows = (fs: Finding[]): OpenRowWire[] =>
 		fs
 			.filter((f) => !isPolicyKey(f.key))
-			.map((f) => ({ key: f.key, headline: f.headline, sourcePath: f.sourcePath }));
+			.map(({ key, headline, sourcePath, check }) =>
+				check && sourcePath
+					? {
+							key,
+							sourcePath,
+							headline: `${check.label} · Due ${check.date}`,
+							expected: check.expected,
+							outcomeSha: versions?.get(sourcePath)
+						}
+					: { key, headline, sourcePath }
+			);
 	const lines = (prefix: string, ls: DateLine[]): OpenRowWire[] =>
 		ls.map((row) =>
 			'sourcePath' in row

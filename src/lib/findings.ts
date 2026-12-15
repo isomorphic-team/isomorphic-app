@@ -22,6 +22,8 @@
 export interface Finding {
 	/** Page to open in this brain when the item has a single source. */
 	sourcePath?: string;
+	/** Present only on a commitment whose check date has arrived. */
+	check?: { label: string; date: string; expected?: string };
 	/** Namespaced and stable: `<kind>:<identity>`. Never derived from the headline. */
 	key: string;
 	/** The line (or lines) shown to a reader. Free to be reworded at any time. */

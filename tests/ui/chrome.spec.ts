@@ -232,6 +232,19 @@ test.describe('the ⋯', () => {
 		await expect(app.locator('main')).toContainText('The account team.');
 	});
 
+	test('Review compares a due commitment and records the outcome', async ({ page }) => {
+		const app = await openApp(page, 'review');
+		await app.getByRole('button', { name: 'Record outcome' }).click({ timeout: 4000 });
+		await expect(app.getByText('Expected: Fewer manual edits')).toBeVisible();
+		await expect(app.getByRole('button', { name: 'Save outcome' })).toBeDisabled();
+		await expect(app.getByRole('button', { name: 'Answer', exact: true })).toBeDisabled();
+		await app.getByRole('textbox', { name: 'Record outcome' }).fill('Manual edits fell by half');
+		await app.getByRole('button', { name: 'Save outcome' }).click();
+		await expect(app.getByText('What validate found')).toBeVisible();
+		await expect(app.getByRole('button', { name: 'Record outcome' })).toHaveCount(0);
+		await expect(app.getByRole('button', { name: 'Answer', exact: true })).toBeEnabled();
+	});
+
 	test('Review states its coverage and walks the baseline scan to the end', async ({ page }) => {
 		const app = await openApp(page, 'review');
 		await expect(app.getByText('has not been scanned')).toBeVisible();

@@ -520,7 +520,10 @@ async function updatePageWrite(
 	if (sha !== undefined) {
 		const unmerged = outcome.prUrl && !outcome.merged;
 		const saved = await store.readFile(locator, path, unmerged ? outcome.branchSha : undefined);
-		return { ...res, structuredContent: { path, sha: saved?.version ?? '' } };
+		return {
+			...res,
+			structuredContent: { path, sha: saved?.version ?? '', pendingReview: !!unmerged }
+		};
 	}
 	return res;
 }
