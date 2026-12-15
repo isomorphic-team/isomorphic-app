@@ -14,7 +14,7 @@
 // harness calls it while scanning fixtures; anything else that needs to ask "what is
 // this link pointing at?" calls it too, and they cannot drift.
 
-import { resolveRelative } from './wiki.ts';
+import { isExternalHref, resolveRelative } from './wiki.ts';
 import { isContentFilePath, isContentPath, isSourcePath, type PathPolicy } from './brain-policy.ts';
 
 export type MdLinkKind =
@@ -40,11 +40,6 @@ export interface MdLinkClassification {
 	kind: MdLinkKind;
 	// The resolved repo-relative path, absent for links we never resolve (external).
 	target?: string;
-}
-
-// Is this href something we resolve inside the repo at all?
-export function isExternalHref(href: string): boolean {
-	return /^(https?:|mailto:|tel:|data:|#)/i.test(href.trim());
 }
 
 // Classify one markdown link found in `sourcePath`.

@@ -82,7 +82,7 @@ done. LLMs are good at that separate job and bad at doing it into a database who
 cannot see.
 
 So the substrate is one markdown file per concept, in a normal git repository, in the
-[Open Knowledge Format](https://github.com/GoogleCloudPlatform/knowledge-catalog/blob/main/okf/SPEC.md).
+[Open Knowledge Format](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md).
 You can read it on github.com, edit it in Obsidian, grep it, diff it, and review a change in a
 pull request. If you stop using Isomorphic tomorrow you still have everything.
 

@@ -62,7 +62,9 @@ import {
 // v5: YAML shapes earlier builds misread (a list at its key's indent, a `>` scalar, a
 // quoted list item holding a comma, `null`) now produce field rows, and a flow mapping
 // no longer does.
-export const INDEX_SCHEMA_VERSION = 5;
+// v6: reference-style link definitions, `<bracketed>` destinations and `superseded_by` are
+// link rows.
+export const INDEX_SCHEMA_VERSION = 6;
 
 // ---------- shared helpers ----------
 
@@ -312,7 +314,8 @@ export const REBUILD_PAGE_BUDGET = 300;
 // already stored in brain_pages. Used on a schema_version bump, where page content
 // is current but what we compute FROM it has changed (v1: fields table added;
 // v2: nested frontmatter no longer flattened into fields; v3: titles now resolve
-// through pageTitle; v4: link extraction skips code; v5: more YAML shapes read). No GitHub refetch: content
+// through pageTitle; v4: link extraction skips code; v5: more YAML shapes read;
+// v6: more link forms read). No GitHub refetch: content
 // is local.
 //
 // Walks pages in path order starting AFTER `cursor`. Returns the cursor to resume
