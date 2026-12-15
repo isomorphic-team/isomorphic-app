@@ -935,6 +935,10 @@ console.log('\nfolder-note advisory: a note-less folder holding its own overview
 		predictionDueFindings([{ path }], new Map([[path, fields(rows)]]), today);
 
 	const equal = due({ check_at: ['2026-11-23'] });
+	check(
+		'due commitments point to their source page',
+		equal[0]?.sourcePath === 'decisions/pricing.md'
+	);
 	check('prediction: due today raises', equal.length === 1, JSON.stringify(equal));
 	check(
 		'prediction: key carries the path and the date',
@@ -1586,6 +1590,10 @@ console.log('\nfolder-note advisory: a note-less folder holding its own overview
 			undatedCommitmentFindings([{ path }], new Map([[path, fields(rows)]]));
 		const open = { type: ['Decision'], state: ['proposed'] };
 		const base = undated(open);
+		check(
+			'undated commitments point to their source page',
+			base[0]?.sourcePath === 'decisions/pricing.md'
+		);
 		check(
 			'undated: an open decision with no date raises, keyed on the path alone',
 			base.length === 1 &&

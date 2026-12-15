@@ -271,6 +271,8 @@ export interface ReviewPolicyPage {
 
 /** One open item as the Review screen lists it: a finding's key and headline, or a due-area line. */
 export interface OpenRowWire {
+	/** Page to open in this brain when the item has a single source. */
+	sourcePath?: string;
 	key: string;
 	headline: string;
 }
@@ -620,7 +622,12 @@ const EMPTY_OPEN: OpenListWire = { due: [], coming: [], findings: [], otherDates
 function parseRows(v: unknown): OpenRowWire[] {
 	return list<OpenRowWire>(v)
 		.filter((r) => typeof r?.key === 'string' && typeof r?.headline === 'string')
-		.map((r) => ({ key: r.key, headline: r.headline }));
+		.map((r) => ({
+			key: r.key,
+			headline: r.headline,
+			sourcePath:
+				typeof r.sourcePath === 'string' && r.sourcePath.endsWith('.md') ? r.sourcePath : undefined
+		}));
 }
 
 /** The open list and, for brain admins, the policy block. A result without `open` (an older server) reads as nothing open. */

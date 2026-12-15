@@ -288,7 +288,9 @@ check(
 	const f = (key: string, headline = key) => ({ key, headline, weight: 1 });
 	const open: OpenFindings = {
 		due: {
-			commitments: [f('prediction-due:wiki/a.md@2026-11-01', 'A is due')],
+			commitments: [
+				{ ...f('prediction-due:wiki/a.md@2026-11-01', 'A is due'), sourcePath: 'wiki/a.md' }
+			],
 			coming: ['B is due 2026-12-01']
 		},
 		findings: {
@@ -300,6 +302,18 @@ check(
 		offer: f('offer:graph', 'Try the graph'),
 		openPolicy: 1
 	};
+	const undated = f('undated-commitment:wiki/b.md');
+	const mixed = openListRows({
+		...open,
+		due: { ...open.due, commitments: [...open.due.commitments, undated] }
+	});
+	check(
+		'Review keeps undated commitments open under Needs attention without counting them as due',
+		mixed.due.length === 1 &&
+			mixed.due[0]?.key === open.due.commitments[0]?.key &&
+			mixed.findings.some((row) => row.key === undated.key) &&
+			openListSummary(mixed) === '3 open, 1 due; shown on the Review screen.'
+	);
 	const rows = openListRows(open);
 	check(
 		'openListRows: due, coming, findings, other dates and the offer each get their rows',
@@ -322,6 +336,11 @@ check(
 		openListSummary(rows) === '2 open, 1 due; shown on the Review screen.'
 	);
 	const parsed = parseReview({ view: 'review', open: rows });
+	check(
+		'Review preserves a source page and leaves rows without one alone',
+		parsed.open.due[0]?.sourcePath === 'wiki/a.md' &&
+			parsed.open.findings[0]?.sourcePath === undefined
+	);
 	check(
 		'parseReview: reads the open list and gives a non-admin no policy',
 		parsed.open.due.length === 1 &&

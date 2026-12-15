@@ -30,9 +30,20 @@ function OpenRows({ label, rows }: { label: string; rows: OpenRowWire[] }) {
 		<div class="mb-4">
 			<div class={`mb-1 ${eyebrow}`}>{label}</div>
 			<List>
-				{rows.map((r) => (
-					<ListRow key={r.key}>
-						<div class="min-w-0 flex-1 whitespace-pre-line text-sm text-fg">{r.headline}</div>
+				{rows.map(({ key, headline, sourcePath }) => (
+					<ListRow key={key}>
+						<div class="min-w-0 flex-1 whitespace-pre-line text-sm text-fg">
+							<div>{headline}</div>
+							{sourcePath ? (
+								<Button
+									variant="link"
+									aria-label={`Open page ${sourcePath}`}
+									onClick={() => navigateTo(sourcePath)}
+								>
+									Open page
+								</Button>
+							) : null}
+						</div>
 					</ListRow>
 				))}
 			</List>
