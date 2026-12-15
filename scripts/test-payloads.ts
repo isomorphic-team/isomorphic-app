@@ -291,14 +291,29 @@ check(
 			commitments: [
 				{ ...f('prediction-due:wiki/a.md@2026-11-01', 'A is due'), sourcePath: 'wiki/a.md' }
 			],
-			coming: ['B is due 2026-12-01']
+			coming: [
+				{
+					headline: 'B is due 2026-12-01',
+					sourcePath: 'wiki/b.md',
+					field: 'check_at',
+					date: '2026-12-01'
+				},
+				{ headline: '...and 3 more.' }
+			]
 		},
 		findings: {
 			list: [f('folder-note:wiki'), f('policy:wiki/c.md:us-ssn')],
 			silenced: 0,
 			staleCount: 0
 		},
-		otherDates: ['D is due 2026-12-05'],
+		otherDates: [
+			{
+				headline: 'D is due 2026-12-05',
+				sourcePath: 'wiki/d.md',
+				field: 'next_step_due',
+				date: '2026-12-05'
+			}
+		],
 		offer: f('offer:graph', 'Try the graph'),
 		openPolicy: 1
 	};
@@ -327,15 +342,27 @@ check(
 		'openListRows: a policy finding is dropped, because the policy block lists it',
 		rows.findings.length === 1 && !JSON.stringify(rows).includes('policy:')
 	);
-	check(
-		'openListRows: no offer is null, and a due-area line gets a positional key',
-		openListRows({ ...open, offer: null }).offer === null && rows.coming[0]?.key === 'coming:0'
-	);
+	check('openListRows: no offer is null', openListRows({ ...open, offer: null }).offer === null);
 	check(
 		'openListSummary: counts due and findings, not the policy row',
 		openListSummary(rows) === '2 open, 1 due; shown on the Review screen.'
 	);
 	const parsed = parseReview({ view: 'review', open: rows });
+	check(
+		'Review links both kinds of date and leaves the overflow count unlinked',
+		parsed.open.coming[0]?.sourcePath === 'wiki/b.md' &&
+			parsed.open.otherDates[0]?.sourcePath === 'wiki/d.md' &&
+			parsed.open.coming[1]?.headline === '...and 3 more.' &&
+			parsed.open.coming[1]?.sourcePath === undefined
+	);
+	const reordered = openListRows({
+		...open,
+		due: { ...open.due, coming: [...open.due.coming].reverse() }
+	});
+	check(
+		'A date keeps its identity when its position changes',
+		reordered.coming[1]?.key === rows.coming[0]?.key
+	);
 	check(
 		'Review preserves a source page and leaves rows without one alone',
 		parsed.open.due[0]?.sourcePath === 'wiki/a.md' &&

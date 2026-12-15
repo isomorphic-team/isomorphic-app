@@ -13,10 +13,10 @@ import {
 	typeFieldSuggestions,
 	dueSummary,
 	predictionDueFindings,
-	comingDueLines,
+	comingDueLines as comingRows,
 	checkDateOf,
 	undatedCommitmentFindings,
-	otherDueLines,
+	otherDueLines as otherRows,
 	otherDueBlock,
 	MAX_OTHER_DUE_LINES,
 	dueBlock,
@@ -1035,6 +1035,30 @@ console.log('\nfolder-note advisory: a note-less folder holding its own overview
 		TODAY
 	);
 	check('prediction: two pages, two findings', pair.length === 2);
+
+	// Keep the text goldens independent of the row metadata used by Review.
+	const comingDueLines = (...args: Parameters<typeof comingRows>) =>
+		comingRows(...args).map((r) => r.headline);
+	const otherDueLines = (...args: Parameters<typeof otherRows>) =>
+		otherRows(...args).map((r) => r.headline);
+	const dates = new Map([
+		['a.md', fields({ check_at: ['2026-11-24'], next_step_due: ['2026-11-25'] })]
+	]);
+	const next = comingRows([{ path: 'a.md' }], dates, TODAY)[0];
+	const follow = otherRows([{ path: 'a.md' }], dates, TODAY)[0];
+	check(
+		'date rows keep their source, field and date',
+		!!next &&
+			'sourcePath' in next &&
+			next.sourcePath === 'a.md' &&
+			next.field === 'check_at' &&
+			next.date === '2026-11-24' &&
+			!!follow &&
+			'sourcePath' in follow &&
+			follow.sourcePath === 'a.md' &&
+			follow.field === 'next_step_due' &&
+			follow.date === '2026-11-25'
+	);
 
 	// coming due: the week before the check date, an unkeyed section
 	const comingList = (rows: Record<string, string[]>, today = TODAY) =>

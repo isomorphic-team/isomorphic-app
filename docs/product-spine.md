@@ -271,8 +271,8 @@ Where the vision takes it:
 
 Open seams:
 
-- Review links due and undated commitments to their source pages. Coming dates still appear
-  as text, so a reader has to find the page separately.
+- Review links commitments and other deadlines to their source pages. Recording an outcome
+  still requires editing the page or asking the agent.
 - Reminders reach the person by two surfaces: the handshake line, which counts what is past
   due when a session opens, and `validate`, whose due area answers "what is on my plate" and
   whose other jobs are tidying (job 3) and offering a feature the brain does not use
