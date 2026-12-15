@@ -1526,6 +1526,23 @@ let activeMode: DisplayMode = 'inline';
 // A real host caps inline height and scrolls; mimic that so a huge tree can't make
 // a runaway card. The .stage already has overflow:auto for the scroll fallback.
 const INLINE_MAX_PX = 640;
+// `?platform=mobile` presents the host as Claude's mobile app: the platform, the safe-area
+// insets it draws over the view (`?insets=top,right,bottom,left`), and, with `?maxheight=`,
+// the inline cap it enforces, told to the app as a real host may. Without `maxheight` the
+// cap still applies and the app is not told.
+const query = new URLSearchParams(location.search);
+const phoneHost = query.get('platform') === 'mobile';
+const toldMaxHeight = Number(query.get('maxheight')) || null;
+function platformContext(mode: DisplayMode) {
+	if (!phoneHost) return {};
+	const [top, right, bottom, left] = (query.get('insets') ?? '0,0,0,0').split(',').map(Number);
+	return {
+		platform: 'mobile' as const,
+		deviceCapabilities: { touch: true, hover: false },
+		safeAreaInsets: { top, right, bottom, left },
+		containerDimensions: mode === 'inline' && toldMaxHeight ? { maxHeight: toldMaxHeight } : {}
+	};
+}
 
 // The app (autoResize) reports its content height; in inline mode we size the card
 // to it (bounded), which is exactly how claude.ai grows/shrinks an inline app as
@@ -1540,7 +1557,7 @@ function applyContentHeight(height?: number) {
 	if (activeMode !== 'inline') return;
 	if (height == null || !Number.isFinite(height)) return;
 	const slot = document.getElementById('frame-slot')!;
-	slot.style.height = `${Math.min(Math.ceil(height), INLINE_MAX_PX)}px`;
+	slot.style.height = `${Math.min(Math.ceil(height), toldMaxHeight ?? INLINE_MAX_PX)}px`;
 }
 // `?mode=pip` (etc.) forces the host to present a given mode regardless of what the
 // app requests — handy for screenshotting each mode.
@@ -1605,7 +1622,8 @@ bridge.onrequestdisplaymode = async ({ mode }) => {
 	bridge.setHostContext({
 		theme: currentTheme(),
 		displayMode: m,
-		availableDisplayModes: AVAILABLE
+		availableDisplayModes: AVAILABLE,
+		...platformContext(m)
 	});
 	return { mode: m };
 };
@@ -1709,7 +1727,8 @@ bridge.oninitialized = async () => {
 	bridge.setHostContext({
 		theme: currentTheme(),
 		displayMode: initialMode,
-		availableDisplayModes: AVAILABLE
+		availableDisplayModes: AVAILABLE,
+		...platformContext(initialMode)
 	});
 	// No opening result at all: the app is on its own from here (see coldMode).
 	if (coldMode) {
