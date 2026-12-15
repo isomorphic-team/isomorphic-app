@@ -75,6 +75,8 @@ import {
 	type QueueFinding
 } from '../src/lib/review-queue.ts';
 import { webUrlFor } from '../src/lib/web-app.ts';
+import { answerEdit } from '../src/lib/review-edits.ts';
+import { parseReview } from '../src/lib/tool-payloads.ts';
 import { todayIso } from '../src/lib/wiki.ts';
 import { checker } from './check.ts';
 import { BIND_FIXTURE_STORAGE } from './fixture-storage.ts';
@@ -2719,6 +2721,7 @@ try {
 				'a reader sees an unanswered bullet on both surfaces',
 				questions(asReader).includes(question) &&
 					!questions(asReader).includes('Already answered') &&
+					!parseReview(asReader.sc).open.questions?.edit &&
 					validation.text.includes(question),
 				validation.text
 			);
@@ -2773,18 +2776,26 @@ try {
 				!added.isError && (await visible()),
 				added.text
 			);
-			const closed = await call('write_page', {
-				path,
-				edits: [
-					{
-						find: pending,
-						replace:
-							'- [x] ' +
-							question +
-							' Keep the assumption until the [next cohort](decisions/renewal-price.md).'
-					}
-				]
-			});
+			const action = async () =>
+				parseReview((await call('view_review', {})).sc).open.questions?.edit;
+			const initial = await action();
+			if (!initial || initial.lines[0] !== pending) throw new Error('Missing answer action');
+			const edits = [
+				answerEdit(
+					initial.lines[0],
+					'Keep the assumption until the [next cohort](decisions/renewal-price.md).'
+				)!
+			];
+			await call('write_page', { path, append: '\nAnother editor added context.' });
+			const stale = await call('write_page', { path, mode: 'update', sha: initial.sha, edits });
+			check(
+				'Review refuses an answer against an older page',
+				stale.isError && (await visible()),
+				stale.text
+			);
+			const fresh = await action();
+			if (!fresh) throw new Error('Missing refreshed action');
+			const closed = await call('write_page', { path, mode: 'update', sha: fresh.sha, edits });
 			const after = await fileText(path);
 			check(
 				'answering the comparison preserves its rationale and earlier questions',

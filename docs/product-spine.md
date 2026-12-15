@@ -237,8 +237,9 @@ Open seams:
   screen lists for any reader, with the policy block for brain admins. That screen also serves
   job 4 (Be reminded, the due area) and job 5 (Rank, what is open). Both surfaces also
   show unanswered top-level bullets in `wiki/open-questions.md`. Readers can open that page
-  from Review. An editor answers there by checking a task or striking through the question
-  and linking the answer. The next read drops it.
+  from Review. Editors can answer a unique, complete single-line bullet in Review. A save
+  checks the box and records the answer on the same line. For longer or repeated questions,
+  edit the source page. The next read drops answered questions.
 - Questions kept elsewhere by a brain's own convention are still outside this list.
 - A contradiction between brains has no rule for which side stands, because no brain declares
   what it owns.

@@ -129,7 +129,8 @@ are in the list, with keys.
   `write_page` on the existing questions page.
 - **`openQuestions`** (`open-questions.ts`) reads the template's `wiki/open-questions.md`.
   Review and validate count all top-level bullets except checked tasks and those starting with
-  strikethrough. Both show up to 20 previews of 280 characters each. Answer on the page.
+  strikethrough. Both show up to 20 previews of 280 characters each. Review offers editors a version-checked
+  `write_page` edit for unique, complete one-line bullets. Answer others on the page.
   There is no dismissal key.
 - **`otherDueLines`** (`advisories.ts`, pure) lists, unkeyed and after the due block, the dates
   kept under any other deadline-named key (`DUE_KEY` in `view-directives.ts`: a key ending in

@@ -434,6 +434,7 @@ export function registerBrainApp(
 			try {
 				list = openListRows(
 					await openFindings({
+						reviewVersions: roleAtLeast(role, 'editor') ? await index.pageShas() : undefined,
 						store,
 						locator,
 						config,

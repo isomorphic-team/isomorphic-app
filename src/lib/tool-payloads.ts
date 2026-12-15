@@ -643,7 +643,21 @@ function parseQuestions(v: unknown): OpenQuestions | undefined {
 		typeof q.total === 'number' && Number.isSafeInteger(q.total) && q.total >= items.length
 			? q.total
 			: items.length;
-	return { sourcePath: q.sourcePath, total, items };
+	const e = obj(q.edit);
+	const lines = list<unknown>(e.lines);
+	const edit =
+		typeof e.sha === 'string' &&
+		e.sha &&
+		lines.length === items.length &&
+		list(q.items).length === items.length
+			? {
+					sha: e.sha,
+					lines: lines.map((l) =>
+						typeof l === 'string' && /^[*+-][ \t]+[^\r\n]+$/.test(l) ? l : null
+					)
+				}
+			: undefined;
+	return { sourcePath: q.sourcePath, total, items, edit };
 }
 
 /** The open list and, for brain admins, the policy block. A result without `open` (an older server) reads as nothing open. */

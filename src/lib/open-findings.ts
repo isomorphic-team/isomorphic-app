@@ -68,6 +68,8 @@ export interface ImportLedgers {
 }
 
 export interface OpenFindingsInput {
+	/** Only editor Review requests need versioned actions. */
+	reviewVersions?: Map<string, string>;
 	store: BrainStore;
 	locator: BrainLocator;
 	config: BrainConfig;
@@ -263,7 +265,10 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 		resolved.pages.some((p) => p.path === QUESTIONS_PATH)
 	) {
 		const pages = contents ?? (await index.pageContents([QUESTIONS_PATH]));
-		questions = openQuestions(pages.get(QUESTIONS_PATH) ?? '');
+		questions = openQuestions(
+			pages.get(QUESTIONS_PATH) ?? '',
+			input.reviewVersions?.get(QUESTIONS_PATH)
+		);
 	}
 
 	// An unreadable queue costs this block, not the report.
@@ -279,7 +284,7 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 	if (rows.length) {
 		queued = queueReport(
 			rows,
-			await index.pageShas(),
+			input.reviewVersions ?? (await index.pageShas()),
 			{ role: input.role, userId: input.actorUserId },
 			await input.reachable(otherBrainIds(rows))
 		);
