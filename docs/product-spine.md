@@ -235,10 +235,11 @@ Open seams:
   and shown on the Review screen (`view_review`). `openFindings` (`src/lib/open-findings.ts`)
   joins the computed and queued findings into one result, which `validate` prints and the Review
   screen lists for any reader, with the policy block for brain admins. That screen also serves
-  job 4 (Be reminded, the due area) and job 5 (Rank, what is open). The open-questions page is
-  still outside it.
-- The single list of what is open is split across the review queue, the template's
-  open-questions page (`brain-template/wiki-open-questions.md`) and brain-specific pages.
+  job 4 (Be reminded, the due area) and job 5 (Rank, what is open). Both surfaces also
+  show unanswered top-level bullets in `wiki/open-questions.md`. Readers can open that page
+  from Review. An editor answers there by checking a task or striking through the question
+  and linking the answer. The next read drops it.
+- Questions kept elsewhere by a brain's own convention are still outside this list.
 - A contradiction between brains has no rule for which side stands, because no brain declares
   what it owns.
 - Nothing prevents a leak: the guard records after the write lands, so the path from a

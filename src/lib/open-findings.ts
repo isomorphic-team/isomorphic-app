@@ -1,5 +1,5 @@
 // What is open in a brain: the one assembly of the advisory findings, the stored queue, the due
-// area, the other-dates block and the feature offer. `validate` formats it with `renderOpenFindings`;
+// area, the open questions, the other-dates block and the feature offer. `validate` formats it with `renderOpenFindings`;
 // the structured fields are for any other surface that lists what is open.
 // Reads the index, the store and D1 through the arguments, never a tool context.
 import type { D1Database } from '@cloudflare/workers-types';
@@ -41,6 +41,12 @@ import {
 	type Finding,
 	type ReviewLedger
 } from './findings.ts';
+import {
+	openQuestions,
+	questionBlock,
+	QUESTIONS_PATH,
+	type OpenQuestions
+} from './open-questions.ts';
 import type { Role } from './orgs.ts';
 import {
 	clusterFindings,
@@ -82,6 +88,7 @@ export interface OpenFindingsInput {
 }
 
 export interface OpenFindings {
+	questions?: OpenQuestions;
 	/** The due area: commitment findings (prediction-due, undated-commitment), then the unkeyed coming-due lines. */
 	due: { commitments: Finding[]; coming: DateLine[] };
 	/** The kept findings validate lists, clustered, apart from the commitments above. */
@@ -105,7 +112,8 @@ export function renderOpenFindings(open: OpenFindings): {
 		MAX_FINDINGS_SHOWN
 	);
 	return {
-		findingsText: rendered.list + staleNote(open.findings.staleCount),
+		findingsText:
+			rendered.list + staleNote(open.findings.staleCount) + questionBlock(open.questions),
 		comingDueText:
 			dueBlock(
 				rendered.due,
@@ -145,13 +153,14 @@ export function openListRows(open: OpenFindings): OpenListWire {
 		coming: lines('coming', open.due.coming),
 		findings: [...due.filter((row) => !isDueKey(row.key)), ...findings],
 		otherDates: lines('other-date', open.otherDates),
+		questions: open.questions,
 		offer: open.offer ? { key: open.offer.key, headline: open.offer.headline } : null
 	};
 }
 
-/** The line the Review tool replies with: items awaiting action (due and findings), and how many are due. */
+/** The line the Review tool replies with: items awaiting action (due, findings and questions), and how many are due. */
 export function openListSummary(list: OpenListWire): string {
-	return `${list.due.length + list.findings.length} open, ${list.due.length} due; shown on the Review screen.`;
+	return `${list.due.length + list.findings.length + (list.questions?.total ?? 0)} open, ${list.due.length} due; shown on the Review screen.`;
 }
 
 /**
@@ -249,6 +258,16 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 			? await index.pageContents(resolved.pages.map((p) => p.path))
 			: undefined;
 
+	// Large brains skip duplicate detection. Read just the template page in that case.
+	let questions: OpenQuestions | undefined;
+	if (
+		isContentPath(QUESTIONS_PATH, config) &&
+		resolved.pages.some((p) => p.path === QUESTIONS_PATH)
+	) {
+		const pages = contents ?? (await index.pageContents([QUESTIONS_PATH]));
+		questions = openQuestions(pages.get(QUESTIONS_PATH) ?? '');
+	}
+
 	// An unreadable queue costs this block, not the report.
 	let queued: { open: Finding[]; stale: Finding[] } = { open: [], stale: [] };
 	const rows = await readReconciledFindings({
@@ -331,6 +350,7 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 		(offers) => (ledger ? filterDismissed(offers, ledger) : offers)
 	);
 	return {
+		questions,
 		due: { commitments, coming },
 		findings: { list: rest, silenced: all.length - kept.length, staleCount: keptStale.length },
 		otherDates: otherDueLines(conceptPages, fieldsByPath, today),

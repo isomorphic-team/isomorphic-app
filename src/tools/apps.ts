@@ -421,7 +421,7 @@ export function registerBrainApp(
 		{
 			...toolAnnotations('Open the review screen', 'read'),
 			description:
-				'view_review: show the person what is open in the brain: what is due, what needs attention (findings validate would list, pending import decisions, undated commitments), other dates, and a feature the brain does not use. Use when the person asked to see or review what is open. Brain admins also get what the data-policy guard recorded: which pages hold sensitive data (API tokens, connection strings, private keys, card numbers, Social Security numbers, medical record numbers, dates of birth) and how many of each kind, from writes and from the latest baseline scan of existing content, leaving out what has been fixed or dismissed, and what the checks have and have not covered. Values are never shown or stored.',
+				'view_review: show the person what is open in the brain: unanswered questions from wiki/open-questions.md, what is due, what needs attention (findings validate would list, pending import decisions, undated commitments), other dates, and a feature the brain does not use. Use when the person asked to see or review what is open. Brain admins also get what the data-policy guard recorded: which pages hold sensitive data (API tokens, connection strings, private keys, card numbers, Social Security numbers, medical record numbers, dates of birth) and how many of each kind, from writes and from the latest baseline scan of existing content, leaving out what has been fixed or dismissed, and what the checks have and have not covered. Values are never shown or stored.',
 			inputSchema: { brain: brainArg },
 			_meta: { ui: { resourceUri: BRAIN_APP_URI } }
 		},

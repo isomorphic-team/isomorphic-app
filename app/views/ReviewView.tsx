@@ -17,7 +17,7 @@ function kindsLine(p: ReviewPolicyPage): string {
 
 // The open list: what is due, what needs attention, other dates and the one feature offer,
 // the same assembly `validate` prints. Read-only: answering a finding is `resolve`.
-const OPEN_SECTIONS: { key: keyof Omit<OpenListWire, 'offer'>; label: string }[] = [
+const OPEN_SECTIONS: { key: keyof Omit<OpenListWire, 'offer' | 'questions'>; label: string }[] = [
 	{ key: 'due', label: 'Due' },
 	{ key: 'coming', label: 'Coming due' },
 	{ key: 'findings', label: 'Needs attention' },
@@ -52,7 +52,8 @@ function OpenRows({ label, rows }: { label: string; rows: OpenRowWire[] }) {
 }
 
 function OpenList({ open }: { open: OpenListWire }) {
-	const empty = OPEN_SECTIONS.every((s) => open[s.key].length === 0) && !open.offer;
+	const { questions } = open;
+	const empty = !questions && OPEN_SECTIONS.every((s) => open[s.key].length === 0) && !open.offer;
 	return (
 		<div class="mb-6">
 			<h2 class={`mb-3 ${viewTitle}`}>What validate found</h2>
@@ -60,6 +61,26 @@ function OpenList({ open }: { open: OpenListWire }) {
 			{OPEN_SECTIONS.map((s) => (
 				<OpenRows key={s.key} label={s.label} rows={open[s.key]} />
 			))}
+			{questions ? (
+				<div class="mb-4">
+					<div class={`mb-1 ${eyebrow}`}>Open questions ({questions.total})</div>
+					<List>
+						{questions.items.map((text, i) => (
+							<ListRow key={i}>
+								<div class="min-w-0 flex-1 break-words text-sm text-fg">{text}</div>
+							</ListRow>
+						))}
+					</List>
+					{questions.total > questions.items.length ? (
+						<div class="text-sm text-muted">
+							{questions.total - questions.items.length} more on the page
+						</div>
+					) : null}
+					<Button variant="link" onClick={() => navigateTo(questions.sourcePath)}>
+						Open questions page
+					</Button>
+				</div>
+			) : null}
 			{open.offer ? <OpenRows label="Suggestion" rows={[open.offer]} /> : null}
 		</div>
 	);

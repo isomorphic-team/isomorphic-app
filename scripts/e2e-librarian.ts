@@ -2701,6 +2701,41 @@ try {
 			unknown.text
 		);
 
+		{
+			const path = 'wiki/open-questions.md';
+			const question = 'Which decision sets the renewal date?';
+			const saved = await call('write_page', {
+				path,
+				content: '# Open questions\n\n- ' + question + '\n- [x] Already answered\n'
+			});
+			check('create the question page', !saved.isError, saved.text);
+			callerRole = 'viewer';
+			const asReader = await call('view_review', {});
+			const validation = await call('validate', {});
+			callerRole = 'owner';
+			const questions = (r: typeof asReader) =>
+				JSON.stringify((r.sc.open as { questions?: unknown })?.questions ?? null);
+			check(
+				'a reader sees an unanswered bullet on both surfaces',
+				questions(asReader).includes(question) &&
+					!questions(asReader).includes('Already answered') &&
+					validation.text.includes(question),
+				validation.text
+			);
+			const answered = await call('write_page', {
+				path,
+				mode: 'update',
+				content: '# Open questions\n\n- ~~' + question + '~~ See [the index](index.md)\n'
+			});
+			check(
+				'answering on the page clears both surfaces',
+				!answered.isError &&
+					!questions(await call('view_review', {})).includes(question) &&
+					!(await call('validate', {})).text.includes(question),
+				answered.text
+			);
+		}
+
 		// The guard as a producer: a write raises a finding through the real tools, an
 		// unrelated edit keeps it, a dismissal clears both surfaces, and fixing closes it.
 		const flagged = 'wiki/queue-flagged.md';

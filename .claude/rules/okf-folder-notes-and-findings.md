@@ -112,8 +112,8 @@ are in the list, with keys.
   is the instruction the reader acts on (answer from these lines first, give the findings
   below one line, say what is not read); with nothing due it is one line saying the same.
   `openFindings` (`src/lib/open-findings.ts`) assembles everything open (pending imports, the advisory and queued
-  findings, dismissals, the due area, the feature offer, the other-dates block) and returns it
-  structured (`due`, `findings`, `otherDates`, `offer`); `renderOpenFindings` makes the two texts `validate` prints; `validate` adds only the
+  findings, dismissals, the due area, the feature offer, open questions, the other-dates block) and returns it
+  structured (`due`, `findings`, `otherDates`, `questions`, `offer`); `renderOpenFindings` makes the two texts `validate` prints; `validate` adds only the
   link defects and tool notes around it. `openFindings` partitions: `partitionCommitments` (`findings.ts`, by the kind in the
   key) splits `prediction-due` and `undated-commitment` from the other findings after
   clustering, each group goes through `renderFindings` with its own cap, and the commitment
@@ -125,6 +125,10 @@ are in the list, with keys.
   with no check date, or, on a page of another type with no check date or `outcome`, when the
   text the write added matches `hasDeadlinePhrase` (by, before, until or due, then a weekday,
   month, ISO date or "next week").
+- **`openQuestions`** (`open-questions.ts`) reads the template's `wiki/open-questions.md`.
+  Review and validate count all top-level bullets except checked tasks and those starting with
+  strikethrough. Both show up to 20 previews of 280 characters each. Answer on the page.
+  There is no dismissal key.
 - **`otherDueLines`** (`advisories.ts`, pure) lists, unkeyed and after the due block, the dates
   kept under any other deadline-named key (`DUE_KEY` in `view-directives.ts`: a key ending in
   `_due`, `-due`, `_due_date` or `-due-date`, shared with the `display` rendering; never `check_at` or a `FOLLOW_UP_DATE_KEYS` key) that are today, past or

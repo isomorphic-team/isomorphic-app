@@ -7,6 +7,7 @@
 // The first case is the regression this whole check exists for: a folder note that
 // held twelve event franchises as prose sections instead of giving each its own
 // page, in a brain whose other folders were already one-file-per-entity.
+import { openQuestions, questionBlock } from '../src/lib/open-questions.ts';
 import { folderMoveCollisions } from '../src/tools/librarian.ts';
 import {
 	inlinedConceptSuggestions,
@@ -875,6 +876,48 @@ console.log('\nfolder-note advisory: a note-less folder holding its own overview
 // ---------- prediction due ----------
 
 // dueSummary is the handshake's count; it must agree with predictionDueFindings.
+{
+	const preview = openQuestions(
+		[
+			'---',
+			'tags:',
+			'- example',
+			'---',
+			'# Open questions',
+			'',
+			'- [ ] Who decides?',
+			'  - A hint',
+			'- [X] Answered',
+			'- ~~Old question?~~ [[Decision]]',
+			'- Which ~~old~~ new date?',
+			'',
+			'> - Quoted',
+			'',
+			'```',
+			'- Example',
+			'```'
+		].join('\r\n')
+	);
+	check(
+		'only unanswered top-level bullets count, including unchecked tasks',
+		preview?.total === 2 && preview.items.join('|') === 'Who decides?|Which ~~old~~ new date?'
+	);
+	check(
+		'an empty template contributes no section',
+		questionBlock(openQuestions('# Open questions\n\n_(none yet)_')) === ''
+	);
+	const manyQuestions = openQuestions(
+		Array.from({ length: 21 }, (_, i) => `- ${i} ${'x'.repeat(400)}`).join('\n')
+	);
+	check(
+		'cap both dimensions without losing the count',
+		manyQuestions?.total === 21 &&
+			manyQuestions.items.length === 20 &&
+			manyQuestions.items[0]?.length === 280 &&
+			questionBlock(manyQuestions).includes('1 more on the page')
+	);
+}
+
 {
 	const TODAY = '2026-11-23';
 	const rows: Record<string, Record<string, string[]>> = {

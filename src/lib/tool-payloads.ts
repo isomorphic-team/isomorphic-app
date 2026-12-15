@@ -17,6 +17,7 @@
 //     "no matches". `fetchPaths` did exactly that and cached an empty tree for a failed
 //     list_pages.
 
+import type { OpenQuestions } from './open-questions.ts';
 import type { PathPolicy } from './brain-policy.ts';
 
 // ---------- payload element types ----------
@@ -279,6 +280,7 @@ export interface OpenRowWire {
 
 /** What is open in a brain, by bucket (`openListRows`, src/lib/open-findings.ts). */
 export interface OpenListWire {
+	questions?: OpenQuestions;
 	due: OpenRowWire[];
 	coming: OpenRowWire[];
 	findings: OpenRowWire[];
@@ -630,12 +632,27 @@ function parseRows(v: unknown): OpenRowWire[] {
 		}));
 }
 
+function parseQuestions(v: unknown): OpenQuestions | undefined {
+	const q = obj(v);
+	const items = list<unknown>(q.items).filter(
+		(i): i is string => typeof i === 'string' && i.trim().length > 0
+	);
+	if (typeof q.sourcePath !== 'string' || !q.sourcePath.endsWith('.md') || !items.length)
+		return undefined;
+	const total =
+		typeof q.total === 'number' && Number.isSafeInteger(q.total) && q.total >= items.length
+			? q.total
+			: items.length;
+	return { sourcePath: q.sourcePath, total, items };
+}
+
 /** The open list and, for brain admins, the policy block. A result without `open` (an older server) reads as nothing open. */
 export function parseReview(sc: Payload): { open: OpenListWire; policy?: ReviewPolicy } {
 	const w = wire<ReviewViewWire>(sc);
 	const o = obj(w.open);
 	const open: OpenListWire = w.open
 		? {
+				questions: parseQuestions(o.questions),
 				due: parseRows(o.due),
 				coming: parseRows(o.coming),
 				findings: parseRows(o.findings),

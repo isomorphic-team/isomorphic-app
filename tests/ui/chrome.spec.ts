@@ -210,6 +210,14 @@ test.describe('the ⋯', () => {
 		await expect(app.locator('main')).toContainText('0001 — MCP write tools');
 	});
 
+	test('Review takes readers to the shared questions page', async ({ page }) => {
+		const app = await openApp(page, 'review');
+		await expect(app.getByText('Who owns renewals?')).toBeVisible({ timeout: 4000 });
+		await app.getByRole('button', { name: 'Open questions page' }).click();
+		await expectView(app, 'page');
+		await expect(app.locator('main')).toContainText('Things this brain knows');
+	});
+
 	test('Review states its coverage and walks the baseline scan to the end', async ({ page }) => {
 		const app = await openApp(page, 'review');
 		await expect(app.getByText('has not been scanned')).toBeVisible();
