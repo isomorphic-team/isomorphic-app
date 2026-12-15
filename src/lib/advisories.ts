@@ -566,6 +566,10 @@ export function dueSummary(
 const DAY_MS = 86_400_000;
 const dayNumber = (iso: string): number => Date.parse(`${iso}T00:00:00Z`) / DAY_MS;
 
+// Only the overflow summary has no source. These dates are informational and cannot be dismissed.
+export type DateLine =
+	{ headline: string; sourcePath: string; field: string; date: string } | { headline: string };
+
 // The commitments whose check date is after `today` and within COMING_DUE_DAYS of it,
 // with no outcome, as lines for `validate`; empty when there are none. Not a finding: no
 // key, nothing to dismiss. A check date of `today` or earlier is `predictionDueFindings`',
@@ -575,7 +579,7 @@ export function comingDueLines(
 	pages: { path: string; title?: string }[],
 	fieldsByPath: Map<string, PageFields>,
 	today: string
-): string[] {
+): DateLine[] {
 	const t = dayNumber(today);
 	const rows: {
 		path: string;
@@ -615,16 +619,21 @@ export function comingDueLines(
 
 // Sorted rows as at most `cap` lines, then one line for the rest: the shared shape of
 // `comingDueLines` and `otherDueLines`. `tail` gets the rows that did not fit.
-function capLines<T>(
+function capLines<T extends { path: string; key: string; date: string }>(
 	rows: T[],
 	cap: number,
 	order: (a: T, b: T) => number,
 	line: (row: T) => string,
 	tail: (rest: T[]) => string
-): string[] {
+): DateLine[] {
 	const sorted = [...rows].sort(order);
-	const lines = sorted.slice(0, cap).map(line);
-	if (sorted.length > cap) lines.push(tail(sorted.slice(cap)));
+	const lines: DateLine[] = sorted.slice(0, cap).map((row) => ({
+		sourcePath: row.path,
+		field: row.key,
+		date: row.date,
+		headline: line(row)
+	}));
+	if (sorted.length > cap) lines.push({ headline: tail(sorted.slice(cap)) });
 	return lines;
 }
 
@@ -642,7 +651,7 @@ export function otherDueLines(
 	pages: { path: string; title?: string }[],
 	fieldsByPath: Map<string, PageFields>,
 	today: string
-): string[] {
+): DateLine[] {
 	const t = dayNumber(today);
 	const rows: { path: string; label: string; key: string; date: string; days: number }[] = [];
 	for (const p of pages) {

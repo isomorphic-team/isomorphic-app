@@ -5,6 +5,7 @@
 import type { D1Database } from '@cloudflare/workers-types';
 import {
 	ambiguousTitleSuggestions,
+	type DateLine,
 	comingDueLines,
 	dueSummary,
 	dueBlock,
@@ -78,11 +79,11 @@ export interface OpenFindingsInput {
 
 export interface OpenFindings {
 	/** The due area: commitment findings (prediction-due, undated-commitment), then the unkeyed coming-due lines. */
-	due: { commitments: Finding[]; coming: string[] };
+	due: { commitments: Finding[]; coming: DateLine[] };
 	/** The kept findings validate lists, clustered, apart from the commitments above. */
 	findings: { list: Finding[]; silenced: number; staleCount: number };
 	/** Dates under other deadline-named keys, nearest first, at most `MAX_OTHER_DUE_LINES`. */
-	otherDates: string[];
+	otherDates: DateLine[];
 	/** The one feature offer, or null. */
 	offer: Finding | null;
 	/** Open policy findings, for the admin section. */
@@ -102,24 +103,36 @@ export function renderOpenFindings(open: OpenFindings): {
 	return {
 		findingsText: rendered.list + staleNote(open.findings.staleCount),
 		comingDueText:
-			dueBlock(rendered.due, open.due.coming) +
+			dueBlock(
+				rendered.due,
+				open.due.coming.map((r) => r.headline)
+			) +
 			(open.offer ? `\n\n${renderFindings([open.offer], 1).text}` : '') +
-			otherDueBlock(open.otherDates)
+			otherDueBlock(open.otherDates.map((r) => r.headline))
 	};
 }
 
 /**
  * The rows a screen lists for an `OpenFindings`, by bucket. Policy findings are dropped: an
  * admin's `openFindings` includes the queued ones, and the Review screen's own policy block
- * lists them from `groupDetections`. The unkeyed due-area lines get positional keys.
+ * lists them from `groupDetections`. Date rows have display keys only, never dismissal keys.
  */
 export function openListRows(open: OpenFindings): OpenListWire {
 	const rows = (fs: Finding[]): OpenRowWire[] =>
 		fs
 			.filter((f) => !isPolicyKey(f.key))
 			.map((f) => ({ key: f.key, headline: f.headline, sourcePath: f.sourcePath }));
-	const lines = (prefix: string, ls: string[]): OpenRowWire[] =>
-		ls.map((headline, i) => ({ key: `${prefix}:${i}`, headline }));
+	const lines = (prefix: string, ls: DateLine[]): OpenRowWire[] =>
+		ls.map((row) =>
+			'sourcePath' in row
+				? {
+						key: `${prefix}:${JSON.stringify([row.sourcePath, row.field, row.date])}`,
+						headline: row.headline,
+						sourcePath: row.sourcePath
+					}
+				: { key: `${prefix}:overflow`, headline: row.headline }
+		);
+
 	const due = rows(open.due.commitments);
 	const findings = rows(open.findings.list);
 	return {
@@ -250,6 +263,7 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 		);
 	}
 
+	const today = todayIso();
 	const all: Finding[] = [
 		...imports.findings,
 		...queued.open,
@@ -258,7 +272,7 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 			resolved.pages
 		),
 		...typeFieldSuggestions(conceptPages, fieldsByPath),
-		...predictionDueFindings(conceptPages, fieldsByPath, todayIso()),
+		...predictionDueFindings(conceptPages, fieldsByPath, today),
 		...undatedCommitmentFindings(conceptPages, fieldsByPath),
 		...ambiguousTitleSuggestions(resolved.pages),
 		...wikilinkPortabilityNote(resolved.edges),
@@ -291,7 +305,7 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 	}
 
 	const { commitments, rest } = partitionCommitments(clusterFindings(kept));
-	const coming = comingDueLines(conceptPages, fieldsByPath, todayIso());
+	const coming = comingDueLines(conceptPages, fieldsByPath, today);
 	// One offer for a feature the brain does not use, right after the due area. It is not in
 	// `all`, so it never counts in the findings intro or the cap.
 	const offer = await pickOffer(
@@ -311,7 +325,7 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 	return {
 		due: { commitments, coming },
 		findings: { list: rest, silenced: all.length - kept.length, staleCount: keptStale.length },
-		otherDates: otherDueLines(conceptPages, fieldsByPath, todayIso()),
+		otherDates: otherDueLines(conceptPages, fieldsByPath, today),
 		offer,
 		openPolicy: kept.filter((f) => isPolicyKey(f.key)).length
 	};
