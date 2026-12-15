@@ -88,9 +88,11 @@ export function findingKey(kind: string, identity: string | string[]): string {
 	return `${kind}:${parts.join('|')}`;
 }
 
+export const isDueKey = (key: string): boolean => key.startsWith('prediction-due:');
+
 /** Whether a finding key is a commitment: a check date has come, or a decision has none. */
 export const isCommitmentKey = (key: string): boolean =>
-	key.startsWith('prediction-due:') || key.startsWith('undated-commitment:');
+	isDueKey(key) || key.startsWith('undated-commitment:');
 
 /**
  * The line that opens the findings list. `count` is the findings that need a decision, `silenced` the

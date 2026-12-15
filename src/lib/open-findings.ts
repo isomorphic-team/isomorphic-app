@@ -34,6 +34,7 @@ import {
 	parseReviewLedger,
 	renderFindings,
 	renderValidateFindings,
+	isDueKey,
 	partitionCommitments,
 	REVIEW_LEDGER_PATH,
 	type Finding,
@@ -123,10 +124,11 @@ export function openListRows(open: OpenFindings): OpenListWire {
 		ls.map((headline, i) => ({ key: `${prefix}:${i}`, headline }));
 	const due = rows(open.due.commitments);
 	const findings = rows(open.findings.list);
+	// validate groups both kinds of commitment together. Only a reached date counts as due.
 	return {
-		due,
+		due: due.filter((row) => isDueKey(row.key)),
 		coming: lines('coming', open.due.coming),
-		findings,
+		findings: [...due.filter((row) => !isDueKey(row.key)), ...findings],
 		otherDates: lines('other-date', open.otherDates),
 		offer: open.offer ? { key: open.offer.key, headline: open.offer.headline } : null
 	};
