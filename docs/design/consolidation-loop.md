@@ -286,7 +286,7 @@ Do not reverse these without reading the reasoning above.
 4. **Dismissals are durable, in the repo, and filter both queues.**
 5. **`absent` and `elsewhere` stay distinct verdicts.**
 6. **Probe strips a page's declared questions before searching it.**
-7. **Consolidation moves are reversible.** Demote (`status: archived` via `fields`)
+7. **Consolidation moves are reversible.** Demote (`status: deprecated`)
    rather than delete; merge via `move_page` so inbound links repoint; every edit lands
    in `log.md` with a reason.
 8. **No telemetry.** Counts, ledgers, and indexes stay in the deployment's own D1 and

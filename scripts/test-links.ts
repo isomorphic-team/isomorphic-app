@@ -22,7 +22,15 @@ import {
 import { githubStore } from '../src/lib/brain-store-github.ts';
 import { localD1 } from '../src/local/d1-sqlite.ts';
 import { DEFAULT_BRAIN_CONFIG, type BrainConfig } from '../src/lib/brain-policy.ts';
-import { extractLinks, rewriteWikiLinks, wikilinkKey } from '../src/lib/wiki.ts';
+import {
+	extractLinks,
+	rebaseMdLinks,
+	relativeHref,
+	resolveRelative,
+	rewriteMdLinks,
+	rewriteWikiLinks,
+	wikilinkKey
+} from '../src/lib/wiki.ts';
 import { classifyMdLink } from '../src/lib/links.ts';
 import { brokenLinkReport } from '../src/lib/advisories.ts';
 
@@ -239,6 +247,73 @@ console.log('\nLink resolution — how a [[wikilink]] finds its page\n');
 		'extractLinks: fence wins over inline code',
 		nested.length === 1 && nested[0].target === 'B',
 		JSON.stringify(nested)
+	);
+}
+
+// ---------------------------------------------------------------- OKF v0.3 link forms
+{
+	const targets = (md: string) =>
+		extractLinks(md)
+			.map((l) => l.target)
+			.join(' | ');
+	const FORMS: [name: string, md: string, want: string][] = [
+		['inline', '[a](b.md)', 'b.md'],
+		['inline with a title', '[a](b.md "B")', 'b.md'],
+		['angle brackets', '[a](<my page.md>)', 'my page.md'],
+		['reference definition', 'See [the page][p].\n\n[p]: ../b.md "B"', '../b.md'],
+		['a footnote is not a definition', 'Claim.[^p]\n\n[^p]: handbook.md', ''],
+		['prose after a label is not a definition', '[Note]: see the handbook', ''],
+		['superseded_by', '---\nsuperseded_by: /wiki/new.md\n---\n\nOld.', '/wiki/new.md'],
+		['superseded_by as a wikilink', '---\nsuperseded_by: "[[New]]"\n---\n\nOld.', 'New'],
+		['any scheme is external', '[a](tel:123) [b](ftp://x/y.md) [c](//cdn/x.md)', '']
+	];
+	for (const [name, md, want] of FORMS) check(`form: ${name}`, targets(md) === want, targets(md));
+
+	check(
+		'resolve: percent-escapes',
+		resolveRelative('wiki/a.md', 'my%20page.md') === 'wiki/my page.md'
+	);
+	check('resolve: a bare % is kept', resolveRelative('wiki/a.md', '100%.md') === 'wiki/100%.md');
+	for (const path of ['wiki/my page (1).md', 'wiki/100%.md', 'wiki/a#b.md', 'wiki/é.md']) {
+		const href = relativeHref('wiki/sub/x.md', path);
+		check(`href: ${path} round-trips`, resolveRelative('wiki/sub/x.md', href) === path, href);
+		check(`href: ${path} is one destination`, targets(`[x](${href})`) === href, href);
+	}
+
+	const page = [
+		'---',
+		'type: Metric',
+		'superseded_by: new.md # moved',
+		'---',
+		'',
+		'[old.md](old.md) [r][r] [s](</wiki/old.md#part>) [t](other.md)',
+		'',
+		'[r]: old.md "Old"'
+	].join('\n');
+	const moved = rewriteMdLinks(page, 'wiki/a.md', 'wiki/old.md', 'wiki/x/new home.md');
+	check(
+		'rewrite: every form, the label untouched, a root link kept root-relative',
+		moved.changed === 3 &&
+			moved.body.includes(
+				'[old.md](x/new%20home.md) [r][r] [s](/wiki/x/new%20home.md#part) [t](other.md)'
+			) &&
+			moved.body.endsWith('[r]: x/new%20home.md "Old"'),
+		moved.body
+	);
+	const field = rewriteMdLinks(page, 'wiki/a.md', 'wiki/new.md', 'wiki/x/newer.md');
+	check(
+		'rewrite: superseded_by follows its page',
+		field.changed === 1 && field.body.includes('\nsuperseded_by: x/newer.md # moved\n'),
+		field.body
+	);
+	const rebased = rebaseMdLinks(page, 'wiki/a.md', 'wiki/deep/a.md');
+	check(
+		'rebase: relative forms move, a root link does not',
+		rebased.includes('superseded_by: ../new.md # moved') &&
+			rebased.includes('[old.md](../old.md)') &&
+			rebased.includes('(</wiki/old.md#part>)') &&
+			rebased.endsWith('[r]: ../old.md "Old"'),
+		rebased
 	);
 }
 

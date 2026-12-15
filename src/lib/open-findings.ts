@@ -15,6 +15,9 @@ import {
 	otherDueBlock,
 	otherDueLines,
 	predictionDueFindings,
+	staleFindings,
+	statusVocabularyNote,
+	supersededFindings,
 	typeFieldSuggestions,
 	undatedCommitmentFindings,
 	wikilinkPortabilityNote
@@ -191,11 +194,11 @@ export async function readImportLedgers(
 	return { findings, notes };
 }
 
-/** A page `validate` reads as a concept: not a folder note, not tool-maintained. */
+/** A page `validate` reads as a concept: not a folder note or a `log.md`, not tool-maintained. */
 export function isConceptPage(path: string, config: BrainConfig): boolean {
-	return (
-		!isFolderNoteName(path.slice(path.lastIndexOf('/') + 1)) && !isToolMaintained(path, config)
-	);
+	const name = path.slice(path.lastIndexOf('/') + 1);
+	// OKF reserves both names at every level of the tree.
+	return !isFolderNoteName(name) && name !== 'log.md' && !isToolMaintained(path, config);
 }
 
 /**
@@ -274,6 +277,9 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 		...typeFieldSuggestions(conceptPages, fieldsByPath),
 		...predictionDueFindings(conceptPages, fieldsByPath, today),
 		...undatedCommitmentFindings(conceptPages, fieldsByPath),
+		...staleFindings(conceptPages, fieldsByPath, new Date()),
+		...supersededFindings(conceptPages, fieldsByPath, resolved.edges),
+		...statusVocabularyNote(conceptPages, fieldsByPath),
 		...ambiguousTitleSuggestions(resolved.pages),
 		...wikilinkPortabilityNote(resolved.edges),
 		...folderNoteSuggestions(resolved.pages),
