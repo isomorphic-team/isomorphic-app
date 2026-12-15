@@ -10,14 +10,12 @@
 // flat string lists. That is what the brain schema (AGENTS.md) asks agents to
 // write, and a real YAML parser would be a dependency for shapes we don't author.
 //
-// But we are not the only writer. A brain is an ordinary GitHub repo, and pages
-// arrive from external producers — OKF bundles, ETL scripts, humans editing on
-// github.com. OKF v0.2's trust family is NESTED (`sources:` as a list of
-// resource/title mappings, `generated: {by, at}`), which a flat parser would reduce
-// to '' or a mangled list item and write back, destroying them on the next save.
-// Nested values are therefore captured VERBATIM as an opaque block and re-emitted
-// byte-for-byte. They are not interpreted: they can't be filtered on, indexed, or
-// merged.
+// We are not the only writer: pages also arrive from OKF bundles, ETL scripts and
+// humans editing on github.com. Two rules keep their YAML intact. A value outside the
+// subset (OKF's `generated: { by, at }`, `sources:` as a list of mappings) is held
+// verbatim as an opaque block, never interpreted, indexed or merged. And a writer that
+// passes `onto` to withFrontmatter re-emits the original lines of every key whose value
+// it did not change, so quoting, comments and folding survive an unrelated edit.
 
 import { isFolderNoteName } from './view-directives.ts';
 
@@ -50,9 +48,10 @@ export function todayIso(): string {
 // that followed its `key:` so it can be written back unchanged. Opaque by design:
 // nothing reads inside it, so nothing can silently reinterpret it.
 export interface FrontmatterBlock {
-	// The `|` or `>` that followed the key, when there was one.
+	// What followed the key on its own line, when anything did: `|`, or a flow
+	// mapping such as `{ by: agent/1, at: "2026-06-20" }`.
 	readonly indicator?: string;
-	// The indented lines beneath the key, exactly as written.
+	// The lines beneath the key, exactly as written.
 	readonly raw: string[];
 }
 export type FrontmatterValue = string | string[] | FrontmatterBlock;
@@ -71,8 +70,10 @@ export function listOf(v: FrontmatterValue | undefined): string[] {
 }
 
 const FM_KEY_RE = /^([A-Za-z0-9_-]+):\s*(.*)$/;
-// A list item we CAN model: `- value` with no nested `key:` mapping inside it.
-const SIMPLE_ITEM_RE = /^\s+-\s+(?![A-Za-z0-9_-]+:\s)/;
+// A list item we CAN model: `- value` holding no mapping, nested list or block scalar.
+const SIMPLE_ITEM_RE = /^\s*-\s+(?![A-Za-z0-9_-]+:(?:\s|$)|[{|>]|-\s)/;
+const FILLER_RE = /^\s*(#.*)?$/; // a blank line or a whole-line comment
+const NULL_RE = /^(?:null|~)$/i;
 
 function stripQuotes(v: string): string {
 	const t = v.trim();
@@ -80,68 +81,157 @@ function stripQuotes(v: string): string {
 		return t.slice(1, -1).replace(/\\(["\\])/g, '$1');
 	}
 	if (t.length >= 2 && t.startsWith("'") && t.endsWith("'")) {
-		return t.slice(1, -1).replace(/\\"/g, '"');
+		return t.slice(1, -1).replace(/\\"/g, '"').replace(/''/g, "'");
 	}
 	return t;
+}
+
+// The index just past the quoted run opening at `i`, or -1 when it never closes.
+function quotedEnd(s: string, i: number): number {
+	const q = s[i];
+	for (let j = i + 1; j < s.length; j++) {
+		if (q === '"' && s[j] === '\\') j++;
+		else if (s[j] === q) {
+			if (q === "'" && s[j + 1] === "'") j++;
+			else return j + 1;
+		}
+	}
+	return -1;
+}
+
+// One scalar's text: quotes removed, a trailing ` # comment` dropped (never from inside
+// quotes), and a YAML null read as empty, which OKF treats as an absent key.
+function scalarText(raw: string): string {
+	const t = raw.trim();
+	if (t.startsWith('"') || t.startsWith("'")) {
+		const end = quotedEnd(t, 0);
+		if (end > 0 && /^\s*(#.*)?$/.test(t.slice(end))) return stripQuotes(t.slice(0, end));
+	}
+	const plain = t.replace(/\s#\s.*$/, '').trimEnd();
+	return NULL_RE.test(plain) ? '' : stripQuotes(plain);
+}
+
+// The items of a one-line `[a, "b, c"]` list, or null when the text is not exactly one
+// balanced list or an item is a mapping. A nested list stays one item, as its own text.
+function flowItems(text: string): string[] | null {
+	const items: string[] = [];
+	let depth = 0;
+	let start = 1;
+	for (let i = 0; i < text.length; i++) {
+		const c = text[i];
+		const opensToken = /[[{,\s]/.test(text[i - 1] ?? '[');
+		if ((c === '"' || c === "'") && opensToken) {
+			const end = quotedEnd(text, i);
+			if (end < 0) return null;
+			i = end - 1;
+		} else if (c === '[' || c === '{') depth++;
+		else if (c === ',' && depth === 1) {
+			items.push(text.slice(start, i));
+			start = i + 1;
+		} else if (c === ']' || c === '}') {
+			if (--depth > 0) continue;
+			if (!/^\s*(#.*)?$/.test(text.slice(i + 1))) return null;
+			items.push(text.slice(start, i));
+			break;
+		}
+	}
+	if (depth !== 0) return null;
+	const trimmed = items.map((t) => t.trim());
+	if (trimmed.at(-1) === '') trimmed.pop(); // `[]`, or a trailing comma
+	if (trimmed.some((t) => t.startsWith('{') || /^[A-Za-z0-9_-]+:\s/.test(t))) return null;
+	return trimmed.map(scalarText);
+}
+
+// One top-level entry of a frontmatter block: the key's line and everything under it.
+// A line no key owns (a comment, a key this parser cannot read) has no `key`.
+interface FrontmatterEntry {
+	key?: string;
+	lines: string[];
+}
+
+function frontmatterEntries(block: string): FrontmatterEntry[] {
+	const lines = block.split('\n');
+	const entries: FrontmatterEntry[] = [];
+	for (let i = 0; i < lines.length; i++) {
+		const m = lines[i].match(FM_KEY_RE);
+		const rest = m ? m[2].trim() : '';
+		// YAML lets a list sit at its key's own indent, and a flow value close there.
+		const atMargin = !m
+			? null
+			: rest === '' || rest.startsWith('#')
+				? /^-(\s|$)/
+				: /^[[{]/.test(rest)
+					? /^[\]}]/
+					: null;
+		const entry: FrontmatterEntry = { ...(m ? { key: m[1] } : {}), lines: [lines[i]] };
+		if (m || !FILLER_RE.test(lines[i])) {
+			for (let j = i + 1; j < lines.length; j++) {
+				if (/^\s+\S/.test(lines[j]) || atMargin?.test(lines[j])) {
+					// Blank lines and comments between two owned lines belong to the value.
+					entry.lines.push(...lines.slice(i + 1, j + 1));
+					i = j;
+				} else if (!FILLER_RE.test(lines[j])) break;
+			}
+		}
+		entries.push(entry);
+	}
+	return entries;
+}
+
+function entryValue(entry: FrontmatterEntry): FrontmatterValue {
+	const rest = entry.lines[0].match(FM_KEY_RE)![2].trim();
+	const run = entry.lines.slice(1);
+	if (rest === '' || rest.startsWith('#')) {
+		const items = run.filter((l) => !FILLER_RE.test(l));
+		if (items.length === 0) return '';
+		if (items.every((l) => SIMPLE_ITEM_RE.test(l))) {
+			return items.map((l) => scalarText(l.replace(/^\s*-\s/, '')));
+		}
+		return rest ? { indicator: rest, raw: run } : { raw: run };
+	}
+	// `|` keeps its line breaks, which a flat value cannot hold. `>` folds them away.
+	if (/^\|[-+\d]*(\s+#.*)?$/.test(rest)) return { indicator: rest, raw: run };
+	if (/^>[-+\d]*(\s+#.*)?$/.test(rest)) {
+		return run
+			.map((l) => l.trim())
+			.filter(Boolean)
+			.join(' ');
+	}
+	const folded = [rest, ...run.map((l) => l.trim())].filter(Boolean).join(' ');
+	if (folded.startsWith('{')) return { indicator: rest, raw: run };
+	if (folded.startsWith('[')) return flowItems(folded) ?? { indicator: rest, raw: run };
+	return scalarText(folded);
+}
+
+// The text between the fences, and the body after them. Null when there is no block.
+function splitFrontmatter(md: string): { block: string; body: string } | null {
+	if (!md.startsWith('---\n')) return null;
+	const close = /\n---[ \t]*(?:\n|$)/.exec(md.slice(3));
+	if (!close) return null;
+	const end = 3 + close.index;
+	return {
+		block: md.slice(4, end),
+		body: md.slice(end + close[0].length).replace(/^\n/, '')
+	};
 }
 
 // Parse a leading `---` frontmatter block. Returns null frontmatter when the
 // document has none. Tolerant: unparseable lines are skipped, not fatal —
 // validate() reports on shape, readers shouldn't crash on it.
 export function parseFrontmatter(md: string): { frontmatter: Frontmatter | null; body: string } {
-	if (!md.startsWith('---\n') && md.trim() !== '---') {
-		return { frontmatter: null, body: md };
-	}
-	const end = md.indexOf('\n---', 3);
-	if (end < 0) return { frontmatter: null, body: md };
-	const rawBlock = md.slice(4, end);
-	// Body starts after the closing fence line (and one following newline).
-	const afterFence = md.indexOf('\n', end + 1);
-	const body = afterFence < 0 ? '' : md.slice(afterFence + 1).replace(/^\n/, '');
-
+	const split = splitFrontmatter(md);
+	if (!split) return { frontmatter: null, body: md };
 	const fm: Frontmatter = {};
-	const lines = rawBlock.split('\n');
-	for (let i = 0; i < lines.length; i++) {
-		const m = lines[i].match(FM_KEY_RE);
-		if (!m) continue;
-		const [, key, rest] = m;
-		if (rest.trim() === '' || rest.trim() === '|' || rest.trim() === '>') {
-			// An indented run follows a bare `key:`. If every line of it is a simple
-			// `- scalar` item we model it as a string list; anything else (mappings
-			// under the key, `- key: value` items, block scalars) is nesting we don't
-			// model, so the whole run is kept verbatim rather than mangled.
-			const run: string[] = [];
-			while (i + 1 < lines.length && /^\s/.test(lines[i + 1]) && lines[i + 1].trim() !== '') {
-				run.push(lines[i + 1]);
-				i++;
-			}
-			if (run.length === 0) {
-				fm[key] = '';
-			} else if (run.every((l) => SIMPLE_ITEM_RE.test(l))) {
-				fm[key] = run.map((l) => stripQuotes(l.replace(/^\s+-\s/, '')));
-			} else {
-				// Includes the `|`/`>` block-scalar case, whose indicator we must keep.
-				const indicator = rest.trim();
-				fm[key] = indicator ? { indicator, raw: run } : { raw: run };
-			}
-		} else {
-			// Strip trailing same-line comments only when clearly separated.
-			const cleaned = rest.replace(/\s+#\s.*$/, '').trim();
-			// Inline arrays (`sources: []`, `tags: [a, b]`) — legacy pages use them.
-			if (cleaned.startsWith('[') && cleaned.endsWith(']')) {
-				const inner = cleaned.slice(1, -1).trim();
-				fm[key] = inner === '' ? [] : inner.split(',').map((s) => stripQuotes(s));
-			} else {
-				fm[key] = stripQuotes(cleaned);
-			}
-		}
+	for (const entry of frontmatterEntries(split.block)) {
+		if (entry.key !== undefined) fm[entry.key] = entryValue(entry);
 	}
-	return { frontmatter: fm, body };
+	return { frontmatter: fm, body: split.body };
 }
 
 function needsQuoting(v: string): boolean {
 	return (
 		v === '' ||
+		NULL_RE.test(v) ||
 		/^[\s'"\-?:[\]{}#&*!|>%@`]/.test(v) ||
 		v.includes(': ') ||
 		v.endsWith(':') ||
@@ -156,31 +246,66 @@ function scalar(v: string): string {
 	return needsQuoting(flat) ? `"${flat.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"` : flat;
 }
 
-export function serializeFrontmatter(fm: Frontmatter): string {
-	const lines: string[] = ['---'];
-	for (const [key, value] of Object.entries(fm)) {
-		if (isFrontmatterBlock(value)) {
-			// Nesting we don't model — replay the original lines byte-for-byte.
-			lines.push(value.indicator ? `${key}: ${value.indicator}` : `${key}:`);
-			lines.push(...value.raw);
-		} else if (Array.isArray(value)) {
-			// Empty arrays inline — `key:` with no items would round-trip as ''.
-			if (value.length === 0) {
-				lines.push(`${key}: []`);
-				continue;
-			}
-			lines.push(`${key}:`);
-			for (const item of value) lines.push(`  - ${scalar(item)}`);
-		} else {
-			lines.push(`${key}: ${scalar(value)}`);
+function serializeEntry(key: string, value: FrontmatterValue): string[] {
+	if (isFrontmatterBlock(value)) {
+		// Nesting we don't model — replay the original lines byte-for-byte.
+		return [value.indicator ? `${key}: ${value.indicator}` : `${key}:`, ...value.raw];
+	}
+	if (!Array.isArray(value)) return [`${key}: ${scalar(value)}`];
+	// Empty arrays inline — `key:` with no items would round-trip as ''.
+	if (value.length === 0) return [`${key}: []`];
+	return [`${key}:`, ...value.map((item) => `  - ${scalar(item)}`)];
+}
+
+// The documents a page's frontmatter came from, so values it did not change keep the
+// exact lines they were written in.
+export interface FrontmatterOrigin {
+	// The page being changed. Its order, comments and unreadable lines are kept too.
+	onto?: string;
+	// New content the caller supplied, which wins where both hold the same value.
+	from?: string;
+}
+
+const entriesOf = (md: string | undefined): FrontmatterEntry[] => {
+	const split = md === undefined ? null : splitFrontmatter(md);
+	return split ? frontmatterEntries(split.block) : [];
+};
+
+export function serializeFrontmatter(fm: Frontmatter, origin: FrontmatterOrigin = {}): string {
+	const onto = entriesOf(origin.onto);
+	const from = entriesOf(origin.from);
+	const written = new Map<string, string[]>();
+	for (const entry of [...onto, ...from]) {
+		if (entry.key === undefined || !(entry.key in fm)) continue;
+		// Keyed by name, so a repeated key is written once, with the value that was read.
+		if (JSON.stringify(entryValue(entry)) === JSON.stringify(fm[entry.key])) {
+			written.set(entry.key, entry.lines);
 		}
+	}
+	const lines: string[] = ['---'];
+	const done = new Set<string>();
+	const emit = (key: string) => {
+		if (done.has(key) || !(key in fm)) return;
+		done.add(key);
+		lines.push(...(written.get(key) ?? serializeEntry(key, fm[key])));
+	};
+	for (const entry of onto) {
+		if (entry.key === undefined) lines.push(...entry.lines);
+		else emit(entry.key);
+	}
+	for (const key of Object.keys(fm)) emit(key);
+	// Supplied lines this parser cannot read (`x-acme.owner: z`) still belong to the page.
+	for (const entry of from) {
+		if (entry.key !== undefined || FILLER_RE.test(entry.lines[0])) continue;
+		if (!lines.includes(entry.lines[0])) lines.push(...entry.lines);
 	}
 	lines.push('---');
 	return lines.join('\n');
 }
 
-export function withFrontmatter(fm: Frontmatter, body: string): string {
-	return `${serializeFrontmatter(fm)}\n\n${body.replace(/^\n+/, '')}`;
+// Pass `origin` whenever the frontmatter came from a file or from supplied content.
+export function withFrontmatter(fm: Frontmatter, body: string, origin?: FrontmatterOrigin): string {
+	return `${serializeFrontmatter(fm, origin)}\n\n${body.replace(/^\n+/, '')}`;
 }
 
 // ---------- page title (ONE resolver — see below) ----------
@@ -249,7 +374,14 @@ export interface PageLink {
 	raw: string;
 }
 
-const MD_LINK_RE = /!?\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
+// A link destination: bare, or in angle brackets when it holds a space.
+const DEST = String.raw`<[^<>\n]*>|[^)\s<][^)\s]*`;
+const MD_LINK_RE = new RegExp(String.raw`(!?\[[^\]]*\]\()(${DEST})((?:\s+"[^"]*")?\))`, 'g');
+// A reference link's definition, `[label]: target "title"`. A footnote (`[^id]:`) is not one.
+const LINK_DEF_RE =
+	/^( {0,3}\[(?!\^)[^\]\n]+\]:[ \t]+)(<[^<>\n]*>|[^\s<]\S*)((?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*)$/gm;
+// The frontmatter fields whose value is a path to another page (OKF §6.2).
+const PATH_FIELDS = ['superseded_by'];
 const WIKI_LINK_RE = /\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g;
 const FENCE_RE = /^[ \t]*(```+|~~~+)/;
 const INLINE_CODE_RE = /(`+)(?:(?!\1)[\s\S])*?\1/g;
@@ -285,13 +417,32 @@ export function nextFence(line: string, fence: string | null): string | null {
 	return m && m[1][0] === fence[0] && m[1].length >= fence.length ? null : fence;
 }
 
-export function extractLinks(body: string): PageLink[] {
-	const scannable = maskCode(body);
+// Is this href a URL, or an anchor on the same page, rather than a path in the brain?
+export function isExternalHref(href: string): boolean {
+	return /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(href.trim());
+}
+
+const unbracket = (dest: string) => (dest.startsWith('<') ? dest.slice(1, -1).trim() : dest);
+
+// Every link in a page or a body: inline links, reference definitions, [[wikilinks]], and,
+// when the text has frontmatter, its path fields.
+export function extractLinks(content: string): PageLink[] {
+	const scannable = maskCode(content);
 	const links: PageLink[] = [];
-	for (const m of scannable.matchAll(MD_LINK_RE)) {
-		const href = m[2];
-		if (/^(https?:|mailto:|#)/i.test(href)) continue;
-		links.push({ kind: 'md', target: href, raw: m[0] });
+	for (const re of [MD_LINK_RE, LINK_DEF_RE]) {
+		for (const m of scannable.matchAll(re)) {
+			const href = unbracket(m[2]);
+			if (href === '' || isExternalHref(href)) continue;
+			links.push({ kind: 'md', target: href, raw: m[0] });
+		}
+	}
+	const { frontmatter } = parseFrontmatter(content);
+	for (const key of PATH_FIELDS) {
+		const value = frontmatter?.[key];
+		// A value written as a link was found above.
+		if (typeof value !== 'string' || value === '' || value.includes('](')) continue;
+		if (value.startsWith('[[') || isExternalHref(value)) continue;
+		links.push({ kind: 'md', target: value, raw: value });
 	}
 	for (const m of scannable.matchAll(WIKI_LINK_RE)) {
 		links.push({ kind: 'wiki', target: m[1].trim(), raw: m[0] });
@@ -371,10 +522,25 @@ export function resolveWikilink(index: WikilinkIndex, rawTarget: string): string
 	return index.byPath.get(key) ?? index.byName.get(key) ?? index.byTitle.get(key);
 }
 
+function decodePath(path: string): string {
+	try {
+		return decodeURIComponent(path);
+	} catch {
+		return path; // a bare `%` in a file name, not an escape
+	}
+}
+
+// The characters that would end or change a markdown destination.
+const encodePath = (path: string) =>
+	path.replace(
+		/[\s%()<>#?"\\]/g,
+		(c) => encodeURIComponent(c).replace(/[()]/, (p) => '%' + p.charCodeAt(0).toString(16)) // encodeURIComponent leaves parentheses
+	);
+
 // Resolve a relative href written in `fromPath` to a repo-root path.
-// Strips #fragments. A leading "/" means repo root.
+// Strips #fragments and decodes percent-escapes. A leading "/" means repo root.
 export function resolveRelative(fromPath: string, href: string): string {
-	const clean = href.split('#')[0].split('?')[0];
+	const clean = decodePath(href.split('#')[0].split('?')[0]);
 	if (clean === '') return fromPath;
 	const parts = clean.startsWith('/')
 		? clean.slice(1).split('/')
@@ -388,8 +554,8 @@ export function resolveRelative(fromPath: string, href: string): string {
 	return out.join('/');
 }
 
-// Relative href from one repo path to another (for writing links).
-export function relativeHref(fromPath: string, toPath: string): string {
+// The relative path from one repo path to another, as plain text.
+export function relativePath(fromPath: string, toPath: string): string {
 	const from = fromPath.split('/').slice(0, -1);
 	const to = toPath.split('/');
 	let common = 0;
@@ -398,34 +564,72 @@ export function relativeHref(fromPath: string, toPath: string): string {
 	return [...Array(ups).fill('..'), ...to.slice(common)].join('/');
 }
 
-// Rewrite every markdown link in `body` (written in page `fromPath`) that
-// resolves to `oldTarget` so it points at `newTarget` instead. Returns the
-// new body and how many links changed.
+// The same path as a link destination: percent-encoded, so it needs no brackets.
+export function relativeHref(fromPath: string, toPath: string): string {
+	return encodePath(relativePath(fromPath, toPath));
+}
+
+// Rewrite every in-brain destination in a page or a body: inline links, reference
+// definitions and, when the text has frontmatter, path fields. `to` returns the new href,
+// or null to leave the link exactly as it is.
+function mapHrefs(text: string, to: (href: string) => string | null): string {
+	const site = (raw: string, before: string, dest: string, after: string) => {
+		const href = unbracket(dest);
+		const next = href === '' || isExternalHref(href) ? null : to(href);
+		return next === null ? raw : before + next + after;
+	};
+	const out = text.replace(MD_LINK_RE, site).replace(LINK_DEF_RE, site);
+	const split = splitFrontmatter(out);
+	if (!split) return out;
+	const block = split.block
+		.split('\n')
+		.map((line) => {
+			const key = PATH_FIELDS.find((k) => line.startsWith(`${k}: `));
+			if (!key) return line;
+			const value = line.slice(key.length + 2).trim();
+			const comment = value.match(/\s#\s.*$/)?.[0] ?? '';
+			const href = scalarText(value);
+			if (href === '' || isExternalHref(href) || /^[[{|>]/.test(href)) return line;
+			const next = to(href);
+			return next === null ? line : `${key}: ${scalar(next)}${comment}`;
+		})
+		.join('\n');
+	return block === split.block ? out : `---\n${block}${out.slice(4 + split.block.length)}`;
+}
+
+const fragmentOf = (href: string) => (href.includes('#') ? href.slice(href.indexOf('#')) : '');
+
+// Rewrite every markdown link in `content` (the page at `fromPath`, or its body) that
+// resolves to `oldTarget` so it points at `newTarget` instead, keeping a root-relative
+// link root-relative. Returns the new text and how many links changed.
 export function rewriteMdLinks(
-	body: string,
+	content: string,
 	fromPath: string,
 	oldTarget: string,
 	newTarget: string
 ): { body: string; changed: number } {
 	let changed = 0;
-	const out = body.replace(MD_LINK_RE, (raw, label: string, href: string) => {
-		if (/^(https?:|mailto:|#)/i.test(href)) return raw;
-		if (resolveRelative(fromPath, href) !== oldTarget) return raw;
+	const body = mapHrefs(content, (href) => {
+		if (resolveRelative(fromPath, href) !== oldTarget) return null;
 		changed++;
-		const fragment = href.includes('#') ? '#' + href.split('#').slice(1).join('#') : '';
-		return raw.replace(href, relativeHref(fromPath, newTarget) + fragment);
+		const path = href.startsWith('/')
+			? `/${encodePath(newTarget)}`
+			: relativeHref(fromPath, newTarget);
+		return path + fragmentOf(href);
 	});
-	return { body: out, changed };
+	return { body, changed };
 }
 
 // Rewrite a moved page's own outbound relative links so they still resolve
 // from its new location (targets are unchanged; only the relative form is).
-export function rebaseMdLinks(body: string, oldPath: string, newPath: string): string {
-	return body.replace(MD_LINK_RE, (raw, _label: string, href: string) => {
-		if (/^(https?:|mailto:|#)/i.test(href)) return raw;
+export function rebaseMdLinks(content: string, oldPath: string, newPath: string): string {
+	return mapHrefs(content, (href) => {
+		// A root-relative link does not depend on where the page is.
+		if (href.startsWith('/')) return null;
 		const target = resolveRelative(oldPath, href);
-		const fragment = href.includes('#') ? '#' + href.split('#').slice(1).join('#') : '';
-		return raw.replace(href, relativeHref(newPath, target) + fragment);
+		// Already the right path, whichever way it is escaped.
+		if (decodePath(href.split('#')[0]) === relativePath(newPath, target)) return null;
+		return relativeHref(newPath, target) + fragmentOf(href);
 	});
 }
 

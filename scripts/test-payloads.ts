@@ -16,6 +16,7 @@
 //
 //   pnpm test:payloads
 
+import { openListRows, openListSummary, type OpenFindings } from '../src/lib/open-findings.ts';
 import {
 	firstText,
 	structuredOf,
@@ -251,20 +252,20 @@ check(
 			total: 3,
 			pages: [{ path: 'a.md', count: 3, kinds: [{ kind: 'us-ssn', count: 3 }] }, { count: 1 }]
 		}
-	}).policy;
+	}).policy!;
 	check(
 		'parseReview: reads mode, total and pages',
 		r.mode === 'shadow' && r.total === 3 && r.pages[0]?.kinds[0]?.count === 3
 	);
 	check('parseReview: a page without a path is dropped', r.pages.length === 1);
-	const empty = parseReview({}).policy;
+	const empty = parseReview({ policy: {} }).policy!;
 	check(
 		'parseReview: an empty payload is the default (on) with nothing flagged',
 		empty.mode === 'shadow' && empty.total === 0 && empty.pages.length === 0
 	);
 	check(
 		'parseReview: coverage is read, and a missing one is no scan with no claim',
-		parseReview({ policy: { coverage: { baseline: 'done', text: 'x' } } }).policy.coverage
+		parseReview({ policy: { coverage: { baseline: 'done', text: 'x' } } }).policy!.coverage
 			.baseline === 'done' &&
 			empty.coverage.baseline === 'none' &&
 			empty.coverage.text === ''
@@ -278,8 +279,104 @@ check(
 	);
 	check(
 		'parseReview: only an explicit off reads as off',
-		parseReview({ policy: { mode: 'enforce' } }).policy.mode === 'shadow' &&
-			parseReview({ policy: { mode: 'off' } }).policy.mode === 'off'
+		parseReview({ policy: { mode: 'enforce' } }).policy!.mode === 'shadow' &&
+			parseReview({ policy: { mode: 'off' } }).policy!.mode === 'off'
+	);
+}
+{
+	console.log('\nthe open list (openListRows, parseReview)');
+	const f = (key: string, headline = key) => ({ key, headline, weight: 1 });
+	const open: OpenFindings = {
+		due: {
+			commitments: [
+				{ ...f('prediction-due:wiki/a.md@2026-11-01', 'A is due'), sourcePath: 'wiki/a.md' }
+			],
+			coming: [
+				{
+					headline: 'B is due 2026-12-01',
+					sourcePath: 'wiki/b.md',
+					field: 'check_at',
+					date: '2026-12-01'
+				},
+				{ headline: '...and 3 more.' }
+			]
+		},
+		findings: {
+			list: [f('folder-note:wiki'), f('policy:wiki/c.md:us-ssn')],
+			silenced: 0,
+			staleCount: 0
+		},
+		otherDates: [
+			{
+				headline: 'D is due 2026-12-05',
+				sourcePath: 'wiki/d.md',
+				field: 'next_step_due',
+				date: '2026-12-05'
+			}
+		],
+		offer: f('offer:graph', 'Try the graph'),
+		openPolicy: 1
+	};
+	const undated = f('undated-commitment:wiki/b.md');
+	const mixed = openListRows({
+		...open,
+		due: { ...open.due, commitments: [...open.due.commitments, undated] }
+	});
+	check(
+		'Review keeps undated commitments open under Needs attention without counting them as due',
+		mixed.due.length === 1 &&
+			mixed.due[0]?.key === open.due.commitments[0]?.key &&
+			mixed.findings.some((row) => row.key === undated.key) &&
+			openListSummary(mixed) === '3 open, 1 due; shown on the Review screen.'
+	);
+	const rows = openListRows(open);
+	check(
+		'openListRows: due, coming, findings, other dates and the offer each get their rows',
+		rows.due[0]?.headline === 'A is due' &&
+			rows.coming[0]?.headline === 'B is due 2026-12-01' &&
+			rows.findings[0]?.key === 'folder-note:wiki' &&
+			rows.otherDates[0]?.headline === 'D is due 2026-12-05' &&
+			rows.offer?.headline === 'Try the graph'
+	);
+	check(
+		'openListRows: a policy finding is dropped, because the policy block lists it',
+		rows.findings.length === 1 && !JSON.stringify(rows).includes('policy:')
+	);
+	check('openListRows: no offer is null', openListRows({ ...open, offer: null }).offer === null);
+	check(
+		'openListSummary: counts due and findings, not the policy row',
+		openListSummary(rows) === '2 open, 1 due; shown on the Review screen.'
+	);
+	const parsed = parseReview({ view: 'review', open: rows });
+	check(
+		'Review links both kinds of date and leaves the overflow count unlinked',
+		parsed.open.coming[0]?.sourcePath === 'wiki/b.md' &&
+			parsed.open.otherDates[0]?.sourcePath === 'wiki/d.md' &&
+			parsed.open.coming[1]?.headline === '...and 3 more.' &&
+			parsed.open.coming[1]?.sourcePath === undefined
+	);
+	const reordered = openListRows({
+		...open,
+		due: { ...open.due, coming: [...open.due.coming].reverse() }
+	});
+	check(
+		'A date keeps its identity when its position changes',
+		reordered.coming[1]?.key === rows.coming[0]?.key
+	);
+	check(
+		'Review preserves a source page and leaves rows without one alone',
+		parsed.open.due[0]?.sourcePath === 'wiki/a.md' &&
+			parsed.open.findings[0]?.sourcePath === undefined
+	);
+	check(
+		'parseReview: reads the open list and gives a non-admin no policy',
+		parsed.open.due.length === 1 &&
+			parsed.open.offer?.key === 'offer:graph' &&
+			parsed.policy === undefined
+	);
+	check(
+		'parseReview: a result with no open list (an older server) reads as nothing open',
+		parseReview({ view: 'review', policy: { mode: 'shadow' } }).open.due.length === 0
 	);
 }
 check(

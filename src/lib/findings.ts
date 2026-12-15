@@ -20,6 +20,8 @@
 // every dismissal of it, and retitling a page must not either.
 
 export interface Finding {
+	/** Page to open in this brain when the item has a single source. */
+	sourcePath?: string;
 	/** Namespaced and stable: `<kind>:<identity>`. Never derived from the headline. */
 	key: string;
 	/** The line (or lines) shown to a reader. Free to be reworded at any time. */
@@ -88,9 +90,11 @@ export function findingKey(kind: string, identity: string | string[]): string {
 	return `${kind}:${parts.join('|')}`;
 }
 
+export const isDueKey = (key: string): boolean => key.startsWith('prediction-due:');
+
 /** Whether a finding key is a commitment: a check date has come, or a decision has none. */
 export const isCommitmentKey = (key: string): boolean =>
-	key.startsWith('prediction-due:') || key.startsWith('undated-commitment:');
+	isDueKey(key) || key.startsWith('undated-commitment:');
 
 /**
  * The line that opens the findings list. `count` is the findings that need a decision, `silenced` the

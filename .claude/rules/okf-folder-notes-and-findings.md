@@ -12,8 +12,8 @@ paths:
 
 ## Open Knowledge Format
 
-Brains target Google's [Open Knowledge Format](https://github.com/GoogleCloudPlatform/knowledge-catalog/blob/main/okf/SPEC.md)
-(OKF v0.2). **Read the spec before asserting anything about it**: it postdates most training
+Brains target the [Open Knowledge Format](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md)
+(OKF v0.3). **Read the spec before asserting anything about it**: it postdates most training
 data, and `okf-view` is OUR directive syntax, not part of OKF. OKF constrains: every concept is
 its own `.md` file; `type:` is the one required frontmatter field (a free-form string, not a
 taxonomy); `index.md` / `log.md` are reserved for listing and history; links are ordinary
@@ -25,9 +25,22 @@ markdown; consumers tolerate missing fields, unknown types and broken links.
 - **`write_page` takes a `type` argument** (a schema slot beats prose the model may not read),
   writes it first in generated frontmatter, and falls back to a `type` in the content's own
   frontmatter.
-- **Nested frontmatter is preserved verbatim** (`FrontmatterBlock` in `wiki.ts`): replayed byte
-  for byte, never interpreted, not indexed, and treated as never-equal by the importer. The
-  flat parser once destroyed provenance (`generated:`, `sources:`) on first save.
+- **A write changes only the frontmatter lines it means to.** A value outside the flat subset
+  (nested, or a one-line `{ by, at }` mapping) is a `FrontmatterBlock` in `wiki.ts`: replayed
+  byte for byte, never interpreted, not indexed, and never-equal to the importer. Every writer
+  passes `withFrontmatter` the page it changes (`onto`) or the content it was given (`from`), and
+  each key whose value did not change keeps its original lines, quoting and comments. A new
+  writer that omits them reformats the page.
+- **An edit to the body re-dates `generated`** (`composeUpdate`) on a page that has `generated` or
+  `verified`, because OKF counts a verification only while it is no older than
+  `generated.at`. A metadata edit does not, a page with neither key gains neither, and a
+  `generated` the caller supplies wins. The reply says when an earlier check stopped counting.
+- **`superseded_by` is a link** (`PATH_FIELDS` in `wiki.ts`): indexed, reported when broken, and
+  repointed by `move_page`, like an inline link or a `[label]: target` definition. A link
+  that starts with `/` resolves from the brain root and keeps that form through a move.
+- **Not adopted:** no brain is scaffolded with `okf_version`, because `write_page`'s `sources`
+  are bare paths from the brain root, which v0.3 reads from the page's own folder. Attested
+  computations are kept verbatim and never interpreted.
 - **One title resolver** (`pageTitle` in `wiki.ts`): `title:` > first body `# H1` > filename,
   or the folder's name for a folder note. Wikilinks resolve by title, so widening this widens
   what `[[Foo]]` finds. Never write a second fallback.
@@ -74,7 +87,10 @@ are in the list, with keys.
   (a note-less folder holding an overview-shaped page; silent otherwise),
   `inlinedConceptSuggestions` (a folder note with 4+ prose sections that should be pages,
   tuned against false positives), `typeFieldSuggestions` (inconsistency, not absence),
-  `ambiguousTitleSuggestions`, `wikilinkPortabilityNote`, plus `brokenLinkReport`. Anything
+  `ambiguousTitleSuggestions`, `wikilinkPortabilityNote`, `staleFindings` (a passed
+  `stale_after`, keyed with its date, or one that is not a date), `supersededFindings` (a
+  replaced page still current, or still linked from current pages), `statusVocabularyNote`
+  (one line for values outside `OKF_PAGE_STATUSES`), plus `brokenLinkReport`. Anything
   needing a `BrainContext` belongs back in the tool.
 - **`predictionDueFindings`** (`advisories.ts`, pure) lists a concept page whose check date
   is on or before today and that has no non-empty `outcome`. `checkDateOf` reads the date: the
@@ -85,8 +101,9 @@ are in the list, with keys.
   `prediction-due:<path>@<date>`, so a dismissal covers that date and re-dating raises it again. Computed on each `validate` call
   and never queued (the queue is for findings that take work to produce). It reads indexed
   fields, so a brain whose `indexedFields` omits `check_at` (or `due`), or a page whose `check_at` sits
-  past `MAX_FIELD_KEYS_PER_PAGE`, is never raised. The Review screen (`view_review`) shows only
-  policy findings, so this appears in `validate` alone.
+  past `MAX_FIELD_KEYS_PER_PAGE`, is never raised. The Review screen (`view_review`) lists the same open
+  findings and due area as rows. Only `prediction-due` counts as Due on Review. Undated
+  commitments appear under Needs attention.
   **`comingDueLines`** is the same read for a check date after today and within
   `COMING_DUE_DAYS` (7): an unkeyed list opening the `validate` result (earliest first,
   at most `MAX_COMING_DUE_LINES`), not a finding, so there is nothing to

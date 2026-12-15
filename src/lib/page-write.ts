@@ -27,7 +27,13 @@ import {
 	type OkfPageStatus,
 	type PageEdit
 } from './page-patch.ts';
-import { pageTitle, parseFrontmatter, withFrontmatter, type Frontmatter } from './wiki.ts';
+import {
+	pageTitle,
+	parseFrontmatter,
+	withFrontmatter,
+	type Frontmatter,
+	type FrontmatterBlock
+} from './wiki.ts';
 import { normPagePath, writeRefusal } from './write-target.ts';
 import type { FailureReason } from './failure-reason.ts';
 
@@ -233,7 +239,7 @@ export function composeCreate(
 	}
 	return {
 		ok: true,
-		content: withFrontmatter(fm, provided.body),
+		content: withFrontmatter(fm, provided.body, { from: args.content }),
 		title,
 		status: typeof fm.status === 'string' ? fm.status : undefined,
 		frontmatter: fm,
@@ -256,6 +262,13 @@ export interface ComposedUpdate {
 	frontmatter: Frontmatter;
 }
 
+// OKF's record of how the current text was made. The writer is named as a process: a person
+// and an assistant both arrive here, and only a person may be recorded as `human:`.
+const generatedNow = (now: Date): FrontmatterBlock => ({
+	indicator: `{ by: "process:isomorphic", at: "${now.toISOString().replace(/\.\d+Z$/, 'Z')}" }`,
+	raw: []
+});
+
 /**
  * An existing page. Frontmatter is preserved and merged when the page has it or the
  * call sets a managed field; otherwise the body is saved as-is, with no structure
@@ -271,7 +284,8 @@ export function composeUpdate(
 		changeSummary?: string;
 	},
 	today: string,
-	maxIndexedKeys: number
+	maxIndexedKeys: number,
+	now: Date = new Date()
 ): Refusal | ({ ok: true } & ComposedUpdate) {
 	const old = parseFrontmatter(existingContent);
 	const provided =
@@ -316,6 +330,20 @@ export function composeUpdate(
 			...(args.status ? { status: args.status } : {}),
 			updated: today
 		};
+		// OKF counts a `verified` event only while it is no older than `generated.at`, so new
+		// text under an old date would pass for text somebody checked. A `generated` the
+		// caller wrote in this call is theirs.
+		const tracked = fm.generated !== undefined || fm.verified !== undefined;
+		const supplied =
+			provided.fm.generated !== undefined &&
+			JSON.stringify(provided.fm.generated) !== JSON.stringify(old.frontmatter?.generated);
+		if (tracked && !supplied && provided.body.trim() !== old.body.trim()) {
+			fm.generated = generatedNow(now);
+			if (fm.verified !== undefined)
+				notes.push(
+					'this page was marked `verified` before this edit, so it now reads as unverified until someone checks the new text'
+				);
+		}
 		if (args.fields) {
 			const patched = applyFieldPatch(fm, args.fields);
 			if (!patched.ok) return patched;
@@ -329,7 +357,11 @@ export function composeUpdate(
 					`heads up: this page now has ${keys} frontmatter keys and only the first ${maxIndexedKeys} are indexed, so the last ones cannot be filtered on`
 				);
 		}
-		content = withFrontmatter(fm, provided.body);
+		content = withFrontmatter(fm, provided.body, {
+			onto: existingContent,
+			// A patched body is never read for frontmatter, so it supplies none.
+			from: args.rawBody === undefined ? args.content : undefined
+		});
 		resultFm = fm;
 	}
 

@@ -197,7 +197,9 @@ jobs:
       # (offline — no Cloudflare token, never touches prod). Catches malformed
       # migration SQL on the PR, before it can reach the deploy's --remote apply.
       - name: D1 migrations apply cleanly (local)
-        run: pnpm exec wrangler d1 migrations apply platform-db --local
+        run: |
+          pnpm exec wrangler d1 migrations apply platform-db --local
+          pnpm exec wrangler d1 migrations apply index-db --local
 
       # Known advisories against the dependencies the Worker actually serves.
       # `--prod` is doing real work: it drops the wrangler/miniflare subtree, which
@@ -234,7 +236,7 @@ jobs:
     # this tag against the version pnpm resolves and fails if they drift, so the bump
     # cannot be forgotten and the failure names itself rather than arriving as a
     # confusing missing-browser in CI.
-    container: mcr.microsoft.com/playwright:v1.65.0-noble
+    container: mcr.microsoft.com/playwright:v1.66.0-noble
     # Roughly four minutes when healthy, most of it the image pull and the app bundle
     # build. Same backstop reasoning as the job above.
     timeout-minutes: 20

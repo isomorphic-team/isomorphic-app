@@ -20,6 +20,9 @@ const { check, done } = checker('import checks');
 const TODAY = '2026-07-23';
 const SOURCE_OWNED = ['title', 'type', 'email', 'roles', 'organization'];
 
+// Lines only a person or another tool writes, which no import may reformat.
+const KEPT_LINES = 'generated: { by: agent/1, at: "2026-06-20" }\nbadge: "007"';
+
 // A curated page: human body prose, human-added `notes` field, and a retitle.
 const adaPage: ClaimedPage = {
 	path: 'people/ada-king.md', // moved by a curator since import
@@ -30,6 +33,7 @@ const adaPage: ClaimedPage = {
 		'type: Contact',
 		'email: ada@acme.example',
 		'notes: prefers morning meetings', // human-owned — never touched
+		...KEPT_LINES.split('\n'),
 		'source_key: ada@acme.example',
 		'---',
 		'',
@@ -159,6 +163,7 @@ function run() {
 		'human body prose survives',
 		!!upd?.content.includes('Human-written prose that must survive every import.')
 	);
+	check('update keeps untouched lines', !!upd?.content.includes(KEPT_LINES), upd?.content);
 	check('updated date bumped', updFm?.frontmatter?.updated === TODAY);
 
 	// Idempotency: apply p2's write, re-plan → nothing.
@@ -207,6 +212,7 @@ function run() {
 		'title: Ivan Petrov',
 		'type: Contact',
 		'notes: met at HIMSS',
+		...KEPT_LINES.split('\n'),
 		'---',
 		'',
 		'Hand-written page that predates import keys.'
@@ -245,6 +251,7 @@ function run() {
 		'adoption binds the key',
 		aw?.kind === 'adopt' && aw.content.includes('source_key: ivan@acme.example')
 	);
+	check('adoption keeps untouched lines', !!aw?.content.includes(KEPT_LINES), aw?.content);
 	check('adoption merges source-owned fields', !!aw?.content.includes('email: ivan@acme.example'));
 	check(
 		'adoption preserves human field + body',
@@ -325,6 +332,8 @@ function run() {
 		ledger,
 		today: TODAY
 	});
+	const aliased = d1.writes.find((w) => w.path === adaPage.path);
+	check('alias keeps untouched lines', !!aliased?.content.includes(KEPT_LINES), aliased?.content);
 	check('suppress lands in ledger', d1.ledgerAfter.suppressed.includes('gone@acme.example'));
 	check('delete resolves key → page path', d1.deletes.includes('orgs/acme.md'));
 	check(

@@ -48,30 +48,31 @@ for everything. Right tool for behaviour, wrong tool for access. Loopback only.
 
 ### Views (URL controls)
 
-| URL                                                   | Shows                                      |
-| ----------------------------------------------------- | ------------------------------------------ |
-| `/`                                                   | opens a page (default: Vision)             |
-| `/#page=wiki/concepts/vision.md`                      | the viewer on a named page                 |
-| `/#browse`                                            | the file tree                              |
-| `/#edit`                                              | the editor for the default page            |
-| `/#edit=wiki/playbooks/brand-voice.md`                | edit a specific page (tables)              |
-| `/?mode=pip` (or `?mode=inline` / `?mode=fullscreen`) | force a display mode                       |
-| `/#graph`                                             | the link graph                             |
-| `/#activity`                                          | recent changes                             |
-| `/#review`                                            | the admin Review screen (data policy)      |
-| `/#brains`                                            | the brains list (a shortcut, below)        |
-| `/#nobrains`                                          | first touch: no brains, the create form    |
-| `/#members`                                           | the org roster                             |
-| `/#analytics` (or `#analytics=7`)                     | the org Analytics tab (window in days)     |
-| `/#access`                                            | the per-brain sharing panel                |
-| `/#access-steward`                                    | sharing panel of a brain you only steward  |
-| `/#settings`, `/#connected`                           | Your settings, with the connected accounts |
-| `/#browse-empty`                                      | an adopted repo with no content configured |
-| `/#cold`                                              | no opening tool result (below)             |
-| `/#slow-result`, `/#pending-input`                    | a result slower than the self-boot (below) |
-| `/#other-brain`                                       | a brain opened BY NAME (below)             |
-| `/#stale`                                             | a page edited behind you (below)           |
-| `/#loading`                                           | a wait that never ends (below)             |
+| URL                                                              | Shows                                                                                  |
+| ---------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `/`                                                              | opens a page (default: Vision)                                                         |
+| `/#page=wiki/concepts/vision.md`                                 | the viewer on a named page                                                             |
+| `/#browse`                                                       | the file tree                                                                          |
+| `/#edit`                                                         | the editor for the default page                                                        |
+| `/#edit=wiki/playbooks/brand-voice.md`                           | edit a specific page (tables)                                                          |
+| `/?mode=pip` (or `?mode=inline` / `?mode=fullscreen`)            | force a display mode                                                                   |
+| `/?platform=mobile` (plus `&maxheight=500`, `&insets=50,0,80,0`) | present the host as Claude's mobile app: its cap told to the app, its safe-area insets |
+| `/#graph`                                                        | the link graph                                                                         |
+| `/#activity`                                                     | recent changes                                                                         |
+| `/#review`                                                       | the admin Review screen (data policy)                                                  |
+| `/#brains`                                                       | the brains list (a shortcut, below)                                                    |
+| `/#nobrains`                                                     | first touch: no brains, the create form                                                |
+| `/#members`                                                      | the org roster                                                                         |
+| `/#analytics` (or `#analytics=7`)                                | the org Analytics tab (window in days)                                                 |
+| `/#access`                                                       | the per-brain sharing panel                                                            |
+| `/#access-steward`                                               | sharing panel of a brain you only steward                                              |
+| `/#settings`, `/#connected`                                      | Your settings, with the connected accounts                                             |
+| `/#browse-empty`                                                 | an adopted repo with no content configured                                             |
+| `/#cold`                                                         | no opening tool result (below)                                                         |
+| `/#slow-result`, `/#pending-input`                               | a result slower than the self-boot (below)                                             |
+| `/#other-brain`                                                  | a brain opened BY NAME (below)                                                         |
+| `/#stale`                                                        | a page edited behind you (below)                                                       |
+| `/#loading`                                                      | a wait that never ends (below)                                                         |
 
 `tests/ui/harness.ts` (`ROUTES`) is the checked list: every route there must mount.
 
@@ -294,7 +295,7 @@ For Linux baselines from a Mac, run it in the image CI itself runs the UI job in
 the fonts and the browser build are the same ones that will compare them:
 
 ```sh
-docker run --rm -v "$PWD":/w -v /w/node_modules -w /w mcr.microsoft.com/playwright:v1.65.0-noble \
+docker run --rm -v "$PWD":/w -v /w/node_modules -w /w mcr.microsoft.com/playwright:v1.66.0-noble \
   sh -c "corepack enable && pnpm install --frozen-lockfile --store-dir /tmp/pnpm-store && pnpm ui:baselines"
 ```
 

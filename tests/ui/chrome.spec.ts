@@ -195,8 +195,19 @@ test.describe('the ⋯', () => {
 		await go(app, 'More').click();
 		await app.getByRole('button', { name: /Review/ }).click();
 		await expectView(app, 'review');
+		await expect(app.getByText('What validate found')).toBeVisible();
+		await expect(app.getByText('MCP write tools review')).toBeVisible();
 		await expect(app.getByText('wiki/open-questions.md')).toBeVisible();
 		await expect(go(app, 'More')).toHaveAttribute('aria-current', 'page');
+	});
+
+	test('Review opens the source decision for a commitment', async ({ page }) => {
+		const app = await openApp(page, 'review');
+		await app
+			.getByRole('button', { name: 'Open page wiki/decisions/0001-mcp-write-tools.md' })
+			.click({ timeout: 5000 });
+		await expectView(app, 'page');
+		await expect(app.locator('main')).toContainText('0001 — MCP write tools');
 	});
 
 	test('Review states its coverage and walks the baseline scan to the end', async ({ page }) => {

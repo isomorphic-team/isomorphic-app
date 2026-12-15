@@ -625,21 +625,16 @@ async function moveFolderWrite(
 	let repointedPages = 0;
 
 	// 1. Moved markdown pages — repoint outbound links to moved siblings, then rebase
-	//    for the new location, and reattach frontmatter unchanged.
+	//    for the new location. The rest of the file is carried over as it is.
 	for (const oldPath of movedMd) {
 		const content = movedContent.get(oldPath);
 		if (content == null) continue; // unreadable blob, leave it (rare)
 		const newPath = rename(oldPath);
-		const { frontmatter, body } = parseFrontmatter(content);
-		let rebased = body;
+		let moved = content;
 		for (const sibling of movedPaths) {
-			rebased = rewriteMdLinks(rebased, oldPath, sibling, rename(sibling)).body;
+			moved = rewriteMdLinks(moved, oldPath, sibling, rename(sibling)).body;
 		}
-		rebased = rebaseMdLinks(rebased, oldPath, newPath);
-		writes.push({
-			path: newPath,
-			content: frontmatter ? withFrontmatter(frontmatter, rebased) : rebased
-		});
+		writes.push({ path: newPath, content: rebaseMdLinks(moved, oldPath, newPath) });
 		deletes.push(oldPath);
 	}
 
@@ -868,6 +863,10 @@ async function deleteFolderWrite(
 // It is the same dep the brain tools already take (worker.ts), and it is absent in the
 // local runtime and in single-tenant mode, where one brain means `scope: "all"` is the
 // same search as the default.
+// The last line of every `validate` reply: the way to show the same open list as a screen.
+export const VIEW_REVIEW_HINT =
+	'\n\nIf the person asked to see or review what is open, call view_review.';
+
 export interface LibrarianDeps {
 	listBrains?: () => Promise<AccessibleBrain[]>;
 	// Runs a step of an organization's checks now. Absent without a model key.
@@ -991,7 +990,7 @@ export function registerLibrarianTools(
 					.enum(OKF_PAGE_STATUSES)
 					.optional()
 					.describe(
-						'Optional OKF lifecycle status: draft (not yet reviewed), stable (ready for consumption), or deprecated (kept for links/history but no longer current). Absence means stable.'
+						'Optional OKF lifecycle status: draft (not yet reviewed), stable (ready for consumption), or deprecated (kept for links/history but no longer current). Absence means stable. When another page replaces a deprecated one, also name it: `fields: {superseded_by: "/wiki/new-page.md"}`, the path from the brain root with a leading slash.'
 					),
 				fields: fieldsArg,
 				sources: z
@@ -1121,7 +1120,8 @@ export function registerLibrarianTools(
 				const existing = await store.readFile(locator, path, base.id);
 				if (!existing) return fail(`"${path}" does not exist.`);
 
-				const { frontmatter, body } = parseFrontmatter(existing.content);
+				const rebased = rebaseMdLinks(existing.content, path, newPath);
+				const { frontmatter, body } = parseFrontmatter(rebased);
 				// pageTitle is the single title resolver (frontmatter > H1 > filename); a
 				// second copy here would repoint links to a name the rest of the system
 				// doesn't call this page.
@@ -1179,7 +1179,7 @@ export function registerLibrarianTools(
 				const fm: Frontmatter = { ...(frontmatter ?? {}), title: newTitle, updated: today };
 				writes.push({
 					path: newPath,
-					content: withFrontmatter(fm, rebaseMdLinks(body, path, newPath))
+					content: withFrontmatter(fm, body, { onto: rebased })
 				});
 
 				const rec = describeChange({
@@ -1346,7 +1346,7 @@ export function registerLibrarianTools(
 		{
 			...toolAnnotations('Check the brain for problems', 'read'),
 			description:
-				'`validate` checks a brain and reports what needs attention. It is also the way to see which commitments are due or coming due. Two kinds of result, deliberately separate. DEFECTS: broken links — markdown links to missing pages and [[wikilinks]] that match no page. Those have one right answer and cannot be silenced. FINDINGS: everything advisory, each carrying a `[key]` — pending import decisions, Open Knowledge Format structure notes (concepts written as sections inside a folder note instead of getting their own page, pages missing a `type:`, names two pages both answer to), consolidation tensions (a page nothing links to, a folder note that lists none of its pages, two pages telling the same story), commitments whose check date has passed with no `outcome` recorded, and Decision or Commitment pages that are still open by their own `status` or `state` with no check date. To say how long a listed page has been quiet, call view_activity with its path. The check date is `check_at`, or a dated `due` when there is no `check_at`; a condition in a follow-up key is not a date and is not tracked; ask the person for a date and set `check_at` if they want it tracked. The result starts with a block of what is due or coming due within the next week, or a line saying nothing is; the overdue and undated commitment findings are listed there, with their keys, not in the findings list. After that block, for editors and above, there may be one line offering a feature the brain does not use; it carries a `[feature-offer:...]` key and is dismissed with `resolve` like a finding. A second block lists dates in other deadline-named fields (a key ending in `_due`, `-due`, `_due_date` or `-due-date`, such as a next-step date), nearest first and at most forty lines. Its header says how to move or remove a date and to ask the person first. They are not findings and have no outcome. A date under any other field name is not read: say so when answering what is due. Nothing advisory blocks a save, and any finding can be answered or permanently silenced with `resolve` using its key, so a deliberate choice stops being re-reported. For brain admins it also lists sensitive data found in writes (pages and kinds, never the values). Run after big changes or restructures, when asked to tidy a brain up, or when asked what is due or overdue.',
+				'`validate` checks a brain and reports what needs attention. It is also the way to see which commitments are due or coming due. Two kinds of result, deliberately separate. DEFECTS: broken links — markdown links to missing pages and [[wikilinks]] that match no page. Those have one right answer and cannot be silenced. FINDINGS: everything advisory, each carrying a `[key]` — pending import decisions, Open Knowledge Format structure notes (concepts written as sections inside a folder note instead of getting their own page, pages missing a `type:`, names two pages both answer to), consolidation tensions (a page nothing links to, a folder note that lists none of its pages, two pages telling the same story), pages past their `stale_after` date (the text needs checking again, which does not mean it is wrong), links that still point at a deprecated page whose `superseded_by` names its replacement, commitments whose check date has passed with no `outcome` recorded, and Decision or Commitment pages that are still open by their own `status` or `state` with no check date. To say how long a listed page has been quiet, call view_activity with its path. The check date is `check_at`, or a dated `due` when there is no `check_at`; a condition in a follow-up key is not a date and is not tracked; ask the person for a date and set `check_at` if they want it tracked. The result starts with a block of what is due or coming due within the next week, or a line saying nothing is; the overdue and undated commitment findings are listed there, with their keys, not in the findings list. After that block, for editors and above, there may be one line offering a feature the brain does not use; it carries a `[feature-offer:...]` key and is dismissed with `resolve` like a finding. A second block lists dates in other deadline-named fields (a key ending in `_due`, `-due`, `_due_date` or `-due-date`, such as a next-step date), nearest first and at most forty lines. Its header says how to move or remove a date and to ask the person first. They are not findings and have no outcome. A date under any other field name is not read: say so when answering what is due. Nothing advisory blocks a save, and any finding can be answered or permanently silenced with `resolve` using its key, so a deliberate choice stops being re-reported. For brain admins it also lists sensitive data found in writes (pages and kinds, never the values). Run after big changes or restructures, when asked to tidy a brain up, or when asked what is due or overdue.',
 			inputSchema: z.object({ brain: brainArg })
 		},
 		async ({ brain }) => {
@@ -1447,7 +1447,7 @@ export function registerLibrarianTools(
 				// Advisory only; link validation stands alone.
 			}
 
-			const extras = `${truncationNote(truncated)}${comingDueText}${pendingText}${toolText}${findingsText}${policyText}`;
+			const extras = `${truncationNote(truncated)}${comingDueText}${pendingText}${toolText}${findingsText}${policyText}${VIEW_REVIEW_HINT}`;
 			if (problemCount === 0) {
 				return ok(`Checked ${pageCount} page(s) — no broken links.${extras}`);
 			}

@@ -416,6 +416,69 @@ for (const key of MANAGED_FIELD_KEYS) {
 	}
 }
 
+// ---------- a write leaves the frontmatter it was not asked about ----------
+{
+	const KEPT = [
+		'usage_window: { from: "2026-06-01", to: "2026-06-30" } # first month',
+		'tags:\n- "a, b"\n- c',
+		'code: "007"'
+	].join('\n');
+	const page = `---\ntype: Metric\ntitle: Revenue\n${KEPT}\n---\n\nBody.\n`;
+	const FM = `type: Metric\ntitle: Revenue\n${KEPT}\n`;
+	const writes: [string, Parameters<typeof composeUpdate>[2]][] = [
+		['fields', { fields: { owner: 'sam' } }],
+		['a patched body', { rawBody: 'New body.' }],
+		['a replaced body', { content: 'New body.' }],
+		['content carrying the same frontmatter', { content: page }],
+		['a status change', { status: 'deprecated' }]
+	];
+	for (const [name, args] of writes) {
+		const u = composeUpdate('wiki/revenue.md', page, args, '2026-12-14', 24);
+		check(`kept lines: ${name}`, u.ok && u.content.includes(FM), u.ok ? u.content : u.error);
+	}
+	const created = composeCreate('wiki/revenue.md', { content: page }, '2026-12-14');
+	check(
+		'kept lines: a create keeps what the content supplied',
+		created.ok && KEPT.split('\n').every((l) => created.content.split('\n').includes(l)),
+		created.ok ? created.content : created.error
+	);
+	const flow = applyFieldPatch(fmOf(page), { usage_window: 'june' });
+	check('fields: refuses to overwrite a one-line mapping', !flow.ok);
+}
+
+// ---------- new text does not keep an old check ----------
+{
+	const GEN = 'generated: { by: agent/1, at: "2026-06-20T22:53:05Z" }\n';
+	const VER = 'verified: { by: "human:x", at: "2026-06-25T09:00:00Z" }\n';
+	const NOW = new Date('2026-12-14T10:30:00.123Z');
+	const STAMP = 'generated: { by: "process:isomorphic", at: "2026-12-14T10:30:00Z" }';
+	const page = (fm: string, body = 'Body.') => `---\ntype: Metric\n${fm}---\n\n${body}\n`;
+	const write = (existing: string, args: Parameters<typeof composeUpdate>[2]) => {
+		const u = composeUpdate('wiki/r.md', existing, args, '2026-12-14', 24, NOW);
+		if (!u.ok) throw new Error(u.error);
+		return { text: u.content, notes: u.notes.join('; ') };
+	};
+	const edited = write(page(GEN + VER), { rawBody: 'New body.' });
+	check('generated: a body edit re-dates it', edited.text.includes(STAMP), edited.text);
+	check('generated: the verification stays as history', edited.text.includes(VER), edited.text);
+	check('generated: the reply says the check no longer counts', /unverified/.test(edited.notes));
+	const onlyVerified = write(page(VER), { content: 'New body.' });
+	check('generated: added when only `verified` is there', onlyVerified.text.includes(STAMP));
+	const unmarked = write(page(GEN), { rawBody: 'New body.' });
+	check('generated: no note on a page nobody verified', !/verified/.test(unmarked.notes));
+	const meta = write(page(GEN + VER), { fields: { owner: 'sam' } });
+	check('generated: a metadata edit leaves it', meta.text.includes(GEN), meta.text);
+	const same = write(page(GEN + VER), { content: page(GEN + VER) });
+	check('generated: an identical body leaves it', same.text.includes(GEN), same.text);
+	const own = 'generated: { by: agent/2, at: "2026-12-14T10:00:00Z" }\n';
+	const supplied = write(page(GEN + VER), { content: page(own, 'New body.') });
+	check("generated: the caller's own wins", supplied.text.includes(own), supplied.text);
+	const copied = write(page(GEN + VER), { content: page(GEN + VER, 'New body.') });
+	check('generated: the old one sent back is still re-dated', copied.text.includes(STAMP));
+	const plain = write(page(''), { rawBody: 'New body.' });
+	check('generated: never added to a page that tracks neither', !plain.text.includes('generated'));
+}
+
 // ---------- an empty patch says nothing ----------
 check('fields: an empty patch is an error', !applyFieldPatch(fmOf(PAGE), {}).ok);
 check('fields: validate agrees before any page is fetched', validateFieldPatch({}) !== null);

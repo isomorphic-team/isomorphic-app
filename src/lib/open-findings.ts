@@ -5,6 +5,7 @@
 import type { D1Database } from '@cloudflare/workers-types';
 import {
 	ambiguousTitleSuggestions,
+	type DateLine,
 	comingDueLines,
 	dueSummary,
 	dueBlock,
@@ -14,6 +15,9 @@ import {
 	otherDueBlock,
 	otherDueLines,
 	predictionDueFindings,
+	staleFindings,
+	statusVocabularyNote,
+	supersededFindings,
 	typeFieldSuggestions,
 	undatedCommitmentFindings,
 	wikilinkPortabilityNote
@@ -31,6 +35,7 @@ import {
 	parseReviewLedger,
 	renderFindings,
 	renderValidateFindings,
+	isDueKey,
 	partitionCommitments,
 	REVIEW_LEDGER_PATH,
 	type Finding,
@@ -48,6 +53,7 @@ import {
 } from './review-queue.ts';
 import { isFolderNoteName } from './view-directives.ts';
 import { overdueLine } from './server-instructions.ts';
+import type { OpenListWire, OpenRowWire } from './tool-payloads.ts';
 import { todayIso } from './wiki.ts';
 
 /** Pending import findings and the lines `validate` prints about them. */
@@ -77,11 +83,11 @@ export interface OpenFindingsInput {
 
 export interface OpenFindings {
 	/** The due area: commitment findings (prediction-due, undated-commitment), then the unkeyed coming-due lines. */
-	due: { commitments: Finding[]; coming: string[] };
+	due: { commitments: Finding[]; coming: DateLine[] };
 	/** The kept findings validate lists, clustered, apart from the commitments above. */
 	findings: { list: Finding[]; silenced: number; staleCount: number };
 	/** Dates under other deadline-named keys, nearest first, at most `MAX_OTHER_DUE_LINES`. */
-	otherDates: string[];
+	otherDates: DateLine[];
 	/** The one feature offer, or null. */
 	offer: Finding | null;
 	/** Open policy findings, for the admin section. */
@@ -101,10 +107,51 @@ export function renderOpenFindings(open: OpenFindings): {
 	return {
 		findingsText: rendered.list + staleNote(open.findings.staleCount),
 		comingDueText:
-			dueBlock(rendered.due, open.due.coming) +
+			dueBlock(
+				rendered.due,
+				open.due.coming.map((r) => r.headline)
+			) +
 			(open.offer ? `\n\n${renderFindings([open.offer], 1).text}` : '') +
-			otherDueBlock(open.otherDates)
+			otherDueBlock(open.otherDates.map((r) => r.headline))
 	};
+}
+
+/**
+ * The rows a screen lists for an `OpenFindings`, by bucket. Policy findings are dropped: an
+ * admin's `openFindings` includes the queued ones, and the Review screen's own policy block
+ * lists them from `groupDetections`. Date rows have display keys only, never dismissal keys.
+ */
+export function openListRows(open: OpenFindings): OpenListWire {
+	const rows = (fs: Finding[]): OpenRowWire[] =>
+		fs
+			.filter((f) => !isPolicyKey(f.key))
+			.map((f) => ({ key: f.key, headline: f.headline, sourcePath: f.sourcePath }));
+	const lines = (prefix: string, ls: DateLine[]): OpenRowWire[] =>
+		ls.map((row) =>
+			'sourcePath' in row
+				? {
+						key: `${prefix}:${JSON.stringify([row.sourcePath, row.field, row.date])}`,
+						headline: row.headline,
+						sourcePath: row.sourcePath
+					}
+				: { key: `${prefix}:overflow`, headline: row.headline }
+		);
+
+	const due = rows(open.due.commitments);
+	const findings = rows(open.findings.list);
+	// validate groups both kinds of commitment together. Only a reached date counts as due.
+	return {
+		due: due.filter((row) => isDueKey(row.key)),
+		coming: lines('coming', open.due.coming),
+		findings: [...due.filter((row) => !isDueKey(row.key)), ...findings],
+		otherDates: lines('other-date', open.otherDates),
+		offer: open.offer ? { key: open.offer.key, headline: open.offer.headline } : null
+	};
+}
+
+/** The line the Review tool replies with: items awaiting action (due and findings), and how many are due. */
+export function openListSummary(list: OpenListWire): string {
+	return `${list.due.length + list.findings.length} open, ${list.due.length} due; shown on the Review screen.`;
 }
 
 /**
@@ -149,11 +196,11 @@ export async function readImportLedgers(
 	return { findings, notes };
 }
 
-/** A page `validate` reads as a concept: not a folder note, not tool-maintained. */
+/** A page `validate` reads as a concept: not a folder note or a `log.md`, not tool-maintained. */
 export function isConceptPage(path: string, config: BrainConfig): boolean {
-	return (
-		!isFolderNoteName(path.slice(path.lastIndexOf('/') + 1)) && !isToolMaintained(path, config)
-	);
+	const name = path.slice(path.lastIndexOf('/') + 1);
+	// OKF reserves both names at every level of the tree.
+	return !isFolderNoteName(name) && name !== 'log.md' && !isToolMaintained(path, config);
 }
 
 /**
@@ -221,6 +268,7 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 		);
 	}
 
+	const today = todayIso();
 	const all: Finding[] = [
 		...imports.findings,
 		...queued.open,
@@ -229,8 +277,11 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 			resolved.pages
 		),
 		...typeFieldSuggestions(conceptPages, fieldsByPath),
-		...predictionDueFindings(conceptPages, fieldsByPath, todayIso()),
+		...predictionDueFindings(conceptPages, fieldsByPath, today),
 		...undatedCommitmentFindings(conceptPages, fieldsByPath),
+		...staleFindings(conceptPages, fieldsByPath, new Date()),
+		...supersededFindings(conceptPages, fieldsByPath, resolved.edges),
+		...statusVocabularyNote(conceptPages, fieldsByPath),
 		...ambiguousTitleSuggestions(resolved.pages),
 		...wikilinkPortabilityNote(resolved.edges),
 		...folderNoteSuggestions(resolved.pages),
@@ -262,7 +313,7 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 	}
 
 	const { commitments, rest } = partitionCommitments(clusterFindings(kept));
-	const coming = comingDueLines(conceptPages, fieldsByPath, todayIso());
+	const coming = comingDueLines(conceptPages, fieldsByPath, today);
 	// One offer for a feature the brain does not use, right after the due area. It is not in
 	// `all`, so it never counts in the findings intro or the cap.
 	const offer = await pickOffer(
@@ -282,7 +333,7 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 	return {
 		due: { commitments, coming },
 		findings: { list: rest, silenced: all.length - kept.length, staleCount: keptStale.length },
-		otherDates: otherDueLines(conceptPages, fieldsByPath, todayIso()),
+		otherDates: otherDueLines(conceptPages, fieldsByPath, today),
 		offer,
 		openPolicy: kept.filter((f) => isPolicyKey(f.key)).length
 	};

@@ -12,7 +12,7 @@ The schema for this brain. Read this before writing.
 
 `wiki/` is a free-form wiki. Create pages at any path (`write_page` takes the target path), nest folders as deep as you like, and name folders however suits the content. Grow structure as the brain grows; don't impose a taxonomy up front.
 
-**Folders are free. Granularity is not.** This brain follows the [Open Knowledge Format](https://github.com/GoogleCloudPlatform/knowledge-catalog/blob/main/okf/SPEC.md) (OKF): where the folders go is your call, but **one page = one concept**.
+**Folders are free. Granularity is not.** This brain follows the [Open Knowledge Format](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md) (OKF): where the folders go is your call, but **one page = one concept**.
 
 - Anything another page should be able to link to gets its own file: a person, a vendor, a system, an event series, a project, a decision.
 - If you are about to write a list of named things as headings or bullets inside one page, write **a page per thing** and link to them from the parent instead.
@@ -92,11 +92,17 @@ order: desc
 
 It lists every page that links here and carries a `check_at`, whatever its `type`, with what was expected and what happened.
 
-**Nested frontmatter is preserved, not interpreted.** The keys the tools understand are flat: a string, or a list of strings. OKF's richer provenance shapes (`sources:` as a list of `resource:`/`title:` mappings, `generated: {by, at}`, `verified:`) are kept **verbatim** — a page carrying them can be edited and saved through the tools without losing a byte. What you cannot do is query them: nested values aren't indexed, so `okf-view` `filter:` and `group-by:` can't see inside them. Write the keys you want to filter on flat, and let the nested provenance ride along.
+**Nested frontmatter is preserved, not interpreted.** The keys the tools understand are flat: a string, or a list of strings. OKF's richer provenance shapes (`sources:` as a list of `resource:`/`title:` mappings, `generated: { by, at }`, `verified:`) are kept **verbatim**, in either YAML layout — a page carrying them can be edited and saved through the tools without losing a byte. What you cannot do is query them: nested values aren't indexed, so `okf-view` `filter:` and `group-by:` can't see inside them. Write the keys you want to filter on flat, and let the nested provenance ride along.
 
 ## Lifecycle
 
-OKF lifecycle status is optional: absent means `stable` (ready for consumption). Set `status: draft` for content that is not yet reviewed, `status: stable` when making that state explicit, or `status: deprecated` when a page remains for links and history but is no longer current. Existing non-standard values are preserved on unrelated edits rather than rewritten.
+OKF lifecycle status is optional: absent means `stable` (ready for consumption). Set `status: draft` for content that is not yet reviewed, `status: stable` when making that state explicit, or `status: deprecated` when a page remains for links and history but is no longer current. Existing non-standard values are preserved on unrelated edits rather than rewritten, but an outside OKF reader treats any other value as not current, so keep a value about the thing itself (`open`, `won`) under `state` or `stage`.
+
+When another page replaces a deprecated one, name it: `superseded_by: /wiki/new-page.md`, the path from the brain root with a leading slash. It is a link, so `move_page` keeps it right, and `validate` lists current pages that still point at the old one.
+
+`stale_after: 2027-01-31` says when a page needs checking again. `validate` lists it from that day. Stale means check it, not that it is wrong. Set it only when there is a real date.
+
+On a page that records `generated` or `verified`, editing the body updates `generated`, so an earlier check stops counting until someone checks the new text.
 
 ## Workflows
 
