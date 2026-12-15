@@ -72,7 +72,11 @@ per brain: they would go stale on `switch_brain`. The per-caller section the Wor
 
 ## `validate` and `resolve`: defects vs findings
 
-`validate` reports two things. **Defects** (broken links, `brokenLinkReport`) have one right
+For a narrow conversation, `validate` takes `focus`. `questions` reads only
+`wiki/open-questions.md` from the store. `due` reads the indexed page list, fields and
+dismissals, sharing `datesFor` with the full report. Neither runs maintenance checks.
+
+Without a focus, `validate` reports two things. **Defects** (broken links, `brokenLinkReport`) have one right
 answer, carry no key, and cannot be silenced. **Findings** are advisory, carry a stable
 `[key]`, and can be answered with `resolve` (editor+, in `src/tools/importer.ts`). Nothing
 advisory blocks a save. A third section, shown to brain admins only, counts open policy findings and
@@ -98,7 +102,7 @@ are in the list, with keys.
   unless the page has `source_key` or `source_keys` or a closed `status`,
   `state` or `stage` (`CLOSED_STATUSES`, which includes `lost` and `won`). A page's `check_at` closes only on `outcome`. A follow-up date gets a neutral line
   ("due D (from `due`), nothing recorded") offering an outcome or a new date. `RECORD_VIEW` still lists `check_at` pages only. The line quotes `expected`. Key
-  `prediction-due:<path>@<date>`, so a dismissal covers that date and re-dating raises it again. Computed on each `validate` call
+  `prediction-due:<path>@<date>`, so a dismissal covers that date and re-dating raises it again. Computed on full and due-focused `validate` calls
   and never queued (the queue is for findings that take work to produce). It reads indexed
   fields, so a brain whose `indexedFields` omits `check_at` (or `due`), or a page whose `check_at` sits
   past `MAX_FIELD_KEYS_PER_PAGE`, is never raised. The Review screen (`view_review`) lists the same open
@@ -108,7 +112,7 @@ are in the list, with keys.
   `COMING_DUE_DAYS` (7): an unkeyed list opening the `validate` result (earliest first,
   at most `MAX_COMING_DUE_LINES`), not a finding, so there is nothing to
   dismiss, and a page is never in it and in `prediction-due`.
-  **`dueBlock`** is the one function that builds the due area `validate` opens with. Its header
+  **`dueBlock`** is the function that builds the due area the full `validate` report opens with. Its header
   is the instruction the reader acts on (answer from these lines first, give the findings
   below one line, say what is not read); with nothing due it is one line saying the same.
   `openFindings` (`src/lib/open-findings.ts`) assembles everything open (pending imports, the advisory and queued

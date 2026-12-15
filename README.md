@@ -114,12 +114,13 @@ Every tool is listed, grouped by what it is for. The gate each one sits behind i
   inlined as sections of a folder note, pages missing a `type:`, two pages answering to one
   title, orphans, folder notes that list none of their pages, two pages telling the same story,
   and unanswered import questions. **`resolve`** records a decision on any finding by its key
-  so it stops being reported.
+  so it stops being reported. For “What’s due?” pass `focus: "due"` to `validate`. For
+  “Which questions still need answers?” use `focus: "questions"`. That reads only
+  `wiki/open-questions.md`. Answer these bullets on the page with `write_page`.
 - **`whoami`**: who the server thinks you are, in which org, at which roles.
 
-All reads query a derived index in D1 rather than GitHub, and every read compares the branch
-HEAD to the indexed commit first, so a page edited on github.com, by another agent, or by a
-merged pull request is never served stale. No webhook required.
+Indexed reads compare the branch HEAD with the derived D1 index first. The questions-only
+read goes directly to the page in the brain’s store. Neither path requires a webhook.
 
 ### Write
 

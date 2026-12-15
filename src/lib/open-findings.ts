@@ -24,7 +24,7 @@ import {
 } from './advisories.ts';
 import type { BrainStore, BrainLocator } from './brain-repo.ts';
 import { isContentPath, isToolMaintained, type BrainConfig } from './brain-config.ts';
-import type { BrainIndex, ResolvedGraph } from './brain-index.ts';
+import type { BrainIndex, PageFields, ResolvedGraph } from './brain-index.ts';
 import { parseLedger } from './brain-import.ts';
 import { computeTensions, MAX_DUP_PAGES, tensionFindings } from './consolidate.ts';
 import { FEATURES, hasFeature } from './entitlements.ts';
@@ -254,6 +254,66 @@ export async function pastDueLine(input: {
 	);
 }
 
+// The focused read and the full report share eligibility, date windows and dismissal keys.
+function datesFor(pages: ResolvedGraph['pages'], fields: Map<string, PageFields>, today: string) {
+	return {
+		commitments: [
+			...predictionDueFindings(pages, fields, today),
+			...undatedCommitmentFindings(pages, fields)
+		],
+		coming: comingDueLines(pages, fields, today),
+		otherDates: otherDueLines(pages, fields, today)
+	};
+}
+
+async function readDismissals(store: BrainStore, locator: BrainLocator) {
+	try {
+		const raw = await store.readFile(locator, REVIEW_LEDGER_PATH);
+		return parseReviewLedger(raw?.content ?? null);
+	} catch {
+		// An unreadable ledger filters nothing.
+		return null;
+	}
+}
+
+/** After ensureFresh. No graph, import ledgers, model findings or feature offers. */
+export async function focusedDue({
+	index,
+	store,
+	locator,
+	config
+}: Pick<OpenFindingsInput, 'index' | 'store' | 'locator' | 'config'>): Promise<string> {
+	const pages = (await index.listPages()).filter((p) => isConceptPage(p.path, config));
+	const { commitments, coming, otherDates } = datesFor(pages, await index.allFields(), todayIso());
+	const ledger = await readDismissals(store, locator);
+	const kept = ledger ? filterDismissed(commitments, ledger) : commitments;
+	const due = kept.filter((f) => f.check);
+	const undated = kept.filter((f) => !f.check);
+	const sections: string[] = [];
+	if (due.length) {
+		const lines = due
+			.slice(0, MAX_FINDINGS_SHOWN)
+			.map(
+				({ check, key }) =>
+					`- ${check!.date} · ${check!.label}${check!.expected ? ' · Expected: ' + check!.expected : ''} [${key}]`
+			);
+		if (due.length > lines.length) lines.push(`...and ${due.length - lines.length} more.`);
+		sections.push(
+			`Due now or overdue (${due.length}). Ask what happened. With permission, record it using write_page fields {outcome: ...} and compare it with what was expected.\n${lines.join('\n')}`
+		);
+	}
+	if (coming.length)
+		sections.push('Coming due in the next week\n' + coming.map((r) => r.headline).join('\n'));
+	if (!sections.length) sections.push('No dated commitments due or coming up in the next week.');
+	if (undated.length)
+		sections.push('Missing a check date\n' + renderFindings(undated, MAX_FINDINGS_SHOWN).text);
+	return (
+		sections.join('\n\n') +
+		otherDueBlock(otherDates.map((r) => r.headline)) +
+		'\nOnly tracked commitment and deadline fields are included.'
+	);
+}
+
 export async function openFindings(input: OpenFindingsInput): Promise<OpenFindings> {
 	const { store, locator, config, index, graph: resolved } = input;
 	const imports = input.imports ?? (await readImportLedgers(store, locator, config));
@@ -303,7 +363,7 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 		);
 	}
 
-	const today = todayIso();
+	const dates = datesFor(conceptPages, fieldsByPath, todayIso());
 	const all: Finding[] = [
 		...imports.findings,
 		...queued.open,
@@ -312,8 +372,7 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 			resolved.pages
 		),
 		...typeFieldSuggestions(conceptPages, fieldsByPath),
-		...predictionDueFindings(conceptPages, fieldsByPath, today),
-		...undatedCommitmentFindings(conceptPages, fieldsByPath),
+		...dates.commitments,
 		...staleFindings(conceptPages, fieldsByPath, new Date()),
 		...supersededFindings(conceptPages, fieldsByPath, resolved.edges),
 		...statusVocabularyNote(conceptPages, fieldsByPath),
@@ -335,20 +394,10 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 
 	// Everything already decided about is dropped. A corrupt or unreadable ledger filters
 	// nothing rather than costing the caller the report.
-	let kept = all;
-	let keptStale = queued.stale;
-	let ledger: ReviewLedger | null = null;
-	try {
-		const raw = await store.readFile(locator, REVIEW_LEDGER_PATH);
-		ledger = parseReviewLedger(raw?.content ?? null);
-		kept = filterDismissed(all, ledger);
-		keptStale = filterDismissed(queued.stale, ledger);
-	} catch {
-		// An unparseable ledger filters nothing rather than failing the read.
-	}
-
+	const ledger = await readDismissals(store, locator);
+	const kept = ledger ? filterDismissed(all, ledger) : all;
+	const keptStale = ledger ? filterDismissed(queued.stale, ledger) : queued.stale;
 	const { commitments, rest } = partitionCommitments(clusterFindings(kept));
-	const coming = comingDueLines(conceptPages, fieldsByPath, today);
 	// One offer for a feature the brain does not use, right after the due area. It is not in
 	// `all`, so it never counts in the findings intro or the cap.
 	const offer = await pickOffer(
@@ -367,9 +416,9 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 	);
 	return {
 		questions,
-		due: { commitments, coming },
+		due: { commitments, coming: dates.coming },
 		findings: { list: rest, silenced: all.length - kept.length, staleCount: keptStale.length },
-		otherDates: otherDueLines(conceptPages, fieldsByPath, today),
+		otherDates: dates.otherDates,
 		offer,
 		openPolicy: kept.filter((f) => isPolicyKey(f.key)).length
 	};
