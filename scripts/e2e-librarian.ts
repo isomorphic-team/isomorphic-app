@@ -579,6 +579,13 @@ try {
 		kickoff ?? ''
 	);
 
+	r = await call('validate', {});
+	check(
+		'validate: a status OKF does not know is noted once',
+		r.text.includes('[status-vocabulary:brain]'),
+		r.text
+	);
+
 	// ── write_page (append / edits): change PART of a page without sending the
 	//    rest of it. The point is that a caller who has never read the page can
 	//    still edit it safely, so every check here is "the text I didn't name is
@@ -724,6 +731,51 @@ try {
 	r = await call('move_page', { path: 'wiki/notes/flow.md', new_path: 'wiki/notes/flow-2.md' });
 	const movedFlow = (await fileText('wiki/notes/flow-2.md')) ?? '';
 	check('page move kept frontmatter lines', movedFlow.includes(FLOW_FM), r.text + movedFlow);
+
+	// A replaced page: its `superseded_by` is a link, so a move follows it and validate
+	// names the page still pointing at the old one.
+	await call('write_page', { path: 'wiki/okf/new metric.md', content: '# New metric\n' });
+	await call('write_page', {
+		path: 'wiki/okf/old.md',
+		status: 'deprecated',
+		fields: { superseded_by: '/wiki/okf/new%20metric.md', stale_after: '2020-01-01' },
+		content: '# Old metric\n'
+	});
+	await call('write_page', {
+		path: 'wiki/okf/reader.md',
+		fields: { stale_after: '2020-01-01' },
+		content: '# Reader\n\n[old](old.md) and [new](new%20metric.md)\n'
+	});
+	// Reserved by OKF at any level, so never read as a concept.
+	await call('write_page', {
+		path: 'wiki/okf/log.md',
+		fields: { stale_after: '2020-01-01' },
+		content: '# Log\n'
+	});
+	await waitInbound('wiki/okf/new metric.md', 'wiki/okf/old.md');
+	await settledHead();
+	r = await call('validate', {});
+	check(
+		'validate: page past stale_after',
+		r.text.includes('[stale:wiki/okf/reader.md@2020-01-01]'),
+		r.text
+	);
+	check(
+		'validate: link to a replaced page',
+		r.text.includes('[links-to-superseded:wiki/okf/old.md]'),
+		r.text
+	);
+	check('validate: a nested log.md is not a concept', !r.text.includes('[stale:wiki/okf/log.md'));
+	check('validate: an escaped link is not broken', !r.text.includes('new%20metric.md'), r.text);
+	r = await call('move_page', { path: 'wiki/okf/new metric.md', new_path: 'wiki/okf/metric.md' });
+	const oldMetric = (await fileText('wiki/okf/old.md')) ?? '';
+	check(
+		'move_page repoints superseded_by',
+		oldMetric.includes('superseded_by: /wiki/okf/metric.md'),
+		r.text + oldMetric
+	);
+	await call('delete_page', { path: 'wiki/okf' });
+	await settledHead();
 	const refAfter = (await fileText('wiki/notes/ref.md'))!;
 	check(
 		'outside inbound link repointed to new path',
@@ -1055,7 +1107,7 @@ try {
 	check(
 		'validate says nothing is due when nothing is',
 		r.text.includes(
-			'Nothing due or coming due. Tell the person that dates kept under other field names (not `check_at`, `due`, or a key ending in `_due`, `-due`, `_due_date` or `-due-date`) are not read.'
+			'Nothing due or coming due. Tell the person that dates kept under other field names (not `check_at`, `due`, `stale_after`, or a key ending in `_due`, `-due`, `_due_date` or `-due-date`) are not read.'
 		),
 		r.text
 	);
@@ -1134,7 +1186,7 @@ try {
 	check(
 		'the due block header is the instruction, with what is not read',
 		r.text.includes(
-			'Due and coming due. Answer from these lines first, give the findings further down one line, and tell the person that dates kept under other field names (not `check_at`, `due`, or a key ending in `_due`, `-due`, `_due_date` or `-due-date`) are not read. For each open one with no date, ask the person which: set a check date, record what was decided, or dismiss it.'
+			'Due and coming due. Answer from these lines first, give the findings further down one line, and tell the person that dates kept under other field names (not `check_at`, `due`, `stale_after`, or a key ending in `_due`, `-due`, `_due_date` or `-due-date`) are not read. For each open one with no date, ask the person which: set a check date, record what was decided, or dismiss it.'
 		),
 		r.text
 	);

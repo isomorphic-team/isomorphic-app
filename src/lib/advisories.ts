@@ -15,7 +15,14 @@ import { type Finding, findingKey, type ReviewLedger } from './findings.ts';
 import { OKF_PAGE_STATUSES } from './page-patch.ts';
 import type { ProbeResult } from './probe.ts';
 import { datePart, DUE_KEY, isFolderNoteName } from './view-directives.ts';
-import { parseFrontmatter, slugOf, slugify, wikilinkKey, wikilinkTargetName } from './wiki.ts';
+import {
+	parseFrontmatter,
+	resolveRelative,
+	slugOf,
+	slugify,
+	wikilinkKey,
+	wikilinkTargetName
+} from './wiki.ts';
 
 // Folder-note advisory for validate. A folder's overview page has to be named index.md
 // (FOLDER_NOTE_NAMES) for the app to treat it AS the folder: click-to-open, the row
@@ -89,7 +96,7 @@ export const MAX_FINDINGS_SHOWN = 12;
 
 // ---------- OKF structure advisories (validate) ----------
 //
-// Google's Open Knowledge Format (OKF v0.2, GoogleCloudPlatform/knowledge-catalog)
+// The Open Knowledge Format (OKF v0.3, open-knowledge-format/open-knowledge-format)
 // is the interchange shape these brains aim at. Two of its rules bear on structure:
 // every CONCEPT is its own markdown file carrying a `type:` in frontmatter (the
 // spec's one required field), and `index.md` is a RESERVED name for a directory
@@ -387,6 +394,140 @@ export function wikilinkPortabilityNote(edges: { kind: 'md' | 'wiki'; cnt: numbe
 			key: findingKey('wikilink-portability', 'brain'),
 			weight: 0.5,
 			headline: `- ${wiki} of ${total} resolved links are [[wikilinks]]. They resolve here, but they are not Open Knowledge Format links — an outside reader of this brain follows plain markdown links and sees these as literal text.`
+		}
+	];
+}
+
+// ---------- OKF lifecycle (validate) ----------
+
+const firstValue = (fields: PageFields | undefined, key: string): string =>
+	(fields?.get(key) ?? []).find((v) => v.trim() !== '')?.trim() ?? '';
+
+// The instant an OKF timestamp names: a date (the start of that day in UTC) or a date-time
+// with an offset. Undefined for any other text, which OKF does not allow.
+const TIMESTAMP_RE =
+	/^(\d{4}-\d{2}-\d{2})(?:[Tt ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?\s?(?:[Zz]|[+-]\d{2}:\d{2}))?$/;
+function instantOf(value: string): number | undefined {
+	const m = value.match(TIMESTAMP_RE);
+	if (!m || datePart(m[1]) === undefined) return undefined;
+	const ms = Date.parse(value.replace(/^(\S{10})[t ]/, '$1T').replace(/\s/g, ''));
+	return Number.isNaN(ms) ? undefined : ms;
+}
+
+/**
+ * Pages whose `stale_after` has passed, and pages whose `stale_after` is not a date (OKF:
+ * never to be taken for fresh). Deprecated pages are left out. The date is in the key, so
+ * setting a later one raises the finding again when that passes.
+ */
+export function staleFindings(
+	conceptPages: { path: string }[],
+	fieldsByPath: Map<string, PageFields>,
+	now: Date
+): Finding[] {
+	const out: Finding[] = [];
+	for (const { path } of conceptPages) {
+		const fields = fieldsByPath.get(path);
+		const value = firstValue(fields, 'stale_after');
+		if (!value || firstValue(fields, 'status') === 'deprecated') continue;
+		const at = instantOf(value);
+		if (at === undefined) {
+			out.push({
+				key: findingKey('stale-date', path),
+				weight: 1,
+				headline: `- ${path} has a \`stale_after\` of "${value.slice(0, 40)}", which is not a date a reader can use. Write YYYY-MM-DD, or a date and time with a time zone.`
+			});
+		} else if (at <= now.getTime()) {
+			out.push({
+				key: findingKey('stale', `${path}@${value}`),
+				weight: 1.75,
+				headline: `- ${path} asked to be checked again from ${value.slice(0, 10)} (\`stale_after\`). That means check it, not that it is wrong. Once checked, set a later \`stale_after\` with \`fields\`, or remove the key.`
+			});
+		}
+	}
+	return out;
+}
+
+const MAX_LINKERS_SHOWN = 5;
+
+/**
+ * Pages replaced by another (`superseded_by`): one still marked current, and one that is
+ * deprecated while current pages still link to it. Folder notes are not counted as linkers,
+ * because a listing names every page in its folder.
+ */
+export function supersededFindings(
+	conceptPages: { path: string }[],
+	fieldsByPath: Map<string, PageFields>,
+	edges: { source: string; target: string }[]
+): Finding[] {
+	const paths = new Set(conceptPages.map((p) => p.path));
+	const statusOf = (path: string) => firstValue(fieldsByPath.get(path), 'status');
+	const out: Finding[] = [];
+	for (const path of paths) {
+		const value = firstValue(fieldsByPath.get(path), 'superseded_by');
+		if (!value) continue;
+		const status = statusOf(path);
+		if (status !== 'deprecated') {
+			// A status of the brain's own (`superseded`) already says the page is not current.
+			if (status !== '' && !(OKF_PAGE_STATUSES as readonly string[]).includes(status)) continue;
+			out.push({
+				key: findingKey('superseded-current', path),
+				weight: 1.5,
+				headline: `- ${path} names a replacement (\`superseded_by\`: ${value}) but ${status ? `its status is ${status}` : 'has no status'}, so it still reads as current. Set its status to deprecated, or remove \`superseded_by\`.`
+			});
+			continue;
+		}
+		const replacement = resolveRelative(path, value);
+		if (!paths.has(replacement)) continue; // a missing one is reported as a broken link
+		const linkers = [
+			...new Set(
+				edges
+					.filter((e) => e.target === path && e.source !== replacement && e.source !== path)
+					.map((e) => e.source)
+			)
+		]
+			.filter((s) => paths.has(s) && statusOf(s) !== 'deprecated')
+			.sort();
+		if (linkers.length === 0) continue;
+		const more =
+			linkers.length > MAX_LINKERS_SHOWN ? `, and ${linkers.length - MAX_LINKERS_SHOWN} more` : '';
+		out.push({
+			key: findingKey('links-to-superseded', path),
+			weight: 1.5,
+			headline: `- ${linkers.length} page(s) still link to ${path}, which is deprecated and replaced by ${replacement}: ${linkers.slice(0, MAX_LINKERS_SHOWN).join(', ')}${more}. Point each at the replacement unless it means the old page.`
+		});
+	}
+	return out;
+}
+
+/**
+ * One line for a brain that keeps its own values in `status`. OKF readers treat a value
+ * outside draft, stable and deprecated as not current, so such pages drop out of what they
+ * show. Imported pages are left out: their source owns the value.
+ */
+export function statusVocabularyNote(
+	conceptPages: { path: string }[],
+	fieldsByPath: Map<string, PageFields>
+): Finding[] {
+	const counts = new Map<string, number>();
+	for (const { path } of conceptPages) {
+		const fields = fieldsByPath.get(path);
+		const status = firstValue(fields, 'status');
+		if (!status || (OKF_PAGE_STATUSES as readonly string[]).includes(status)) continue;
+		if (firstValue(fields, SOURCE_KEY_FIELD) || firstValue(fields, SOURCE_KEYS_FIELD)) continue;
+		counts.set(status, (counts.get(status) ?? 0) + 1);
+	}
+	if (counts.size === 0) return [];
+	const total = [...counts.values()].reduce((n, c) => n + c, 0);
+	const shown = [...counts]
+		.sort(([a, x], [b, y]) => y - x || a.localeCompare(b))
+		.slice(0, 4)
+		.map(([value, n]) => `${value.slice(0, 40)} (${n})`)
+		.join(', ');
+	return [
+		{
+			key: findingKey('status-vocabulary', 'brain'),
+			weight: 0.5,
+			headline: `- ${total} page(s) use a \`status\` outside the Open Knowledge Format's draft, stable and deprecated: ${shown}${counts.size > 4 ? ', …' : ''}. It works here, but an outside reader of this brain leaves those pages out as not current. A finished page is \`stable\`. A value about the thing rather than the page fits \`state\` or \`stage\`; a view that filters on \`status\` would need to change with it.`
 		}
 	];
 }
@@ -715,7 +856,7 @@ export function dueBlock(commitments: string, coming: string[]): string {
 const CHECK_DATE_GETS = 'A check date puts a commitment in this list when it comes due.';
 
 const NOT_READ =
-	'dates kept under other field names (not `check_at`, `due`, or a key ending in `_due`, `-due`, `_due_date` or `-due-date`) are not read.';
+	'dates kept under other field names (not `check_at`, `due`, `stale_after`, or a key ending in `_due`, `-due`, `_due_date` or `-due-date`) are not read.';
 
 // A decision or commitment page that is still open by its own status field and has no date to
 // check it by. Raised only when the page says it is open: a `state` value, or a `status`
