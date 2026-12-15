@@ -1016,6 +1016,11 @@ async function handleTool(name: string, args: Record<string, unknown>): Promise<
 				structuredContent: {
 					view: 'review',
 					open: {
+						questions: {
+							sourcePath: 'wiki/open-questions.md',
+							total: 1,
+							items: ['Who owns renewals?']
+						},
 						due: [
 							{
 								key: 'prediction-due:wiki/decisions/0001-mcp-write-tools.md@2026-11-01',

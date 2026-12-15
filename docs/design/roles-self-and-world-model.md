@@ -101,7 +101,7 @@ answers is who can now read this.
 The product has four partial versions of the same thing:
 
 - findings in the review queue (`src/lib/review-queue.ts`), of kind conflict, duplicate or policy
-- the open-questions page a brain template ships with
+- the template’s open-questions page, now read by `validate` and Review alongside the queue
 - handoff notes, proposed in [`multi-agent-surface.md`](multi-agent-surface.md)
 - pages a brain keeps for things still needed, by its own convention
 

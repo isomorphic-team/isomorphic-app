@@ -335,6 +335,19 @@ check(
 		'openListSummary: counts due and findings, not the policy row',
 		openListSummary(rows) === '2 open, 1 due; shown on the Review screen.'
 	);
+	const questions = { sourcePath: 'wiki/open-questions.md', total: 23, items: ['Who decides?'] };
+	const withQuestions = openListRows({ ...open, questions });
+	check(
+		'Review counts all questions even when the preview is capped',
+		openListSummary(withQuestions).startsWith('25 open, 1 due') &&
+			parseReview({ view: 'review', open: withQuestions }).open.questions?.items[0] ===
+				'Who decides?'
+	);
+	check(
+		'older payloads and malformed questions leave the section absent',
+		!parseReview({ view: 'review', open: rows }).open.questions &&
+			!parseReview({ view: 'review', open: { questions: { items: [42] } } }).open.questions
+	);
 	const parsed = parseReview({ view: 'review', open: rows });
 	check(
 		'Review links both kinds of date and leaves the overflow count unlinked',

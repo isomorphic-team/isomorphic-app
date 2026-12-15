@@ -202,7 +202,7 @@ Append-only changelog of brain edits. Newest entries on top.
 
 export const WIKI_OPEN_QUESTIONS_MD = `# Open questions
 
-Things this brain knows it doesn't know. Agents add bullets when raw material raises a question that no wiki page answers; when a later page resolves one, strike it through and link the page that answers it.
+Things this brain knows it doesn't know. Add one top-level bullet per question. Use \`- [ ]\` for a checkbox. When a page answers it, check the box or strike through the question and link the answer. Review shows the remaining questions.
 
 _(none yet)_
 `;
