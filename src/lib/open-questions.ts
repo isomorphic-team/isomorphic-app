@@ -1,6 +1,7 @@
 // Questions belong to the page. A preview never acquires a dismissal key or a second
 // copy of the answer in the review ledger.
 import { Lexer, type Tokens } from 'marked';
+import type { QuestionEdit } from './review-edits.ts';
 import { parseFrontmatter } from './wiki.ts';
 
 export const QUESTIONS_PATH = 'wiki/open-questions.md';
@@ -11,12 +12,14 @@ export interface OpenQuestions {
 	sourcePath: string;
 	total: number;
 	items: string[];
+	edit?: QuestionEdit;
 }
 
 /** Top-level bullets only. Nested lists are context and fenced examples are inert.
  * A strike at the start closes the question even when an answer link follows. */
-export function openQuestions(markdown: string): OpenQuestions | undefined {
+export function openQuestions(markdown: string, sha?: string): OpenQuestions | undefined {
 	const items: string[] = [];
+	const lines: (string | null)[] = [];
 	let total = 0;
 	const { body } = parseFrontmatter(markdown.replace(/\r\n?/g, '\n'));
 	for (const block of Lexer.lex(body)) {
@@ -29,11 +32,30 @@ export function openQuestions(markdown: string): OpenQuestions | undefined {
 			if (!text || first.tokens?.[0]?.type === 'del') continue;
 			total++;
 			if (items.length < PREVIEW_LIMIT) {
+				// Never apply an edit to a preview, a nested list, or an ambiguous anchor.
+				const raw = item.raw.trimEnd();
+				lines.push(
+					sha &&
+						text.length <= MAX_CHARS &&
+						raw.length <= MAX_CHARS + 10 &&
+						/^[*+-][ \t]+[^\n]+$/.test(raw) &&
+						body.indexOf(raw) >= 0 &&
+						body.indexOf(raw) === body.lastIndexOf(raw)
+						? raw
+						: null
+				);
 				items.push(text.length > MAX_CHARS ? text.slice(0, MAX_CHARS - 1) + '…' : text);
 			}
 		}
 	}
-	return total ? { sourcePath: QUESTIONS_PATH, total, items } : undefined;
+	return total
+		? {
+				sourcePath: QUESTIONS_PATH,
+				total,
+				items,
+				edit: sha && lines.some(Boolean) ? { sha, lines } : undefined
+			}
+		: undefined;
 }
 
 export function questionBlock(questions?: OpenQuestions): string {

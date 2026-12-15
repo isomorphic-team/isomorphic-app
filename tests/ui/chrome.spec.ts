@@ -218,6 +218,20 @@ test.describe('the ⋯', () => {
 		await expect(app.locator('main')).toContainText('Things this brain knows');
 	});
 
+	test('Review saves a question answer on the page and refreshes the list', async ({ page }) => {
+		const app = await openApp(page, 'review');
+		await app.getByRole('button', { name: 'Answer', exact: true }).click({ timeout: 4000 });
+		const save = app.getByRole('button', { name: 'Save answer' });
+		await expect(save).toBeDisabled();
+		await app.getByRole('textbox', { name: 'Answer' }).fill('The account team.');
+		await save.click();
+		await expect(app.getByText('Who owns renewals?')).toHaveCount(0);
+		await expect(app.getByText('What validate found')).toBeVisible();
+		await app.getByRole('button', { name: 'wiki/open-questions.md' }).click();
+		await expectView(app, 'page');
+		await expect(app.locator('main')).toContainText('The account team.');
+	});
+
 	test('Review states its coverage and walks the baseline scan to the end', async ({ page }) => {
 		const app = await openApp(page, 'review');
 		await expect(app.getByText('has not been scanned')).toBeVisible();

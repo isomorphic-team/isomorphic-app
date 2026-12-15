@@ -906,6 +906,16 @@ console.log('\nfolder-note advisory: a note-less folder holding its own overview
 		'an empty template contributes no section',
 		questionBlock(openQuestions('# Open questions\n\n_(none yet)_')) === ''
 	);
+	const sample =
+		'- Plain?\n- [ ] Pending?\n- Same?\n- Same?\n- Parent?\n  - child\n- ' + 'x'.repeat(300);
+	const editable = openQuestions(sample, 'v1');
+	check(
+		'Review can only answer complete unique one-line bullets on a versioned page',
+		editable?.edit?.sha === 'v1' &&
+			JSON.stringify(editable.edit.lines) ===
+				JSON.stringify(['- Plain?', '- [ ] Pending?', null, null, null, null]) &&
+			!openQuestions(sample)?.edit
+	);
 	const manyQuestions = openQuestions(
 		Array.from({ length: 21 }, (_, i) => `- ${i} ${'x'.repeat(400)}`).join('\n')
 	);

@@ -21,7 +21,8 @@ import { BRAIN_APP_HTML } from '../src/lib/app-bundle.generated.ts';
 import { slugify, resolveRelative, parseFrontmatter } from '../src/lib/wiki.ts';
 import { DEFAULT_BRAIN_CONFIG, isContentPath } from '../src/lib/brain-policy.ts';
 import { classifyMdLink } from '../src/lib/links.ts';
-import { composeUpdate } from '../src/lib/page-write.ts';
+import { openQuestions, QUESTIONS_PATH } from '../src/lib/open-questions.ts';
+import { composeUpdate, planPageWrite } from '../src/lib/page-write.ts';
 import { MAX_FIELD_KEYS_PER_PAGE } from '../src/lib/brain-index.ts';
 import { uniqueAttachmentPath } from '../src/lib/media.ts';
 import { renderViews, stripSnapshots, hasViews, type ViewContext } from '../src/lib/views.ts';
@@ -912,10 +913,21 @@ async function handleTool(name: string, args: Record<string, unknown>): Promise<
 			if (exists) {
 				// The server's own merge: the body from `content` (or kept), frontmatter
 				// preserved, and title / type / description / status / `fields` applied.
+				const plan = args.edits
+					? planPageWrite(
+							{ ...args, path: p },
+							p,
+							{ content: pg[p], version: 'preview-sha' },
+							DEFAULT_BRAIN_CONFIG
+						)
+					: undefined;
+				if (plan && !plan.ok) return errText(plan.error);
 				const composed = composeUpdate(
 					p,
 					pg[p],
-					args as Parameters<typeof composeUpdate>[2],
+					{ ...args, rawBody: plan?.kind === 'update' ? plan.rawBody : undefined } as Parameters<
+						typeof composeUpdate
+					>[2],
 					nowDate().toISOString().slice(0, 10),
 					MAX_FIELD_KEYS_PER_PAGE
 				);
@@ -992,6 +1004,8 @@ async function handleTool(name: string, args: Record<string, unknown>): Promise<
 			return { ...r, structuredContent: { view: 'activity', scope: { path: scopePath }, entries } };
 		}
 		case 'view_review': {
+			if (pg[QUESTIONS_PATH]?.includes('_(none yet)_'))
+				pg[QUESTIONS_PATH] = pg[QUESTIONS_PATH].replace('_(none yet)_', '- Who owns renewals?');
 			// Fixtures record no writes, so the guard's report is synthesized: two
 			// flagged pages, to preview the Review screen with rows in it.
 			const pages = [
@@ -1016,11 +1030,7 @@ async function handleTool(name: string, args: Record<string, unknown>): Promise<
 				structuredContent: {
 					view: 'review',
 					open: {
-						questions: {
-							sourcePath: 'wiki/open-questions.md',
-							total: 1,
-							items: ['Who owns renewals?']
-						},
+						questions: openQuestions(pg[QUESTIONS_PATH] ?? '', 'preview-sha'),
 						due: [
 							{
 								key: 'prediction-due:wiki/decisions/0001-mcp-write-tools.md@2026-11-01',

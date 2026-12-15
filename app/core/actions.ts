@@ -751,12 +751,12 @@ async function openActivity(path?: string) {
 
 // Open the Review screen: what the data-policy guard recorded in this brain. Drives
 // the same view the view_review tool opens (the open list, plus the policy block for brain admins).
-async function openReview() {
-	const live = startLoad({ kind: 'loading', label: 'Loading review…', task: 'review' });
+async function openReview(push = true) {
+	const live = startLoad({ kind: 'loading', label: 'Loading review…', task: 'review' }, { push });
 	try {
 		const result = await callTool('view_review', brainArgs());
 		if (!live()) return;
-		show({ kind: 'review', ...parseReview(payloadOf(result)) });
+		show({ kind: 'review', ...parseReview(payloadOf(result)) }, { push });
 	} catch (e) {
 		if (!live()) return;
 		show({
@@ -766,6 +766,28 @@ async function openReview() {
 			retry: () => openReview()
 		});
 	}
+}
+
+// Use the same protected write path as the editor. Refresh from the server because a
+// proposed change may still be waiting on a PR. A late reply must not pull the user back.
+export async function saveReviewEdit(
+	path: string,
+	sha: string,
+	patch: { edits: { find: string; replace: string }[] }
+) {
+	const before = currentView;
+	if (before.kind !== 'review' || !sha) throw new Error('Reopen Review before saving.');
+	const result = await callTool('write_page', {
+		...brainArgs(),
+		path,
+		sha,
+		mode: 'update',
+		...patch
+	});
+	if (result.isError) throw new Error(firstText(result) || 'Could not save the change.');
+	if (currentView !== before) return;
+	toast(firstText(result) || 'Refresh Review to check the change.');
+	await openReview(false);
 }
 
 // Walk the baseline scan to its end, a budgeted step per call, then reload the Review
@@ -778,7 +800,7 @@ export async function runBaselineScan(onStep: (filesScanned: number) => void) {
 		onStep(step.filesScanned);
 		if (step.done) break;
 	}
-	await openReview();
+	await openReview(false);
 }
 
 // Open the org roster — members + pending invites. Drives the same view the
