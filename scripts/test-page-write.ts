@@ -416,6 +416,36 @@ for (const key of MANAGED_FIELD_KEYS) {
 	}
 }
 
+// ---------- a write leaves the frontmatter it was not asked about ----------
+{
+	const KEPT = [
+		'generated: { by: agent/1, at: "2026-06-20T22:53:05Z" } # first draft',
+		'tags:\n- "a, b"\n- c',
+		'code: "007"'
+	].join('\n');
+	const page = `---\ntype: Metric\ntitle: Revenue\n${KEPT}\n---\n\nBody.\n`;
+	const FM = `type: Metric\ntitle: Revenue\n${KEPT}\n`;
+	const writes: [string, Parameters<typeof composeUpdate>[2]][] = [
+		['fields', { fields: { owner: 'sam' } }],
+		['a patched body', { rawBody: 'New body.' }],
+		['a replaced body', { content: 'New body.' }],
+		['content carrying the same frontmatter', { content: page }],
+		['a status change', { status: 'deprecated' }]
+	];
+	for (const [name, args] of writes) {
+		const u = composeUpdate('wiki/revenue.md', page, args, '2026-12-14', 24);
+		check(`kept lines: ${name}`, u.ok && u.content.includes(FM), u.ok ? u.content : u.error);
+	}
+	const created = composeCreate('wiki/revenue.md', { content: page }, '2026-12-14');
+	check(
+		'kept lines: a create keeps what the content supplied',
+		created.ok && KEPT.split('\n').every((l) => created.content.split('\n').includes(l)),
+		created.ok ? created.content : created.error
+	);
+	const flow = applyFieldPatch(fmOf(page), { generated: 'me' });
+	check('fields: refuses to overwrite a one-line mapping', !flow.ok);
+}
+
 // ---------- an empty patch says nothing ----------
 check('fields: an empty patch is an error', !applyFieldPatch(fmOf(PAGE), {}).ok);
 check('fields: validate agrees before any page is fetched', validateFieldPatch({}) !== null);

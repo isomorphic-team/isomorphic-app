@@ -681,6 +681,8 @@ try {
 	// ══ move_page (folder path): repoint inbound md links, keep intra-folder
 	//    links, no dangle. A folder path (no .md) moves the whole subtree. ══════
 	// A folder with an intra-folder link + an outside page linking in.
+	// Frontmatter a move must carry over line for line.
+	const FLOW_FM = 'generated: { by: agent/1, at: "2026-06-20T22:53:05Z" }\ncode: "007"';
 	await call('write_page', {
 		path: 'wiki/proj/alpha.md',
 		title: 'Alpha',
@@ -689,7 +691,7 @@ try {
 	await call('write_page', {
 		path: 'wiki/proj/beta.md',
 		title: 'Beta',
-		content: '# Beta\n\nStandalone.\n'
+		content: `---\n${FLOW_FM}\n---\n\n# Beta\n\nStandalone.\n`
 	});
 	await call('write_page', {
 		path: 'wiki/notes/ref.md',
@@ -712,6 +714,16 @@ try {
 	check('old folder path gone', oldAlpha === null);
 	const newAlpha = (await fileText('wiki/work/alpha.md'))!;
 	check('moved page kept its intra-folder link', /\(beta\.md\)/.test(newAlpha), newAlpha);
+	const newBeta = (await fileText('wiki/work/beta.md'))!;
+	check('folder move kept frontmatter lines', newBeta.includes(FLOW_FM), newBeta);
+	await call('write_page', {
+		path: 'wiki/notes/flow.md',
+		content: `---\n${FLOW_FM}\n---\n\n# Flow\n`
+	});
+	await settledHead();
+	r = await call('move_page', { path: 'wiki/notes/flow.md', new_path: 'wiki/notes/flow-2.md' });
+	const movedFlow = (await fileText('wiki/notes/flow-2.md')) ?? '';
+	check('page move kept frontmatter lines', movedFlow.includes(FLOW_FM), r.text + movedFlow);
 	const refAfter = (await fileText('wiki/notes/ref.md'))!;
 	check(
 		'outside inbound link repointed to new path',

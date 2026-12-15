@@ -638,7 +638,7 @@ async function moveFolderWrite(
 		rebased = rebaseMdLinks(rebased, oldPath, newPath);
 		writes.push({
 			path: newPath,
-			content: frontmatter ? withFrontmatter(frontmatter, rebased) : rebased
+			content: frontmatter ? withFrontmatter(frontmatter, rebased, { onto: content }) : rebased
 		});
 		deletes.push(oldPath);
 	}
@@ -1183,7 +1183,9 @@ export function registerLibrarianTools(
 				const fm: Frontmatter = { ...(frontmatter ?? {}), title: newTitle, updated: today };
 				writes.push({
 					path: newPath,
-					content: withFrontmatter(fm, rebaseMdLinks(body, path, newPath))
+					content: withFrontmatter(fm, rebaseMdLinks(body, path, newPath), {
+						onto: existing.content
+					})
 				});
 
 				const rec = describeChange({

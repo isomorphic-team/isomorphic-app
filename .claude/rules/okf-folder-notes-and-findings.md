@@ -25,9 +25,12 @@ markdown; consumers tolerate missing fields, unknown types and broken links.
 - **`write_page` takes a `type` argument** (a schema slot beats prose the model may not read),
   writes it first in generated frontmatter, and falls back to a `type` in the content's own
   frontmatter.
-- **Nested frontmatter is preserved verbatim** (`FrontmatterBlock` in `wiki.ts`): replayed byte
-  for byte, never interpreted, not indexed, and treated as never-equal by the importer. The
-  flat parser once destroyed provenance (`generated:`, `sources:`) on first save.
+- **A write changes only the frontmatter lines it means to.** A value outside the flat subset
+  (nested, or a one-line `{ by, at }` mapping) is a `FrontmatterBlock` in `wiki.ts`: replayed
+  byte for byte, never interpreted, not indexed, and never-equal to the importer. Every writer
+  passes `withFrontmatter` the page it changes (`onto`) or the content it was given (`from`), and
+  each key whose value did not change keeps its original lines, quoting and comments. A new
+  writer that omits them reformats the page.
 - **One title resolver** (`pageTitle` in `wiki.ts`): `title:` > first body `# H1` > filename,
   or the folder's name for a folder note. Wikilinks resolve by title, so widening this widens
   what `[[Foo]]` finds. Never write a second fallback.

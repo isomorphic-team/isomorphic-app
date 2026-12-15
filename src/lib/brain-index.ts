@@ -59,7 +59,10 @@ import {
 // so stored titles from v1/v2 can disagree with what the page calls itself.
 // v4: link extraction skips code spans and fenced blocks, so v1–v3 link rows hold
 // "links" that were only ever syntax examples.
-export const INDEX_SCHEMA_VERSION = 4;
+// v5: YAML shapes earlier builds misread (a list at its key's indent, a `>` scalar, a
+// quoted list item holding a comma, `null`) now produce field rows, and a flow mapping
+// no longer does.
+export const INDEX_SCHEMA_VERSION = 5;
 
 // ---------- shared helpers ----------
 
@@ -309,7 +312,7 @@ export const REBUILD_PAGE_BUDGET = 300;
 // already stored in brain_pages. Used on a schema_version bump, where page content
 // is current but what we compute FROM it has changed (v1: fields table added;
 // v2: nested frontmatter no longer flattened into fields; v3: titles now resolve
-// through pageTitle; v4: link extraction skips code). No GitHub refetch: content
+// through pageTitle; v4: link extraction skips code; v5: more YAML shapes read). No GitHub refetch: content
 // is local.
 //
 // Walks pages in path order starting AFTER `cursor`. Returns the cursor to resume
