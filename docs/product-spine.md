@@ -257,6 +257,7 @@ A decision or commitment is made, with a result that can be checked later.
 | Close       | The outcome is recorded on the page                                                                                  | `write_page`                                     |
 | Compare     | The outcome is set on a page that has `expected`                                                                     | `write_page` reply                               |
 | Revise      | The result departed from what was expected                                                                           | `write_page` reply                               |
+| Revisit     | A person defers judgment and the agent saves a question linked to the decision                                       | `wiki/open-questions.md`, Review, `validate`     |
 | Learn       | The claim's page shows the decisions that tested it                                                                  | `RECORD_VIEW` on the claim's page                |
 
 Where the vision takes it:
@@ -272,6 +273,9 @@ Where the vision takes it:
 
 Open seams:
 
+- The agent offers to revisit a difference after the outcome lands. With the person's agreement
+  it appends an unchecked question to the existing questions page. Answering it there keeps
+  the rationale with the question. There is no background comparison or automatic claim edit.
 - Review links commitments and other deadlines to their source pages. Recording an outcome
   still requires editing the page or asking the agent.
 - Reminders reach the person by two surfaces: the handshake line, which counts what is past

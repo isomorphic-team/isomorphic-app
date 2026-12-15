@@ -949,6 +949,14 @@ console.log('\nwrite_page: the compare note (outcome set on a page with expected
 			both.done.includes(COMPARE) && both.proposed.includes(COMPARE)
 		);
 		check(
+			'compare: deferred review asks permission and links the decision only after the write lands',
+			both.done.includes('only if the person chooses') &&
+				both.done.includes('wiki/open-questions.md') &&
+				both.done.includes('[decision](decisions/pricing.md)') &&
+				!both.proposed.includes('wiki/open-questions.md') &&
+				!made({ expected: 'x' }).done.includes('wiki/open-questions.md')
+		);
+		check(
 			'compare: a create with expected only gets the commitment prompt, not the compare',
 			!made({ expected: 'x' }).done.includes(COMPARE)
 		);

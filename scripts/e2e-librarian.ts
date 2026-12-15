@@ -2684,6 +2684,68 @@ try {
 			);
 		}
 
+		{
+			const path = 'wiki/open-questions.md';
+			const before = await fileText(path);
+			const decision = 'wiki/decisions/renewal-price.md';
+			const started = await call('write_page', {
+				path: decision,
+				title: 'Renewal price',
+				type: 'Decision',
+				content: 'Raise the renewal price.',
+				fields: { expected: 'Churn stays under 5%', check_at: inDays(-1) }
+			});
+			check('record the expectation before the result', !started.isError, started.text);
+			const outcome = await call('write_page', {
+				path: decision,
+				mode: 'update',
+				fields: { outcome: 'Churn reached 8%' }
+			});
+			const link = '[decision](decisions/renewal-price.md)';
+			check(
+				'recording an outcome offers a linked follow-up without adding it',
+				!outcome.isError &&
+					outcome.text.includes(link) &&
+					outcome.text.includes(path) &&
+					(await fileText(path)) === before,
+				outcome.text
+			);
+			// The person chooses to defer. Use the normal page operations the reply names.
+			const question = 'Does the pricing assumption still hold after this ' + link + '?';
+			const pending = '- [ ] ' + question;
+			const added = await call('write_page', { path, append: '\n' + pending + '\n' });
+			const visible = async () =>
+				JSON.stringify((await call('view_review', {})).sc.open).includes(question);
+			check(
+				'a deferred comparison survives into Review',
+				!added.isError && (await visible()),
+				added.text
+			);
+			const closed = await call('write_page', {
+				path,
+				edits: [
+					{
+						find: pending,
+						replace:
+							'- [x] ' +
+							question +
+							' Keep the assumption until the [next cohort](decisions/renewal-price.md).'
+					}
+				]
+			});
+			const after = await fileText(path);
+			check(
+				'answering the comparison preserves its rationale and earlier questions',
+				!closed.isError &&
+					!(await visible()) &&
+					after?.includes(
+						'Keep the assumption until the [next cohort](decisions/renewal-price.md).'
+					) === true &&
+					after.includes('~~Which decision'),
+				closed.text
+			);
+		}
+
 		// The guard as a producer: a write raises a finding through the real tools, an
 		// unrelated edit keeps it, a dismissal clears both surfaces, and fixing closes it.
 		const flagged = 'wiki/queue-flagged.md';

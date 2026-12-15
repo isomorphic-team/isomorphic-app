@@ -18,7 +18,8 @@ import { MAX_SCAN_PAGES } from './brain-repo.ts';
 import { isToolPagePath } from './custom-tools.ts';
 import { RECORD_VIEW } from './view-directives.ts';
 import type { Frontmatter } from './wiki.ts';
-import { insertLogEntry, listOf } from './wiki.ts';
+import { QUESTIONS_PATH } from './open-questions.ts';
+import { insertLogEntry, listOf, relativeHref } from './wiki.ts';
 
 // ---------- the commit-options preamble ----------
 
@@ -108,7 +109,7 @@ const hasValue = (fm: Frontmatter, key: string) => listOf(fm[key]).some((v) => v
  */
 export function expectationNote(input: ExpectationInput): string {
 	const fm = input.frontmatter;
-	const compare = compareNote(fm, input.kind === 'create' ? fm : input.patch);
+	const compare = compareNote(input);
 	if (compare) return compare;
 	if (hasValue(fm, 'check_at') || checkDateOf((k) => listOf(fm[k]))) return '';
 	const commitmentPage = COMMITMENT_TYPE_RE.test(listOf(fm.type)[0] ?? '');
@@ -130,7 +131,9 @@ const firstValue = (v: unknown): string =>
 // Asks the agent to compare a result it just recorded with what the page expected, and to
 // offer revising the page the decision tested, never to edit it in the same reply. Empty unless this call set a non-empty
 // `outcome` and the page has a non-empty `expected`.
-function compareNote(fm: Frontmatter, patch: Record<string, unknown> | null | undefined): string {
+function compareNote(input: ExpectationInput): string {
+	const fm = input.frontmatter;
+	const patch = input.kind === 'create' ? fm : input.patch;
 	if (!patch || firstValue(patch.outcome) === '') return '';
 	const expected = firstValue(fm.expected);
 	if (expected === '') return '';
@@ -227,6 +230,20 @@ export interface ChangeRecord {
 	proposed: string;
 }
 
+// The question must point to a decision that exists on the default branch. A proposed
+// write still carries the comparison prompt but cannot offer to record a follow-up yet.
+function deferredReview(c: Extract<Change, { kind: 'create' | 'update' }>): string {
+	if (
+		!c.expectation ||
+		c.path === QUESTIONS_PATH ||
+		!compareNote({ kind: c.kind, ...c.expectation })
+	)
+		return '';
+	const href = relativeHref(QUESTIONS_PATH, c.path);
+	const link = /^[a-zA-Z0-9_./%-]+$/.test(href) ? `[decision](${href})` : 'a link to this decision';
+	return `\n\nIf the result differed and the person is unsure, offer “revisit later” in that same question. Save it only if the person chooses that option. Read ${QUESTIONS_PATH} in this brain first. If it exists and the question is new, use write_page append with one unchecked bullet (- [ ]) asking what to reconsider, including ${link}. Keep the claim unchanged. When the person settles it, use write_page edits to check that bullet and link the answer.`;
+}
+
 const VIA = 'Proposed via the Isomorphic brain tools.';
 const pages = (n: number) => `${n} page${n === 1 ? '' : 's'}`;
 
@@ -244,7 +261,7 @@ export function describeChange(c: Change): ChangeRecord {
 					prTitle: `Add ${c.title}`,
 					prBody: `Create \`${c.path}\`${c.description ? `: ${c.description}` : ''}. ${VIA}`
 				},
-				done: `Created "${c.title}" at ${c.path}${statusNote}. The change was logged.${tools}`,
+				done: `Created "${c.title}" at ${c.path}${statusNote}. The change was logged.${tools}${deferredReview(c)}`,
 				proposed: `Proposed a new page "${c.title}" at ${c.path}${statusNote}.${tools}`
 			};
 		}
@@ -262,7 +279,7 @@ export function describeChange(c: Change): ChangeRecord {
 					prTitle: `Update ${c.label}`,
 					prBody: `Update \`${c.path}\`. ${VIA}`
 				},
-				done: `Saved "${c.label}". ${notes}The change was logged.`,
+				done: `Saved "${c.label}". ${notes}The change was logged.${deferredReview(c)}`,
 				proposed: `Proposed an update to "${c.label}". ${notes}`
 			};
 		}

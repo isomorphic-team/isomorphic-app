@@ -110,7 +110,10 @@ are in the list, with keys.
   Commitment page with no check date or `outcome`, for an update that set `expected` on a page
   with no check date, or, on a page of another type with no check date or `outcome`, when the
   text the write added matches `hasDeadlinePhrase` (by, before, until or due, then a weekday,
-  month, ISO date or "next week").
+  month, ISO date or "next week"). A newly recorded outcome with an expectation instead
+  prompts comparison. After the write lands, `deferredReview` offers a linked question if
+  the person chooses to revisit a difference later. The agent records it with a separate
+  `write_page` on the existing questions page.
 - **`openQuestions`** (`open-questions.ts`) reads the template's `wiki/open-questions.md`.
   Review and validate count all top-level bullets except checked tasks and those starting with
   strikethrough. Both show up to 20 previews of 280 characters each. Answer on the page.
