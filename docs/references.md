@@ -260,14 +260,16 @@ application/json and text/event-stream"`, even though `enableJsonResponse: true`
   `resources/list` entry and the `resources/read` content item (the content item wins
   when both carry `_meta.ui`). Borderless also means no host padding, which is what
   otherwise absorbs `hostContext.safeAreaInsets`, so the app owes those insets on
-  mobile. Pinned by `pnpm test:app-resource`.
+  mobile (`app/core/phone-layout.ts` applies them). Pinned by `pnpm test:app-resource`.
 - **Inline cards size to the app's own content height, with no minimum.** The SDK's
   `autoResize` measures `documentElement` and reports it via
   `ui/notifications/size-changed`, so a one-line render gets a one-line card. The
   design guidelines cap what belongs in one: no nested scrolling, at most 2 actions
   and 4-5 data points, "No drill-ins, breadcrumbs, or multiple views". On mobile a
   vertical pan starting inside an inline app is handed to the CONVERSATION scroll,
-  so an inline app's own vertical scroll container does not work there at all.
+  so an inline app's own vertical scroll container does not work there at all, and
+  the host caps the inline height and clips the rest. Fullscreen is where a view may
+  scroll on a phone. `app/core/phone-layout.ts` holds what this app does about it.
 - **claude.ai may not mount the iframe even with a byte-correct protocol exchange**
   (ext-apps#671) — client-side, not fixable from the server. Verify payloads with a
   known-good host (MCPJam Inspector, VS Code Copilot) to isolate host vs. server.

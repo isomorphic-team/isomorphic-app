@@ -84,7 +84,13 @@ export function appFrame(page: Page): FrameLocator {
 export async function openApp(
 	page: Page,
 	route: Route = '',
-	opts: { mode?: DisplayMode; now?: string; advanceable?: boolean } = {}
+	opts: {
+		mode?: DisplayMode;
+		now?: string;
+		advanceable?: boolean;
+		/** Present the host as Claude's mobile app (`platformContext` in dev/harness.ts). */
+		phone?: { maxHeight?: number; insets?: [number, number, number, number] };
+	} = {}
 ): Promise<FrameLocator> {
 	const now = opts.now ?? FROZEN_NOW;
 
@@ -117,6 +123,11 @@ export async function openApp(
 	const params = new URLSearchParams();
 	params.set('now', now);
 	if (opts.mode) params.set('mode', opts.mode);
+	if (opts.phone) {
+		params.set('platform', 'mobile');
+		if (opts.phone.maxHeight) params.set('maxheight', String(opts.phone.maxHeight));
+		if (opts.phone.insets) params.set('insets', opts.phone.insets.join(','));
+	}
 
 	// BLANK FIRST, so every open is a real load.
 	//

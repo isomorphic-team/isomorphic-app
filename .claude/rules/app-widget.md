@@ -57,6 +57,12 @@ too.
   must open with `{}`.
 - **Add-shaped actions are pushed flows** (`app/ui/Flow.tsx`), e.g. `ShareBrainView`,
   `InviteMemberView`.
+- **On a phone the inline card never scrolls** (`phoneLayout` in `app/core/phone-layout.ts`,
+  `pnpm test:policy`, `tests/ui/phone.spec.ts`). Claude's mobile app gives vertical swipes to
+  the conversation and clips the card at its own cap, so the card takes its content's height and
+  a cut-off one offers fullscreen. Don't add a vertically scrolling panel an inline phone view
+  depends on. Preview with `?platform=mobile` on `pnpm app:dev`; the swipe itself needs a real
+  phone.
 - **Iterate with `pnpm app:dev`** (the real `ui://` bytes over the official AppBridge host and
   stubbed fixtures from `dev/`). It exercises the UI, not the write path; for that use
   `pnpm try` (or `pnpm worker:dev` plus a local MCP host such as Inspector at
