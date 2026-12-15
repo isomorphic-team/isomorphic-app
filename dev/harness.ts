@@ -1004,6 +1004,7 @@ async function handleTool(name: string, args: Record<string, unknown>): Promise<
 			return { ...r, structuredContent: { view: 'activity', scope: { path: scopePath }, entries } };
 		}
 		case 'view_review': {
+			const commitment = 'wiki/decisions/0001-mcp-write-tools.md';
 			if (pg[QUESTIONS_PATH]?.includes('_(none yet)_'))
 				pg[QUESTIONS_PATH] = pg[QUESTIONS_PATH].replace('_(none yet)_', '- Who owns renewals?');
 			// Fixtures record no writes, so the guard's report is synthesized: two
@@ -1031,13 +1032,18 @@ async function handleTool(name: string, args: Record<string, unknown>): Promise<
 					view: 'review',
 					open: {
 						questions: openQuestions(pg[QUESTIONS_PATH] ?? '', 'preview-sha'),
-						due: [
-							{
-								key: 'prediction-due:wiki/decisions/0001-mcp-write-tools.md@2026-11-01',
-								sourcePath: 'wiki/decisions/0001-mcp-write-tools.md',
-								headline: 'MCP write tools review, check date 2026-11-01'
-							}
-						],
+						due:
+							!pg[commitment] || parseFrontmatter(pg[commitment]).frontmatter?.outcome
+								? []
+								: [
+										{
+											key: 'prediction-due:wiki/decisions/0001-mcp-write-tools.md@2026-11-01',
+											sourcePath: commitment,
+											outcomeSha: 'preview-sha',
+											expected: 'Fewer manual edits',
+											headline: 'MCP write tools review, check date 2026-11-01'
+										}
+									],
 						coming: [{ key: 'coming:0', headline: 'Vendor renewal is due 2026-12-01' }],
 						findings: [
 							{

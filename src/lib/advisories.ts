@@ -663,6 +663,7 @@ export function predictionDueFindings(
 		if (!c || c.date > today) continue;
 		out.push({
 			sourcePath: p.path,
+			check: { label: pageLabel(p, fieldsByPath.get(p.path)), date: c.date, expected: c.shown },
 			key: findingKey('prediction-due', `${p.path}@${c.date}`),
 			weight: 3,
 			headline:

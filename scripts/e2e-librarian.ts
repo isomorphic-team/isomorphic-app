@@ -2751,8 +2751,24 @@ try {
 				fields: { expected: 'Churn stays under 5%', check_at: inDays(-1) }
 			});
 			check('record the expectation before the result', !started.isError, started.text);
+			const dueRow = async () =>
+				parseReview((await call('view_review', {})).sc).open.due.find(
+					(row) => row.sourcePath === decision
+				);
+			callerRole = 'viewer';
+			const readOnly = await dueRow();
+			callerRole = 'owner';
+			const dueItem = await dueRow();
+			check(
+				'Review shows the expectation to both readers and editors but only editors can record an outcome',
+				readOnly?.expected === 'Churn stays under 5%' &&
+					!readOnly.outcomeSha &&
+					!!dueItem?.outcomeSha,
+				JSON.stringify(dueItem)
+			);
 			const outcome = await call('write_page', {
 				path: decision,
+				sha: dueItem?.outcomeSha,
 				mode: 'update',
 				fields: { outcome: 'Churn reached 8%' }
 			});
@@ -2760,6 +2776,7 @@ try {
 			check(
 				'recording an outcome offers a linked follow-up without adding it',
 				!outcome.isError &&
+					!(await dueRow()) &&
 					outcome.text.includes(link) &&
 					outcome.text.includes(path) &&
 					(await fileText(path)) === before,

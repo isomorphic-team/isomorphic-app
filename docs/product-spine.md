@@ -255,7 +255,7 @@ A decision or commitment is made, with a result that can be checked later.
 | Trigger     | Someone commits to something, or a decision expects a result                                                         | The conversation                                 |
 | Record      | A Decision or Commitment page with `expected` and `check_at`, linked to the claim it tests                           | `write_page` (its reply asks for a date)         |
 | Be reminded | The session opens with the count of commitments past their check date; the person asks what is due or on their plate | Handshake instructions, `validate`, its due area |
-| Close       | The outcome is recorded on the page                                                                                  | `write_page`                                     |
+| Close       | The outcome is recorded on the page                                                                                  | `write_page` or Record outcome in Review         |
 | Compare     | The outcome is set on a page that has `expected`                                                                     | `write_page` reply                               |
 | Revise      | The result departed from what was expected                                                                           | `write_page` reply                               |
 | Revisit     | A person defers judgment and the agent saves a question linked to the decision                                       | `wiki/open-questions.md`, Review, `validate`     |
@@ -277,8 +277,8 @@ Open seams:
 - The agent offers to revisit a difference after the outcome lands. With the person's agreement
   it appends an unchecked question to the existing questions page. Answering it there keeps
   the rationale with the question. There is no background comparison or automatic claim edit.
-- Review links commitments and other deadlines to their source pages. Recording an outcome
-  still requires editing the page or asking the agent.
+- Review shows what was expected and lets editors record the outcome of a due commitment.
+  The comparison prompt in the write reply still targets the agent.
 - Reminders reach the person by two surfaces: the handshake line, which counts what is past
   due when a session opens, and `validate`, whose due area answers "what is on my plate" and
   whose other jobs are tidying (job 3) and offering a feature the brain does not use

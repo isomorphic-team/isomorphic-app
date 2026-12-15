@@ -6,6 +6,7 @@
 import type { CallToolResult } from '@modelcontextprotocol/client';
 import { renderMarkdown } from '../../src/lib/render.ts';
 import {
+	parseFrontmatter,
 	resolveRelative,
 	buildWikilinkIndex,
 	resolveWikilink as resolveWikilinkPath
@@ -773,12 +774,23 @@ async function openReview(push = true) {
 export async function saveReviewEdit(
 	path: string,
 	sha: string,
-	patch: { edits: { find: string; replace: string }[] }
+	patch: { edits: { find: string; replace: string }[] } | { fields: { outcome: string } }
 ) {
 	const before = currentView;
 	if (before.kind !== 'review' || !sha) throw new Error('Reopen Review before saving.');
+	const brain = brainArgs();
+	if ('fields' in patch) {
+		// Indexed fields can be incomplete. Never overwrite an outcome missing from the index.
+		const page = parseEdit(payloadOf(await callTool('edit_page', { ...brain, path })));
+		if (currentView !== before) return;
+		if (page.path !== path || page.sha !== sha || !page.markdown)
+			throw new Error('The page changed. Reopen Review before saving.');
+		const recorded = parseFrontmatter(page.markdown).frontmatter?.outcome;
+		if (recorded != null && String(recorded).trim())
+			throw new Error('An outcome is already recorded. Open the page to review it.');
+	}
 	const result = await callTool('write_page', {
-		...brainArgs(),
+		...brain,
 		path,
 		sha,
 		mode: 'update',
@@ -786,7 +798,16 @@ export async function saveReviewEdit(
 	});
 	if (result.isError) throw new Error(firstText(result) || 'Could not save the change.');
 	if (currentView !== before) return;
-	toast(firstText(result) || 'Refresh Review to check the change.');
+	// The outcome reply also instructs an agent how to compare. Use the structured
+	// write status for this human-facing confirmation.
+	const pending = structuredOf(result).pendingReview;
+	toast(
+		'fields' in patch && typeof pending === 'boolean'
+			? pending
+				? 'Outcome proposed. It will appear after merge.'
+				: 'Outcome recorded.'
+			: firstText(result) || 'Refresh Review to check the change.'
+	);
 	await openReview(false);
 }
 

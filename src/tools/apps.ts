@@ -432,9 +432,10 @@ export function registerBrainApp(
 			const resolved = await index.graph(config);
 			let list;
 			try {
+				const reviewVersions = roleAtLeast(role, 'editor') ? await index.pageShas() : undefined;
 				list = openListRows(
 					await openFindings({
-						reviewVersions: roleAtLeast(role, 'editor') ? await index.pageShas() : undefined,
+						reviewVersions,
 						store,
 						locator,
 						config,
@@ -448,7 +449,8 @@ export function registerBrainApp(
 						orgRole: ctx.orgRole,
 						policySecret,
 						reachable: (ids) => reachableBrains(ids, opts.deps, ctx.openIndex)
-					})
+					}),
+					reviewVersions
 				);
 			} catch {
 				return fail('Could not read what is open in this brain. Try again.');

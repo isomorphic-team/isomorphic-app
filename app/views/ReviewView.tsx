@@ -113,10 +113,22 @@ function OpenRows({ label, rows }: { label: string; rows: OpenRowWire[] }) {
 		<div class="mb-4">
 			<div class={`mb-1 ${eyebrow}`}>{label}</div>
 			<List>
-				{rows.map(({ key, headline, sourcePath }) => (
+				{rows.map(({ key, headline, sourcePath, expected, outcomeSha }) => (
 					<ListRow key={key}>
-						<div class="min-w-0 flex-1 whitespace-pre-line text-sm text-fg">
+						<div class="min-w-0 flex-1 whitespace-pre-line break-words text-sm text-fg [&>button]:mr-3">
 							<div>{headline}</div>
+							{expected ? <div class="mt-1 text-muted">Expected: {expected}</div> : null}
+							{sourcePath && outcomeSha ? (
+								<ReviewAction
+									key={outcomeSha}
+									label="Record outcome"
+									saveLabel="Save outcome"
+									placeholder="What happened?"
+									onSave={(outcome) =>
+										saveReviewEdit(sourcePath, outcomeSha, { fields: { outcome } })
+									}
+								/>
+							) : null}
 							{sourcePath ? (
 								<Button
 									variant="link"
