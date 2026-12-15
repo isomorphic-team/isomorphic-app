@@ -117,12 +117,11 @@ Non-obvious things confirmed against the sources above (with the "why it bit us"
   virtual tables."_ The blast radius is the DATABASE, not the table, and `platform-db` holds
   `orgs`, `memberships`, `app_users`, `invitations` and `feedback_reports` — so an FTS index
   over a derived cache would put a manual destructive step into the backup path for the
-  platform's system of record. That, plus BM25 being unreproducible outside SQLite (the design
-  requires a ranking a caller can recompute, and a pure golden test can pin), is why search
-  ranks in `src/lib/search.ts` instead. **If FTS5 is revisited**, the seam is deliberate:
-  SQL narrows candidates, the pure module orders them, so only the narrowing phase changes.
+  platform's system of record. So the full-text table lives in the index database
+  (`INDEX_DB`), which holds only derived rows and never needs exporting, and never in the
+  platform one.
   `node:sqlite` ships FTS5 too (porter tokenizer included), so a test can run the real thing;
-  a prototype, its measurements and where the index should live are in
+  the engine's measurements and where the index lives are in
   [`design/brain-index-storage.md`](design/brain-index-storage.md).
 
 - **`wrangler versions upload` inherits the Worker's secrets; `wrangler deploy` is what you
@@ -265,14 +264,16 @@ application/json and text/event-stream"`, even though `enableJsonResponse: true`
   `resources/list` entry and the `resources/read` content item (the content item wins
   when both carry `_meta.ui`). Borderless also means no host padding, which is what
   otherwise absorbs `hostContext.safeAreaInsets`, so the app owes those insets on
-  mobile. Pinned by `pnpm test:app-resource`.
+  mobile (`app/core/phone-layout.ts` applies them). Pinned by `pnpm test:app-resource`.
 - **Inline cards size to the app's own content height, with no minimum.** The SDK's
   `autoResize` measures `documentElement` and reports it via
   `ui/notifications/size-changed`, so a one-line render gets a one-line card. The
   design guidelines cap what belongs in one: no nested scrolling, at most 2 actions
   and 4-5 data points, "No drill-ins, breadcrumbs, or multiple views". On mobile a
   vertical pan starting inside an inline app is handed to the CONVERSATION scroll,
-  so an inline app's own vertical scroll container does not work there at all.
+  so an inline app's own vertical scroll container does not work there at all, and
+  the host caps the inline height and clips the rest. Fullscreen is where a view may
+  scroll on a phone. `app/core/phone-layout.ts` holds what this app does about it.
 - **claude.ai may not mount the iframe even with a byte-correct protocol exchange**
   (ext-apps#671) — client-side, not fixable from the server. Verify payloads with a
   known-good host (MCPJam Inspector, VS Code Copilot) to isolate host vs. server.
