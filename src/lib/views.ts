@@ -38,7 +38,7 @@ import {
 	backlinksTo,
 	type BrainIndex
 } from './brain-index.ts';
-import { relativeHref, resolveRelative } from './wiki.ts';
+import { relativePath, resolveRelative } from './wiki.ts';
 import {
 	type ViewSpec,
 	type ParsedView,
@@ -220,7 +220,7 @@ function linkTo(row: ViewRow, fromPath: string): string {
 	// A folder with no folder note (kind: folders) has no page to link to — show
 	// its name as plain text so the index stays complete without a dead link.
 	if (!row.path) return escapeCell(row.title);
-	const href = relativeHref(fromPath, row.path);
+	const href = relativePath(fromPath, row.path);
 	const dest = /[ ()]/.test(href) ? `<${href.replace(/[<>]/g, '')}>` : href;
 	return `[${escapeCell(row.title)}](${dest})`;
 }

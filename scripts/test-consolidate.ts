@@ -119,6 +119,22 @@ const of = (ts: Tension[], kind: string) => ts.filter((t) => t.kind === kind);
 	);
 }
 
+// Deprecating a page is what the island finding advises, so doing it has to clear the finding.
+{
+	const ts = computeTensions({
+		pages: [page('wiki/a.md'), page('wiki/b.md'), page('wiki/c.md')],
+		edges: [{ source: 'wiki/b.md', target: 'wiki/c.md' }],
+		fields: new Map(
+			['wiki/a.md', 'wiki/b.md'].map((p) => [p, new Map([['status', ['deprecated']]])])
+		)
+	});
+	check(
+		'silent: a deprecated page is not an island or orphan',
+		!kinds(ts).some((k) => k === 'island' || k === 'orphan'),
+		JSON.stringify(ts.map((t) => t.key))
+	);
+}
+
 // A self-link must not rescue a page from island status.
 {
 	const ts = computeTensions({

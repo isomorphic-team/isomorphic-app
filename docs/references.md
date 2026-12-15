@@ -83,9 +83,13 @@ We use `@modelcontextprotocol/ext-apps`: `/server` (registerAppTool / registerAp
 
 ## Open Knowledge Format
 
-- **OKF v0.2 specification:** https://github.com/GoogleCloudPlatform/knowledge-catalog/blob/main/okf/SPEC.md
+- **OKF v0.3 specification** (its own repository since v0.3; the copy in `knowledge-catalog` stays at v0.2): https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md
 - `status` is an optional lifecycle field with values `draft | stable | deprecated`;
-  absence means `stable`. `type` is the only always-required frontmatter key.
+  absence means `stable`, and any other value reads as not current. `type` is the only
+  always-required frontmatter key.
+- v0.3 breaking changes: a path in frontmatter without a leading `/` resolves from its own
+  file's folder, and a `verified` event counts only when it is no older than `generated.at`.
+- Wikilinks are not links in OKF. Reference-style links and percent-encoded targets are.
 
 ## Deploy target
 
