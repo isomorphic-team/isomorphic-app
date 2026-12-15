@@ -12,7 +12,8 @@
 // gen:app` writes it into views/registry.generated.ts, which Body dispatches through.
 
 import { render } from 'preact';
-import type { ComponentChildren } from 'preact';
+import type { ComponentChildren, RefObject } from 'preact';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { useSyncExternalStore } from 'preact/compat';
 import type { View } from './core/types.ts';
 import type { ViewAction } from './core/view-registry.ts';
@@ -37,8 +38,10 @@ import {
 	openLink,
 	MODE_ICON,
 	MODE_LABEL,
-	availableModeList
+	availableModeList,
+	currentPhoneLayout
 } from './core/host.ts';
+import { cardFold, type PhoneLayout } from './core/phone-layout.ts';
 import { parseWebPath, registerWebNavigation, brainLabelFor } from './core/host-web.ts';
 import {
 	handleToolResult,
@@ -113,13 +116,16 @@ registerHostEvents({
 //                    web app, never on the web host itself, and never for the editor.
 //                    Where the tab opens (Claude's own browser or the system one) is
 //                    the host's decision, made in `openLink`.
-//   Display          inline / fullscreen / pip, where the host offers a choice.
+//   Display          inline / fullscreen / pip, where the host offers a choice. On a phone's
+//                    inline card it is one plain fullscreen button: a menu there can be
+//                    clipped by the card, and fullscreen is the only choice worth making.
 //
 // Nothing here on the web host: a tab is already the window.
 function WindowControls({ view }: { view: View }) {
 	const link = webLinkFor(view);
 	const modes = availableModeList();
 	if (!link && modes.length < 2) return null;
+	const direct = currentPhoneLayout()?.inline && modes.includes('fullscreen');
 	return (
 		<span class="ml-1 flex items-center gap-0.5 border-l border-border pl-1.5">
 			{link && (
@@ -133,7 +139,19 @@ function WindowControls({ view }: { view: View }) {
 					↗
 				</Button>
 			)}
-			{modes.length >= 2 && <DisplayMenu />}
+			{direct ? (
+				<Button
+					variant="ghost"
+					size="icon"
+					title="Open full screen"
+					aria-label="Open full screen"
+					onClick={() => setDisplayMode('fullscreen')}
+				>
+					{MODE_ICON.fullscreen}
+				</Button>
+			) : (
+				modes.length >= 2 && <DisplayMenu />
+			)}
 		</span>
 	);
 }
@@ -303,7 +321,7 @@ function Rail({ view }: { view: View }) {
 			    whole document, so without this the controls would sit at the top of the page
 			    rather than the top of the window. A bottom-anchored group would collide with
 			    this one in a short inline card, where the whole app may be 200px tall. */}
-			<nav class="sticky top-0 flex flex-col items-center gap-0.5 py-1.5">
+			<nav class="sticky top-0 flex flex-col items-center gap-0.5 pt-[calc(var(--inset-top,0px)+6px)] pb-1.5">
 				{/* THE RAIL DOES NOT GO AWAY WHILE YOU EDIT. Every destination abandons an
 				    in-progress edit, so `guardNav` asks before discarding (actions.ts)
 				    rather than the rail hiding itself. */}
@@ -388,7 +406,7 @@ function Header({ view }: { view: View }) {
 		: (heldActions = viewActions(view));
 	const mode = loading ? null : viewMode(view);
 	return (
-		<header class="sticky top-0 z-30 bg-bg/90 backdrop-blur">
+		<header class="sticky top-0 z-30 bg-bg/90 pt-[var(--inset-top,0px)] backdrop-blur">
 			{/* Fixed row height (not padding-driven) so toggling the search icon ↔ input —
 			    which have slightly different intrinsic heights — can't nudge the header up/down. */}
 			<div class="flex h-9 items-center gap-1.5 px-2.5 text-sm">
@@ -428,8 +446,89 @@ function Header({ view }: { view: View }) {
 	);
 }
 
+// THE WAY PAST THE FOLD ON A PHONE. Drawn only while the inline card is cut off (cardFold),
+// pinned to the bottom of the part that shows. It overlays the card rather than taking a row
+// in it, so showing it cannot change the height that decides whether it shows.
+//
+// The wait before it appears covers the host's resize: the window is briefly shorter than
+// content that has just landed, on every load.
+const FOLD_SETTLE_MS = 250;
+
+function PhoneFold({
+	layout,
+	view,
+	card
+}: {
+	layout: PhoneLayout;
+	view: View;
+	card: RefObject<HTMLDivElement | null>;
+}) {
+	const [fold, setFold] = useState<{ cut: boolean; bottom: number }>({ cut: false, bottom: 0 });
+	const { maxCard, insets } = layout;
+	useLayoutEffect(() => {
+		const root = card.current;
+		const main = root?.querySelector('main');
+		if (!root || !main) return;
+		let timer = 0;
+		const measure = () => {
+			clearTimeout(timer);
+			timer = window.setTimeout(() => {
+				setFold(
+					cardFold(layout, {
+						cardTop: root.getBoundingClientRect().top,
+						contentBottom: main.getBoundingClientRect().bottom,
+						windowH: window.innerHeight
+					})
+				);
+			}, FOLD_SETTLE_MS);
+		};
+		measure();
+		const seen = new ResizeObserver(measure);
+		seen.observe(main);
+		seen.observe(root);
+		window.addEventListener('resize', measure);
+		return () => {
+			clearTimeout(timer);
+			seen.disconnect();
+			window.removeEventListener('resize', measure);
+		};
+	}, [maxCard, insets.top, insets.bottom]);
+	if (!fold.cut) return null;
+	const full = availableModeList().includes('fullscreen');
+	const link = webLinkFor(view);
+	if (!full && !link) return null;
+	return (
+		<div
+			data-row="fold"
+			class="fixed z-30 rounded-b-xl border border-border bg-bg p-1.5"
+			style={{ bottom: `${fold.bottom}px`, left: `${insets.left}px`, right: `${insets.right}px` }}
+		>
+			{/* 44px, the smallest target a thumb hits reliably. */}
+			<Button
+				variant="outline"
+				class="min-h-11 w-full"
+				onClick={() => (full ? setDisplayMode('fullscreen') : openLink(link!))}
+			>
+				{!full ? 'Open in browser' : view.kind === 'page' ? 'Open full page' : 'Open full screen'}
+			</Button>
+		</div>
+	);
+}
+
 function Body({ view }: { view: View }) {
 	return renderView(view);
+}
+
+function phoneStyle({ inline, maxCard, insets }: PhoneLayout) {
+	const edges = [insets.top, insets.right, insets.bottom, insets.left].map((n) => `${n}px`);
+	if (inline)
+		return { margin: edges.join(' '), maxHeight: maxCard === null ? undefined : `${maxCard}px` };
+	return {
+		'--inset-top': edges[0],
+		paddingRight: edges[1],
+		paddingBottom: edges[2],
+		paddingLeft: edges[3]
+	};
 }
 
 function Root() {
@@ -441,6 +540,8 @@ function Root() {
 	// Fullscreen gives the app the whole conversation area — use the extra room.
 	const wide = displayMode === 'fullscreen';
 	const inline = displayMode === 'inline';
+	const phone = currentPhoneLayout();
+	const card = useRef<HTMLDivElement>(null);
 	// INLINE = a bounded card in the chat column:
 	//  - sizes to content up to a CAP (max-h), then scrolls WITHIN itself, so a long
 	//    page/tree never pushes the conversation down. autoResize reports the capped
@@ -449,6 +550,11 @@ function Root() {
 	//    always draw one. The scroll container is this root, so the sticky Header
 	//    stays pinned while the body scrolls under it.
 	// Fullscreen/pip own their own window → fill it (min-h-screen), no cap, no border.
+	// A PHONE'S INLINE CARD DOES NOT SCROLL (core/phone-layout.ts): it takes its content's
+	// height, clipped at the host's cap when the host names one, and PhoneFold offers the rest.
+	// `overflow-clip`, not hidden, which would still be a scroll container.
+	// The insets go outside the bordered card inline. In fullscreen the sides and bottom pad the
+	// root, and the top pads the sticky header and rail, so scrolled content stays behind them.
 	return (
 		// A ROW at the top level now: the rail, then everything else in a column beside
 		// it. The rail is a sibling of the header rather than something inside it, because
@@ -463,11 +569,15 @@ function Root() {
 		// min-h-screen already clears it and two min-h utilities on one element would
 		// resolve by stylesheet order rather than by the order they are written here.
 		<div
+			ref={card}
 			class={`flex bg-bg text-fg ${
-				inline
-					? 'min-h-[168px] max-h-[560px] overflow-y-auto rounded-xl border border-border'
-					: 'min-h-screen'
+				!inline
+					? 'min-h-screen'
+					: phone
+						? 'min-h-[168px] overflow-clip rounded-xl border border-border'
+						: 'min-h-[168px] max-h-[560px] overflow-y-auto rounded-xl border border-border'
 			}`}
+			style={phone ? phoneStyle(phone) : undefined}
 		>
 			<Rail view={chrome} />
 			{/* min-w-0 so the trail's truncation still works: without it the flex child
@@ -490,6 +600,7 @@ function Root() {
 					<Body view={view} />
 				</main>
 			</div>
+			{phone?.inline && <PhoneFold layout={phone} view={view} card={card} />}
 			<Toast />
 			<ConfirmDialog />
 		</div>

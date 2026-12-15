@@ -233,7 +233,7 @@ export function composeCreate(
 	}
 	return {
 		ok: true,
-		content: withFrontmatter(fm, provided.body),
+		content: withFrontmatter(fm, provided.body, { from: args.content }),
 		title,
 		status: typeof fm.status === 'string' ? fm.status : undefined,
 		frontmatter: fm,
@@ -329,7 +329,11 @@ export function composeUpdate(
 					`heads up: this page now has ${keys} frontmatter keys and only the first ${maxIndexedKeys} are indexed, so the last ones cannot be filtered on`
 				);
 		}
-		content = withFrontmatter(fm, provided.body);
+		content = withFrontmatter(fm, provided.body, {
+			onto: existingContent,
+			// A patched body is never read for frontmatter, so it supplies none.
+			from: args.rawBody === undefined ? args.content : undefined
+		});
 		resultFm = fm;
 	}
 

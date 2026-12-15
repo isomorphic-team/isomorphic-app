@@ -198,7 +198,7 @@ const getContext = async () => {
 		db,
 		brainId,
 		...(() => {
-			const refs = indexRefs(d1Index(indexDb, { fullText: true }), brainId);
+			const refs = indexRefs(d1Index(indexDb), brainId);
 			if (!breakAdvisory) return refs;
 			const index = Object.create(refs.index) as typeof refs.index;
 			index.allFields = async () => {
@@ -681,6 +681,8 @@ try {
 	// ══ move_page (folder path): repoint inbound md links, keep intra-folder
 	//    links, no dangle. A folder path (no .md) moves the whole subtree. ══════
 	// A folder with an intra-folder link + an outside page linking in.
+	// Frontmatter a move must carry over line for line.
+	const FLOW_FM = 'generated: { by: agent/1, at: "2026-06-20T22:53:05Z" }\ncode: "007"';
 	await call('write_page', {
 		path: 'wiki/proj/alpha.md',
 		title: 'Alpha',
@@ -689,7 +691,7 @@ try {
 	await call('write_page', {
 		path: 'wiki/proj/beta.md',
 		title: 'Beta',
-		content: '# Beta\n\nStandalone.\n'
+		content: `---\n${FLOW_FM}\n---\n\n# Beta\n\nStandalone.\n`
 	});
 	await call('write_page', {
 		path: 'wiki/notes/ref.md',
@@ -712,6 +714,16 @@ try {
 	check('old folder path gone', oldAlpha === null);
 	const newAlpha = (await fileText('wiki/work/alpha.md'))!;
 	check('moved page kept its intra-folder link', /\(beta\.md\)/.test(newAlpha), newAlpha);
+	const newBeta = (await fileText('wiki/work/beta.md'))!;
+	check('folder move kept frontmatter lines', newBeta.includes(FLOW_FM), newBeta);
+	await call('write_page', {
+		path: 'wiki/notes/flow.md',
+		content: `---\n${FLOW_FM}\n---\n\n# Flow\n`
+	});
+	await settledHead();
+	r = await call('move_page', { path: 'wiki/notes/flow.md', new_path: 'wiki/notes/flow-2.md' });
+	const movedFlow = (await fileText('wiki/notes/flow-2.md')) ?? '';
+	check('page move kept frontmatter lines', movedFlow.includes(FLOW_FM), r.text + movedFlow);
 	const refAfter = (await fileText('wiki/notes/ref.md'))!;
 	check(
 		'outside inbound link repointed to new path',
@@ -2003,7 +2015,7 @@ try {
 		orgContext,
 		listOrgs: () => listAccessibleOrgs(db, [USER]),
 		listBrains: () => listAccessibleBrains(db, [USER]),
-		openIndex: d1Index(indexDb, { fullText: true }),
+		openIndex: d1Index(indexDb),
 		activeBrainId: () => activeId,
 		setActiveBrain: async (id: string) => {
 			activeId = id;
@@ -2662,6 +2674,30 @@ try {
 			report.text
 		);
 		await call('write_page', { path: flagged, content: 'SSN 123-45-6789\n', mode: 'update' });
+		{
+			const rowsOf = (r: { sc: Record<string, unknown> }) =>
+				JSON.stringify((r.sc as { open?: unknown }).open ?? null);
+			callerRole = 'viewer';
+			const reader = await call('view_review', {});
+			callerRole = 'owner';
+			check(
+				'a non-admin gets the open list and no policy block',
+				!reader.isError &&
+					/\d+ open, \d+ due/.test(reader.text) &&
+					reader.sc.policy === undefined &&
+					!reader.text.includes(flagged) &&
+					!rowsOf(reader).includes(flaggedKey),
+				reader.text
+			);
+			const adminView = await call('view_review', {});
+			check(
+				'an admin gets both, and the policy finding only in the policy block',
+				adminView.sc.policy !== undefined &&
+					adminView.text.includes(flagged) &&
+					!rowsOf(adminView).includes(flaggedKey),
+				adminView.text
+			);
+		}
 		const dismissFlagged = {
 			decisions: [{ finding: flaggedKey, action: 'dismiss', why: 'test fixture' }]
 		};
@@ -2677,6 +2713,9 @@ try {
 				!(await call('view_review', {})).text.includes(flagged),
 			report.text
 		);
+		// The open list serves any reader; the policy block is the admin's.
+		const ending = 'If the person asked to see or review what is open, call view_review.';
+		check('validate ends by pointing at view_review', report.text.endsWith(ending), report.text);
 		// The admin section counts open policy findings, never dismissed ones.
 		const openPolicyCount = (text: string): number | null =>
 			/no open findings\. /.test(text)

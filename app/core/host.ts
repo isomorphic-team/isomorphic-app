@@ -20,6 +20,7 @@ import type { DisplayMode } from './types.ts';
 import { bump } from './store.ts';
 import { toast } from './toast.tsx';
 import { isWebHost, webCallTool } from './host-web.ts';
+import { phoneLayout, type PhoneLayout } from './phone-layout.ts';
 // The text block of a result. Lives with the payload parsers; re-exported from this
 // seam because every view that toasts a tool's reply already imports it from here.
 import { firstText } from '../../src/lib/tool-payloads.ts';
@@ -27,7 +28,11 @@ import { firstText } from '../../src/lib/tool-payloads.ts';
 // `tools` declares that the view serves app tools (see serveViewTools). It has to be
 // in the handshake: a host lists a view's tools only when `ui/initialize` said so,
 // and the SDK throws on the handlers without it. No `listChanged`: the list is fixed.
-const app = new App({ name: 'Isomorphic Brain', version: '0.2.0' }, { tools: {} });
+// `availableDisplayModes` is what a host checks before granting fullscreen.
+const app = new App(
+	{ name: 'Isomorphic Brain', version: '0.2.0' },
+	{ tools: {}, availableDisplayModes: ['inline', 'fullscreen', 'pip'] }
+);
 
 // Fixed for the life of the page: the Worker decides which host is serving.
 const web = isWebHost();
@@ -42,8 +47,16 @@ export function isWeb(): boolean {
 // The MCP host starts inline and moves through host-context events.
 let displayMode: DisplayMode = web ? 'fullscreen' : 'inline';
 let availableModes: DisplayMode[] = [];
+// Everything the host has said so far. A context change carries only the fields that moved.
+let hostContext: McpUiHostContext = {};
+
+/** The phone layout, or null on the web host and on desktop. */
+export function currentPhoneLayout(): PhoneLayout | null {
+	return web ? null : phoneLayout(hostContext, displayMode);
+}
 
 function applyHostContext(ctx: McpUiHostContext) {
+	hostContext = { ...hostContext, ...ctx };
 	if (ctx.theme) applyDocumentTheme(ctx.theme);
 	if (ctx.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
 	if (ctx.styles?.css?.fonts) applyHostFonts(ctx.styles.css.fonts);

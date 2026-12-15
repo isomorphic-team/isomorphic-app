@@ -287,7 +287,7 @@ export function plan(input: PlanInput): ImportPlan {
 					path: page.path,
 					kind: 'update',
 					changedFields: merged.changed,
-					content: withFrontmatter({ ...merged.fm, updated: today }, body)
+					content: withFrontmatter({ ...merged.fm, updated: today }, body, { onto: page.content })
 				});
 			}
 			if (!importedSet.has(key)) out.ledgerAfter.imported.push(key); // adopt (e.g. alias added by hand)
@@ -332,7 +332,7 @@ export function plan(input: PlanInput): ImportPlan {
 				path,
 				kind: 'adopt',
 				changedFields: [...(merged?.changed ?? []), SOURCE_KEY_FIELD],
-				content: withFrontmatter(fm, body)
+				content: withFrontmatter(fm, body, { onto: adoptContent })
 			});
 			out.ledgerAfter.imported.push(key);
 			continue;
@@ -513,7 +513,7 @@ export function planDecisions(input: DecisionsInput): DecisionsPlan {
 		for (const k of keys) if (!list.includes(k)) list.push(k);
 		fm[SOURCE_KEYS_FIELD] = list;
 		fm.updated = today;
-		out.writes.push({ path, content: withFrontmatter(fm, body) });
+		out.writes.push({ path, content: withFrontmatter(fm, body, { onto: page.content }) });
 	}
 
 	// An answered question is no longer pending — clear entries for every key

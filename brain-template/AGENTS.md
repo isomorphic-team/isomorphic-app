@@ -92,7 +92,7 @@ order: desc
 
 It lists every page that links here and carries a `check_at`, whatever its `type`, with what was expected and what happened.
 
-**Nested frontmatter is preserved, not interpreted.** The keys the tools understand are flat: a string, or a list of strings. OKF's richer provenance shapes (`sources:` as a list of `resource:`/`title:` mappings, `generated: {by, at}`, `verified:`) are kept **verbatim** — a page carrying them can be edited and saved through the tools without losing a byte. What you cannot do is query them: nested values aren't indexed, so `okf-view` `filter:` and `group-by:` can't see inside them. Write the keys you want to filter on flat, and let the nested provenance ride along.
+**Nested frontmatter is preserved, not interpreted.** The keys the tools understand are flat: a string, or a list of strings. OKF's richer provenance shapes (`sources:` as a list of `resource:`/`title:` mappings, `generated: { by, at }`, `verified:`) are kept **verbatim**, in either YAML layout — a page carrying them can be edited and saved through the tools without losing a byte. What you cannot do is query them: nested values aren't indexed, so `okf-view` `filter:` and `group-by:` can't see inside them. Write the keys you want to filter on flat, and let the nested provenance ride along.
 
 ## Lifecycle
 

@@ -1,5 +1,5 @@
 // Golden test for the app's pure DECISIONS, and the wire contract they read from the
-// Worker. No network, no DOM: it imports app/core/{store,util,nav,menu-placement}.ts
+// Worker. No network, no DOM: it imports app/core/{store,util,nav,menu-placement,phone-layout}.ts
 // directly, which reach only types and pure src/lib code.
 //
 //   - PATH POLICY on `list_pages`. That tool is the app's own navigation channel (a
@@ -16,6 +16,7 @@
 //   - The nav's destinations (app/core/nav.ts): which exist for a deployment, and which
 //     view counts as standing on one.
 //   - Where a floating panel opens (app/core/menu-placement.ts).
+//   - When the phone layout applies, and whether its card is cut off (app/core/phone-layout.ts).
 //   - The write tools' shared path rules (src/lib/write-target.ts).
 //   - Where the back button lands (`recordStep`): what enters the stack, and that the
 //     editor never does.
@@ -62,6 +63,7 @@ import {
 	inRail
 } from '../app/core/nav.ts';
 import { panelPlacement, GAP } from '../app/core/menu-placement.ts';
+import { phoneLayout, cardFold } from '../app/core/phone-layout.ts';
 
 import { checker } from './check.ts';
 
@@ -424,14 +426,12 @@ console.log('\nnav destinations');
 		analytics: true,
 		canManageBrains: true,
 		people: true,
-		brainAdmin: true,
 		brainOpen: true
 	};
 	const bare = {
 		analytics: false,
 		canManageBrains: false,
 		people: true,
-		brainAdmin: false,
 		brainOpen: true
 	};
 	// A single-user deployment: nobody else signs in, so none of the people, sharing
@@ -441,7 +441,6 @@ console.log('\nnav destinations');
 		analytics: true,
 		canManageBrains: true,
 		people: false,
-		brainAdmin: true,
 		brainOpen: true
 	};
 
@@ -458,13 +457,8 @@ console.log('\nnav destinations');
 		isMorePlace('review') && !isMorePlace('activity')
 	);
 	check(
-		'…and only Review is gated by ROLE: the rest are open to anyone who can reach the brain',
-		destinationsIn('brain', bare).join() === 'files,graph,search,activity,sharing'
-	);
-	check(
-		'Review follows the brain role alone, not org admin or the deployment',
-		destinationsIn('brain', { ...bare, brainAdmin: true }).includes('review') &&
-			!destinationsIn('brain', { ...full, brainAdmin: false }).includes('review')
+		'…and Review is offered to every role: it lists what is open, and only its policy block is for admins',
+		destinationsIn('brain', bare).join() === 'files,graph,search,activity,sharing,review'
 	);
 	check(
 		'a stewarded brain the caller cannot open offers Sharing and nothing else',
@@ -584,6 +578,46 @@ console.log('\nmenu placement');
 	check(
 		'…and a trigger above the top edge does too',
 		panelPlacement({ top: -80, bottom: -60 }, 500).maxH >= 0
+	);
+}
+
+console.log('\nphone layout');
+{
+	const phone = { platform: 'mobile' as const };
+	check('desktop and web keep the scrolling card', !phoneLayout({ platform: 'desktop' }, 'inline'));
+	check('…and so does a host that says nothing', !phoneLayout({}, 'inline'));
+	check(
+		'a touchscreen laptop is not a phone',
+		!phoneLayout({ deviceCapabilities: { touch: true, hover: true } }, 'inline') &&
+			!phoneLayout({ platform: 'web', deviceCapabilities: { touch: true, hover: false } }, 'inline')
+	);
+	check(
+		'touch without hover is one when the platform is not named',
+		phoneLayout({ deviceCapabilities: { touch: true, hover: false } }, 'inline')?.inline === true
+	);
+	check('a phone in fullscreen scrolls', phoneLayout(phone, 'fullscreen')?.inline === false);
+
+	const insets = { top: 10, right: 0, bottom: 20, left: 0 };
+	const capped = phoneLayout(
+		{ ...phone, containerDimensions: { maxHeight: 500 }, safeAreaInsets: insets },
+		'inline'
+	)!;
+	check('the card fits the cap with the insets outside it', capped.maxCard === 470);
+	check(
+		'a fullscreen container height is not a cap on the card',
+		phoneLayout({ ...phone, containerDimensions: { height: 800 } }, 'fullscreen')!.maxCard === null
+	);
+
+	const free = phoneLayout(phone, 'inline')!;
+	check('no cap named is no cap', free.maxCard === null);
+	const box = { cardTop: 0, contentBottom: 900, windowH: 640 };
+	check('content past the window is cut', cardFold(free, box).cut);
+	check('content that fits is not', !cardFold(free, { ...box, contentBottom: 640 }).cut);
+	const fold = cardFold(capped, { cardTop: 10, contentBottom: 900, windowH: 500 });
+	check('the fold sits at the card edge, above the inset', fold.cut && fold.bottom === 20);
+	check(
+		'…and at the cap when the window is taller than the card',
+		cardFold(capped, { cardTop: 10, contentBottom: 900, windowH: 700 }).bottom === 220
 	);
 }
 

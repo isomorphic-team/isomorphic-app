@@ -25,9 +25,12 @@ markdown; consumers tolerate missing fields, unknown types and broken links.
 - **`write_page` takes a `type` argument** (a schema slot beats prose the model may not read),
   writes it first in generated frontmatter, and falls back to a `type` in the content's own
   frontmatter.
-- **Nested frontmatter is preserved verbatim** (`FrontmatterBlock` in `wiki.ts`): replayed byte
-  for byte, never interpreted, not indexed, and treated as never-equal by the importer. The
-  flat parser once destroyed provenance (`generated:`, `sources:`) on first save.
+- **A write changes only the frontmatter lines it means to.** A value outside the flat subset
+  (nested, or a one-line `{ by, at }` mapping) is a `FrontmatterBlock` in `wiki.ts`: replayed
+  byte for byte, never interpreted, not indexed, and never-equal to the importer. Every writer
+  passes `withFrontmatter` the page it changes (`onto`) or the content it was given (`from`), and
+  each key whose value did not change keeps its original lines, quoting and comments. A new
+  writer that omits them reformats the page.
 - **One title resolver** (`pageTitle` in `wiki.ts`): `title:` > first body `# H1` > filename,
   or the folder's name for a folder note. Wikilinks resolve by title, so widening this widens
   what `[[Foo]]` finds. Never write a second fallback.
@@ -85,8 +88,8 @@ are in the list, with keys.
   `prediction-due:<path>@<date>`, so a dismissal covers that date and re-dating raises it again. Computed on each `validate` call
   and never queued (the queue is for findings that take work to produce). It reads indexed
   fields, so a brain whose `indexedFields` omits `check_at` (or `due`), or a page whose `check_at` sits
-  past `MAX_FIELD_KEYS_PER_PAGE`, is never raised. The Review screen (`view_review`) shows only
-  policy findings, so this appears in `validate` alone.
+  past `MAX_FIELD_KEYS_PER_PAGE`, is never raised. The Review screen (`view_review`) lists the same open
+  findings and due area as rows.
   **`comingDueLines`** is the same read for a check date after today and within
   `COMING_DUE_DAYS` (7): an unkeyed list opening the `validate` result (earliest first,
   at most `MAX_COMING_DUE_LINES`), not a finding, so there is nothing to

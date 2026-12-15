@@ -34,9 +34,8 @@ too.
   tree and path policy of the brain being left. Every widget call passes `brain` explicitly.
 - **The nav learns what exists from `features` on the `brains` payload** (`analytics`,
   `webBase`, `people`), because a widget cannot list the host's tools. Never offer a destination
-  whose click is refused. Destination lists and scopes: `app/core/nav.ts`. Review is the one brain destination gated by role
-  (`brainAdmin`, admin+ on the brain being shown), and the one placed in More rather than
-  the rail (`overflow`, `inRail`). Without
+  whose click is refused. Destination lists and scopes: `app/core/nav.ts`. Review is the one brain destination placed in More rather than
+  the rail (`overflow`, `inRail`); its policy block is admin-only, the open list is not. Without
   `features.people` (`multiUser` off) the nav hides Sharing, Members, Analytics, Manage brains,
   Share, disconnect, Add brain and Connected accounts (`NavCaps`); `pnpm test:policy` pins
   that, and `pnpm test:scope` pins the matching tool surface.
@@ -58,6 +57,12 @@ too.
   must open with `{}`.
 - **Add-shaped actions are pushed flows** (`app/ui/Flow.tsx`), e.g. `ShareBrainView`,
   `InviteMemberView`.
+- **On a phone the inline card never scrolls** (`phoneLayout` in `app/core/phone-layout.ts`,
+  `pnpm test:policy`, `tests/ui/phone.spec.ts`). Claude's mobile app gives vertical swipes to
+  the conversation and clips the card at its own cap, so the card takes its content's height and
+  a cut-off one offers fullscreen. Don't add a vertically scrolling panel an inline phone view
+  depends on. Preview with `?platform=mobile` on `pnpm app:dev`; the swipe itself needs a real
+  phone.
 - **Iterate with `pnpm app:dev`** (the real `ui://` bytes over the official AppBridge host and
   stubbed fixtures from `dev/`). It exercises the UI, not the write path; for that use
   `pnpm try` (or `pnpm worker:dev` plus a local MCP host such as Inspector at
