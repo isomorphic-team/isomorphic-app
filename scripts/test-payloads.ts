@@ -317,6 +317,18 @@ check(
 		offer: f('offer:graph', 'Try the graph'),
 		openPolicy: 1
 	};
+	const undated = f('undated-commitment:wiki/b.md');
+	const mixed = openListRows({
+		...open,
+		due: { ...open.due, commitments: [...open.due.commitments, undated] }
+	});
+	check(
+		'Review keeps undated commitments open under Needs attention without counting them as due',
+		mixed.due.length === 1 &&
+			mixed.due[0]?.key === open.due.commitments[0]?.key &&
+			mixed.findings.some((row) => row.key === undated.key) &&
+			openListSummary(mixed) === '3 open, 1 due; shown on the Review screen.'
+	);
 	const rows = openListRows(open);
 	check(
 		'openListRows: due, coming, findings, other dates and the offer each get their rows',
