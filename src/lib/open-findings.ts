@@ -115,7 +115,9 @@ export function renderOpenFindings(open: OpenFindings): {
  */
 export function openListRows(open: OpenFindings): OpenListWire {
 	const rows = (fs: Finding[]): OpenRowWire[] =>
-		fs.filter((f) => !isPolicyKey(f.key)).map((f) => ({ key: f.key, headline: f.headline }));
+		fs
+			.filter((f) => !isPolicyKey(f.key))
+			.map((f) => ({ key: f.key, headline: f.headline, sourcePath: f.sourcePath }));
 	const lines = (prefix: string, ls: string[]): OpenRowWire[] =>
 		ls.map((headline, i) => ({ key: `${prefix}:${i}`, headline }));
 	const due = rows(open.due.commitments);

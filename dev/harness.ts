@@ -1018,8 +1018,9 @@ async function handleTool(name: string, args: Record<string, unknown>): Promise<
 					open: {
 						due: [
 							{
-								key: 'prediction-due:wiki/decisions/pricing.md@2026-11-01',
-								headline: 'Pricing review: expected churn below 3%, check date 2026-11-01'
+								key: 'prediction-due:wiki/decisions/0001-mcp-write-tools.md@2026-11-01',
+								sourcePath: 'wiki/decisions/0001-mcp-write-tools.md',
+								headline: 'MCP write tools review, check date 2026-11-01'
 							}
 						],
 						coming: [{ key: 'coming:0', headline: 'Vendor renewal is due 2026-12-01' }],
