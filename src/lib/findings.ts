@@ -20,6 +20,8 @@
 // every dismissal of it, and retitling a page must not either.
 
 export interface Finding {
+	/** Page to open in this brain when the item has a single source. */
+	sourcePath?: string;
 	/** Namespaced and stable: `<kind>:<identity>`. Never derived from the headline. */
 	key: string;
 	/** The line (or lines) shown to a reader. Free to be reworded at any time. */

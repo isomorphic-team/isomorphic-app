@@ -662,6 +662,7 @@ export function predictionDueFindings(
 		const c = openCheck(fieldsByPath.get(p.path));
 		if (!c || c.date > today) continue;
 		out.push({
+			sourcePath: p.path,
 			key: findingKey('prediction-due', `${p.path}@${c.date}`),
 			weight: 3,
 			headline:
@@ -884,6 +885,7 @@ export function undatedCommitmentFindings(
 			return d ? [`${k} ${d}`] : [];
 		});
 		out.push({
+			sourcePath: p.path,
 			key: findingKey('undated-commitment', p.path),
 			weight: 2,
 			headline: `- ${pageLabel(p, fields)}: open (${open.key} ${open.value}), no check date${found.length ? `; ${found.join(', ')}` : ''}. Give it a check date (write_page fields {check_at: YYYY-MM-DD}), record what was decided ({outcome: ...}), or close it in the field the page uses for its state; or dismiss with resolve and a reason.`
