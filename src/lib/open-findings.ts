@@ -119,17 +119,13 @@ export function openListRows(open: OpenFindings): OpenListWire {
 		fs.filter((f) => !isPolicyKey(f.key)).map((f) => ({ key: f.key, headline: f.headline }));
 	const lines = (prefix: string, ls: string[]): OpenRowWire[] =>
 		ls.map((headline, i) => ({ key: `${prefix}:${i}`, headline }));
+	const due = rows(open.due.commitments);
+	const findings = rows(open.findings.list);
 	// validate groups both kinds of commitment together. Only a reached date counts as due.
-	const commitments = rows(open.due.commitments);
-	const due = commitments.filter((row) => isDueKey(row.key));
-	const findings = [
-		...commitments.filter((row) => !isDueKey(row.key)),
-		...rows(open.findings.list)
-	];
 	return {
-		due,
+		due: due.filter((row) => isDueKey(row.key)),
 		coming: lines('coming', open.due.coming),
-		findings,
+		findings: [...due.filter((row) => !isDueKey(row.key)), ...findings],
 		otherDates: lines('other-date', open.otherDates),
 		offer: open.offer ? { key: open.offer.key, headline: open.offer.headline } : null
 	};
