@@ -131,7 +131,10 @@ are in the list, with keys.
   with no check date, or, on a page of another type with no check date or `outcome`, when the
   text the write added matches `hasDeadlinePhrase` (by, before, until or due, then a weekday,
   month, ISO date or "next week"). A newly recorded outcome with an expectation instead
-  prompts comparison. After the write lands, `deferredReview` offers a linked question if
+  prompts comparison. The reply quotes the current pair as data. On a landed write
+  `relatedResults` adds up to three other completed, dated tests sharing an explicit claim.
+  Skip this optional context above 100 candidate pages or if the lookup fails.
+  After the write lands, `deferredReview` offers a linked question if
   the person chooses to revisit a difference later. The agent records it with a separate
   `write_page` on the existing questions page.
 - **`openQuestions`** (`open-questions.ts`) reads the template's `wiki/open-questions.md`.

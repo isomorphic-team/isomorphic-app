@@ -266,6 +266,11 @@ Use `tests: "[[Claim title]]"` on the decision to identify what it tested. The r
 keeps ordinary backlinks visible as “Linked only”. Record the person's interpretation in
 `lesson` on the decision, separate from the observed `outcome`.
 
+When recording a result, `write_page` pairs the expectation with the observation. After
+the save lands, it can also show three other completed tests sharing one of the first
+three explicit claims, including lessons. The agent checks whether the tests are
+comparable before suggesting a pattern. The person decides what the evidence means.
+
 On a claim without its own record view, `read_page` can return up to three dated tests
 in `structuredContent.claimTests`. Recorded results come first, newest check date first
 within each group. Read the source decision for the full text. The page Markdown stays
