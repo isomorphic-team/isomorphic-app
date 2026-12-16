@@ -1,0 +1,140 @@
+// A shard is the replacement unit. Index rows by source position so duplicates
+// never silently overwrite each other. Only (table, key) identifies an occurrence.
+import type { D1Database } from '@cloudflare/workers-types';
+import { readShard, shard, type RecordRow } from './record-shards.ts';
+import { extractLinks } from './wiki.ts';
+import { RECORD_INDEX_TABLES } from './brain-forget.ts';
+
+export function removeShard(db: D1Database, brain: string, path: string) {
+	return RECORD_INDEX_TABLES.map((t) =>
+		db.prepare(`DELETE FROM ${t} WHERE brain_id=?1 AND path=?2`).bind(brain, path)
+	);
+}
+
+// Pack rows in JSON rather than issuing a statement per occurrence or link.
+// Each chunk is a separate binding, but all participate in one atomic batch.
+function chunks(values: unknown[]) {
+	const out: string[] = [];
+	let chunk: string[] = [];
+	let size = 0;
+	for (const value of values) {
+		const json = JSON.stringify(value);
+		if (chunk.length && size + json.length > 128 * 1024) {
+			out.push('[' + chunk.join(',') + ']');
+			chunk = [];
+			size = 0;
+		}
+		chunk.push(json);
+		size += json.length;
+	}
+	if (chunk.length) out.push('[' + chunk.join(',') + ']');
+	return out;
+}
+
+export async function replaceShard(
+	db: D1Database,
+	brain: string,
+	path: string,
+	sha: string,
+	content: string
+) {
+	const { rows, invalid } = readShard(path, content);
+	const statements = removeShard(db, brain, path);
+	const packed = rows.map(({ table, key, date, fields, prose }, i) => [
+		i,
+		table,
+		key,
+		date,
+		fields,
+		prose
+	]);
+	for (const chunk of chunks(packed)) {
+		statements.push(
+			db
+				.prepare(
+					`INSERT INTO brain_records (brain_id,path,ordinal,table_path,record_key,occurred_at,fields,prose)
+SELECT ?1,?2,json_extract(value,'$[0]'),json_extract(value,'$[1]'),json_extract(value,'$[2]'),
+json_extract(value,'$[3]'),json_extract(value,'$[4]'),json_extract(value,'$[5]') FROM json_each(?3)`
+				)
+				.bind(brain, path, chunk)
+		);
+	}
+	const links = rows.flatMap((row, i) =>
+		extractLinks([...Object.values(row.fields), row.prose].join('\n')).map((l) => [
+			i,
+			l.kind,
+			l.target
+		])
+	);
+	for (const chunk of chunks(links)) {
+		statements.push(
+			db
+				.prepare(
+					`INSERT INTO brain_record_links (brain_id,path,ordinal,kind,raw_target,cnt)
+SELECT ?1,?2,json_extract(value,'$[0]'),json_extract(value,'$[1]'),json_extract(value,'$[2]'),count(*)
+FROM json_each(?3) GROUP BY value
+ON CONFLICT (brain_id,path,ordinal,kind,raw_target) DO UPDATE SET cnt=cnt+excluded.cnt`
+				)
+				.bind(brain, path, chunk)
+		);
+	}
+	statements.push(
+		db
+			.prepare(
+				`INSERT INTO brain_record_shards (brain_id,path,period,blob_sha,invalid) VALUES (?1,?2,?3,?4,?5)`
+			)
+			.bind(brain, path, shard.exec(path)![2], sha, invalid)
+	);
+	await db.batch(statements);
+}
+
+// Check identity across all months, but only for keys inside the date window.
+// Rank before loading payloads so one busy source cannot monopolize the preview.
+const eligible = `FROM brain_records r WHERE r.brain_id=?1 AND r.occurred_at BETWEEN ?2 AND ?3`;
+const conflict = `EXISTS (SELECT 1 FROM brain_records other WHERE other.brain_id=r.brain_id
+AND other.table_path=r.table_path AND other.record_key=r.record_key AND other.rowid<>r.rowid)`;
+
+export async function recordWindow(
+	db: D1Database,
+	brain: string,
+	start: string,
+	end: string,
+	limit: number
+) {
+	const [counts, preview] = await db.batch([
+		db
+			.prepare(
+				`SELECT count(*) n, coalesce(sum(${conflict}),0) conflicts,
+(SELECT coalesce(sum(invalid),0) FROM brain_record_shards WHERE brain_id=?1
+AND period BETWEEN substr(?2,1,7) AND substr(?3,1,7)) invalid ${eligible}`
+			)
+			.bind(brain, start, end),
+		db
+			.prepare(
+				`WITH chosen AS (SELECT r.rowid id, r.path, r.occurred_at,
+row_number() OVER (PARTITION BY r.path ORDER BY r.occurred_at DESC,r.ordinal) turn
+${eligible} AND NOT ${conflict} ORDER BY turn,r.occurred_at DESC,r.path LIMIT ?4)
+SELECT r.path,r.table_path,r.record_key,r.occurred_at,r.fields,substr(r.prose,1,320) prose
+FROM chosen c JOIN brain_records r ON r.rowid=c.id ORDER BY c.turn,c.occurred_at DESC,c.path`
+			)
+			.bind(brain, start, end, Math.max(0, Math.min(50, limit)))
+	]);
+	const { n, conflicts, invalid } = counts.results[0] as {
+		n: number;
+		conflicts: number;
+		invalid: number;
+	};
+	const rows: RecordRow[] = preview.results.map((value) => {
+		const r = value as Record<string, string>;
+		return {
+			kind: 'record',
+			path: r.path,
+			table: r.table_path,
+			key: r.record_key,
+			date: r.occurred_at,
+			fields: JSON.parse(r.fields),
+			prose: r.prose
+		};
+	});
+	return { total: n - conflicts, skipped: conflicts + invalid, rows };
+}

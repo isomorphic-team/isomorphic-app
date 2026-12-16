@@ -15,19 +15,27 @@ import type { D1Database, D1PreparedStatement } from '@cloudflare/workers-types'
  * their own database (`INDEX_DB`), where the batches below do not reach: the tools
  * that remove or create a brain reset its index themselves.
  */
-export const BRAIN_INDEX_TABLES = [
+export const LEGACY_INDEX_TABLES = [
 	'brain_index_meta',
 	'brain_pages',
 	'brain_links',
 	'brain_page_fields'
 ] as const;
 
+// Only the dedicated index database has these tables.
+export const RECORD_INDEX_TABLES = [
+	'brain_record_links',
+	'brain_records',
+	'brain_record_shards'
+] as const;
+export const BRAIN_INDEX_TABLES = [...LEGACY_INDEX_TABLES, ...RECORD_INDEX_TABLES] as const;
+
 /**
  * Purged tables with no foreign key to `brains`, so their rows can outlive the
  * brains row. These are the only ones residue can sit in.
  */
 export const BRAIN_UNLINKED_TABLES = [
-	...BRAIN_INDEX_TABLES,
+	...LEGACY_INDEX_TABLES,
 	'review_findings',
 	'policy_detections',
 	'policy_dismissals',
