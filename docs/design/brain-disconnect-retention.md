@@ -91,7 +91,8 @@ was.
   then the brains rows, from one selector. `forgetBrain` passes one id; `ensureStaticTenant`
   passes the brains config no longer names. That function runs once per request, so it checks
   for such a brain first and adds the statements only when one exists.
-- **`resetIndex`** drops `BRAIN_INDEX_TABLES`, the same constant the purge list starts from.
+- **`resetIndex`** clears `BRAIN_INDEX_TABLES` in the index database, including record shards,
+  rows and links. The platform purge retains only the four legacy index table names.
 - **Migration 0025** deletes rows whose `brain_id` matches no `brains` row, in every purged table,
   including rows that 0011 left keyed by `owner/repo`, and indexes `invitations.brain_id`. It
   writes one row per orphaned row.

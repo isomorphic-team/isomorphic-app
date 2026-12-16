@@ -37,7 +37,8 @@ import { pageTitle } from '../src/lib/wiki.ts';
 
 import { checker } from './check.ts';
 import { checkFtsIndex, rebuildFtsIndex, searchIndexFts } from '../src/lib/search-fts-index.ts';
-import { BRAIN_INDEX_TABLES } from '../src/lib/brain-forget.ts';
+import { replaceShard, recordWindow } from '../src/lib/record-index.ts';
+import { BRAIN_INDEX_TABLES, LEGACY_INDEX_TABLES } from '../src/lib/brain-forget.ts';
 import { openFolderAsBrain } from './local-brain.ts';
 import { pastDueLine } from '../src/lib/open-findings.ts';
 import { fakeGithub, type FakePage } from './fake-github.ts';
@@ -935,8 +936,8 @@ console.log('\nContent index — bounded, resumable ensureFresh\n');
 }
 
 // ---------------------------------------------------------- the two schemas agree
-// The index runs in its own database when INDEX_DB is bound and in the platform
-// database otherwise, so both must carry the same four tables. The one intended
+// The platform still holds four legacy tables. Record tables exist only in the
+// dedicated index database. For the shared tables the one intended
 // difference is brain_pages.id, the integer key in the index database.
 {
 	console.log('\nthe index tables match in both databases');
@@ -956,7 +957,7 @@ console.log('\nContent index — bounded, resumable ensureFresh\n');
 			.map((c) => `${c.name} ${c.type} ${c.notnull}`)
 			.sort()
 			.join(', ');
-	for (const table of BRAIN_INDEX_TABLES) {
+	for (const table of LEGACY_INDEX_TABLES) {
 		check(
 			`${table} has the same columns in both`,
 			shape(own, table) !== '' && shape(own, table) === shape(platform, table),
@@ -1254,4 +1255,72 @@ console.log('\nDerived state keyed by brain_id: the 0011 re-key');
 	}
 }
 
+{
+	resetDb();
+	const table = 'wiki/records/contact';
+	const path = table + '/2026-08.md';
+	const row = (key: string, date = '2026-08-05') =>
+		`## ${key}\n\n- occurred_at: ${date}\n- subject: [[Ada]], [[Jay]]\n- gist: Met\n\n`;
+	const week = () => recordWindow(db, brainId, '2026-08-01', '2026-08-07', 2);
+	await replaceShard(
+		db,
+		brainId,
+		path,
+		'a',
+		row('same') + row('two') + row('three') + row('bad', '2026-02-30')
+	);
+	const initial = await week();
+	check(
+		'record window bounds the preview, keeps the total and reports invalid rows',
+		initial.total === 3 && initial.rows.length === 2 && initial.skipped === 1
+	);
+	await replaceShard(db, 'other', path, 'b', row('same'));
+	await replaceShard(db, brainId, table + '/2026-07.md', 'c', row('same', '2026-07-01'));
+	const conflict = await week();
+	check(
+		'a conflicting key outside the week is withheld within its brain and table',
+		conflict.total === 2 && conflict.skipped === 2 && !conflict.rows.some((r) => r.key === 'same')
+	);
+	failBatchStatement = 2;
+	try {
+		await replaceShard(db, brainId, path, 'd', row('replacement'));
+	} catch {
+	} finally {
+		failBatchStatement = null;
+	}
+	check(
+		'interrupted replacement rolls back rows and links',
+		(await week()).total === 2 &&
+			(
+				sqlite
+					.prepare('SELECT COUNT(*) n FROM brain_record_links WHERE brain_id=? AND path=?')
+					.get(brainId, path) as { n: number }
+			).n === 6
+	);
+	await replaceShard(db, brainId, path, 'e', row('replacement'));
+	check(
+		'replacing a shard removes vanished rows and diagnostics',
+		(await week()).total === 1 && (await week()).skipped === 0
+	);
+	await replaceShard(
+		db,
+		brainId,
+		path,
+		'large',
+		Array.from({ length: 2000 }, (_, i) => row('event-' + i)).join('')
+	);
+	const large = await week();
+	check(
+		'thousands of linked rows in one shard use no page slots and return a bounded sample',
+		large.total === 2000 &&
+			large.rows.length === 2 &&
+			(await d1Index(db)(brainId).listPages()).length === 0
+	);
+	await resetIndex(db, brainId);
+	check(
+		'reset removes record state for only this brain',
+		(await week()).total === 0 &&
+			(await recordWindow(db, 'other', '2026-08-01', '2026-08-07', 2)).total === 1
+	);
+}
 done();

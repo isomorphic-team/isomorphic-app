@@ -20,7 +20,7 @@ import {
 	type ResolvedGraph
 } from '../src/lib/brain-index.ts';
 import { githubStore } from '../src/lib/brain-store-github.ts';
-import { localD1 } from '../src/local/d1-sqlite.ts';
+import { localD1, INDEX_MIGRATIONS_DIR } from '../src/local/d1-sqlite.ts';
 import { DEFAULT_BRAIN_CONFIG, type BrainConfig } from '../src/lib/brain-policy.ts';
 import {
 	extractLinks,
@@ -41,7 +41,7 @@ const { check, done } = checker('link checks');
 
 // ---- D1 over node:sqlite (real migrations) + a fake GitHub behind githubStore ----
 
-let { db } = localD1();
+let { db } = localD1(':memory:', INDEX_MIGRATIONS_DIR);
 const gh = fakeGithub();
 const store = githubStore(gh.octokit);
 const repo = { owner: 'example-org', repo: 'brain' };
@@ -49,7 +49,7 @@ const brainId = 'example-org/brain';
 const config: BrainConfig = { ...DEFAULT_BRAIN_CONFIG };
 
 async function indexAndResolve(pages: FakePage[]): Promise<ResolvedGraph> {
-	({ db } = localD1());
+	({ db } = localD1(':memory:', INDEX_MIGRATIONS_DIR));
 	gh.pages = pages;
 	gh.head = `commit-${pages.length}`;
 	await ensureFresh(db, store, repo, brainId, config);
