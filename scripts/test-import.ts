@@ -11,7 +11,8 @@ import {
 	type ImportLedger,
 	type ImportRecord
 } from '../src/lib/brain-import.ts';
-import { parseFrontmatter } from '../src/lib/wiki.ts';
+import { parseTable, validateRecord } from '../src/lib/record-schema.ts';
+import { buildWikilinkIndex, parseFrontmatter } from '../src/lib/wiki.ts';
 
 import { checker } from './check.ts';
 
@@ -397,6 +398,52 @@ function run() {
 	}
 	check('corrupt ledger throws (never guess — guessing resurrects deletions)', threw);
 
+	const declaration = [
+		'---',
+		'type: Record Table',
+		'---',
+		'# Schema',
+		'```okf-table',
+		'key: id (string) source key',
+		'field: occurred_at (date, required)',
+		'field: outcome (enum: yes|no, required)',
+		'link: subject (page[], under: people/, required) participants',
+		'field: gist (text)',
+		'```'
+	].join('\n');
+	const schema = parseTable(declaration);
+	check('parse the declared field and link vocabulary', !schema.error);
+	check(
+		'duplicate columns and malformed types fail closed',
+		!!parseTable(declaration.replace('gist', 'outcome')).error &&
+			!!parseTable(declaration.replace('text', 'mystery')).error
+	);
+	const names = buildWikilinkIndex([
+		{ title: 'Ada', path: 'wiki/people/ada.md' },
+		{ title: 'Jay', path: 'wiki/people/jay.md' },
+		{ title: 'Elsewhere', path: 'wiki/teams/elsewhere.md' }
+	]);
+	const valid = { occurred_at: '2026-02-28', outcome: 'yes', subject: ['[[Ada]]', '[[Jay]]'] };
+	const errors = (data: Record<string, string | string[]>) =>
+		validateRecord(schema, data, names, 'wiki/records/calls.md');
+	check('validate multiple subjects against the declared folder', !errors(valid).length);
+	for (const [field, value] of Object.entries({
+		occurred_at: '2026-02-29',
+		outcome: 'maybe',
+		subject: ['[[Elsewhere]]'],
+		unknown: 'field',
+		gist: 'line\n## injected'
+	})) {
+		check(
+			'reject invalid ' + field,
+			errors({ ...valid, [field]: value }).some((e) => e.includes(field))
+		);
+	}
+	check(
+		'require the subject and reject unresolved links',
+		errors({ ...valid, subject: [] }).length > 0 &&
+			errors({ ...valid, subject: '[[Missing]]' }).length > 0
+	);
 	done();
 }
 

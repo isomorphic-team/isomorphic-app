@@ -15,15 +15,19 @@ export interface RecordRow {
 }
 
 export const shard = /^((?:.*\/)?records\/[^/]+)\/(\d{4}-\d{2})\.md$/;
-export function declared(markdown: string) {
+export function tableFences(markdown: string): string[] {
 	const { frontmatter, body } = parseFrontmatter(markdown);
-	if (frontmatter?.type !== 'Record Table') return false;
+	if (frontmatter?.type !== 'Record Table') return [];
+	const fences: string[] = [];
 	let schema = false;
 	for (const token of Lexer.lex(body)) {
 		if (token.type === 'heading') schema = token.depth === 1 && token.text === 'Schema';
-		if (schema && token.type === 'code' && token.lang === 'okf-table') return true;
+		if (schema && token.type === 'code' && token.lang === 'okf-table') fences.push(token.text);
 	}
-	return false;
+	return fences;
+}
+export function declared(markdown: string) {
+	return tableFences(markdown).length > 0;
 }
 
 // Parse top-level blocks so headings in code samples never become records.

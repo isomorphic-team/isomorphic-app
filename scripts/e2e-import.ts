@@ -334,6 +334,49 @@ try {
 	check('dry run plans a create', !r.isError && (r.sc.created as unknown[])?.length === 1, r.text);
 	check('dry run writes nothing', (await headSha()) === shaDry);
 
+	const table = 'wiki/records/calls.md';
+	await humanWrite(
+		table,
+		[
+			'---',
+			'type: Record Table',
+			'---',
+			'# Schema',
+			'```okf-table',
+			'key: id (string)',
+			'field: occurred_at (date, required)',
+			'field: gist (text, required)',
+			'link: subject (page[], under: orgs/)',
+			'```'
+		].join('\n'),
+		'Declare calls'
+	);
+	const previewHead = await headSha();
+	const input = {
+		table,
+		source: 'calendar',
+		records: [{ key: 'first', fields: { occurred_at: '2026-04-01', gist: 'Pilot finished' } }]
+	};
+	const preview = await call('sync_records', input);
+	check(
+		'table mode previews without creating a page or saving a row',
+		!preview.isError &&
+			preview.text.includes('Pilot finished') &&
+			preview.text.includes('No changes') &&
+			(await headSha()) === previewHead,
+		preview.text
+	);
+	const bad = await call('sync_records', {
+		...input,
+		records: [{ key: 'bad', fields: { occurred_at: '2026-02-30', subject: '[[Missing]]' } }]
+	});
+	check(
+		'schema errors identify the row and fields together',
+		bad.isError &&
+			['bad', 'occurred_at', 'gist', 'subject'].every((v) => bad.text.includes(v)) &&
+			(await headSha()) === previewHead,
+		bad.text
+	);
 	// Inside the try on purpose: `done()` sets process.exitCode rather than exiting,
 	// so the finally below still deletes the scratch brain.
 	done();
