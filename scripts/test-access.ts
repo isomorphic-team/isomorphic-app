@@ -1831,19 +1831,30 @@ console.log('\nforgetting a brain: what disconnect deletes, and what it keeps');
 	);
 
 	// The migration that deletes what earlier disconnects left behind.
-	seedResidue('b-older');
+	// Only tables in the pre-0025 schema could have residue at the time.
+	const pre = new DatabaseSync(':memory:');
+	replayMigrations(pre, { to: '0025' });
+	const then = new Set(
+		pre
+			.prepare("SELECT name FROM sqlite_master WHERE type='table'")
+			.all()
+			.map((row) => row.name)
+	);
+	pre.close();
+	const unlinkedThen = BRAIN_UNLINKED_TABLES.filter((t) => then.has(t));
+	unlinkedThen.forEach((t) => seed(t, 'b-older'));
 	const sweep = readFileSync(
 		new URL('../migrations/0025_purge_orphaned_brain_rows.sql', import.meta.url),
 		'utf8'
 	);
 	check(
-		'0025 covers every purged table',
-		BRAIN_PURGED_TABLES.every((t) => sweep.includes(`DELETE FROM ${t}`))
+		'0025 covers every purged table present at the time',
+		BRAIN_PURGED_TABLES.filter((t) => then.has(t)).every((t) => sweep.includes(`DELETE FROM ${t}`))
 	);
 	f.exec(sweep);
 	check(
 		'0025 deletes orphaned rows',
-		BRAIN_UNLINKED_TABLES.every((t) => count(t, 'b-older') === 0)
+		unlinkedThen.every((t) => count(t, 'b-older') === 0)
 	);
 	check('...and leaves live brains alone', liveIntact());
 }

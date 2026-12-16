@@ -498,7 +498,11 @@ each new item to the person. Save appends to the dated month, Skip leaves the it
 eligible next time, and Not a record or Exclude suppress it. Cancellation and incomplete
 forms save nothing. A changed write base requires fresh review. A client without forms
 gets a preview only. The server trusts the client to present the choices.
-The brain stores no pending queue. Suppression cannot erase client conversation history.
+An explicit `stage: true` stores validated proposals outside the brain for up to
+30 days. The private [harvest queue](../harvesting.md) is scoped to the actor and
+brain. Resume through `validate` with `focus: "pending"` and `sync_records` with
+`pending_batch`. Recheck the current schema, links and prior admissions at review.
+Suppression cannot erase client conversation history.
 
 **Phase 1: Records layer, read-only.** Items 1 to 7 and 11. Rows land by hand or by script;
 views work. Proves storage, indexing, and query design without depending on capture adoption.
