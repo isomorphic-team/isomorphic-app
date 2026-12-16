@@ -87,7 +87,6 @@ import {
 import { AGAINST_ALL, type ComparedBrain } from '../src/lib/review-checks.ts';
 import { ORG_PASS_EVERY_MS, ORG_PASS_NOW_STANDS_MS } from '../src/lib/org-pass.ts';
 import { orgPassNowText, runOrgChecksNow, runOrgPass } from '../ee/review/org-pass.ts';
-import { resetIndex } from '../src/lib/brain-index.ts';
 import { continuePass, readPass, savePass, savePassStatement } from '../src/lib/brain-pass.ts';
 import { SNAPSHOT_BEGIN, SNAPSHOT_END } from '../src/lib/view-directives.ts';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -926,7 +925,7 @@ console.log('\nconsolidation: a pass over an indexed brain (7)');
 			prompts.length > 0 && prompts.every((p) => p.includes('<known_facts>\npod size'))
 		);
 
-		await resetIndex(db, brain.brainId);
+		await target.index.reset();
 		const fresh = await advanceConsolidation(
 			{ ...target, newRunId: () => 'run-4', fresh: true },
 			NOW
