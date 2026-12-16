@@ -175,8 +175,8 @@ Where the vision takes it:
 
 Open seams:
 
-- Records are designed and not built, so a dated event is written as a page today, or not at
-  all.
+- Weekly review can read monthly records. Capture, admission and a dedicated row index
+  remain open.
 - Nothing tells the agent which brain owns a fact, so it writes in whichever brain is active.
 
 ## 2. Answer from what we know
@@ -315,6 +315,19 @@ Open seams:
   clear them.
 - Commitments spoken in meetings are not recorded unless a person asks, because nothing senses
   them.
+
+### Weekly review
+
+Ask “What happened this week that we should remember?” The agent calls `validate` with
+`focus: "week"` in one brain. The seven calendar days end today in UTC or on a supplied
+`weekEnding` date. Existing notes in a `meetings/` folder with a date at the start of
+the filename supply candidates from lists under Decisions, Action items and Next steps.
+The report skips checked items and transcript folders. Declared monthly records use
+`occurred_at`. Read the source to verify the details and ask before capturing anything.
+
+This read-only preview uses the existing content index. It shows at most 20 excerpts
+across sources. Above 50 files or 128 KiB per file it reports incomplete coverage.
+The focused review reads no outside sources and records no approvals or declines.
 
 ## 5. Decide what matters now
 

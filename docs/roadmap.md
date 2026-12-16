@@ -567,6 +567,10 @@ under `records/<table>/`, indexed into D1 as a derived cache exactly the way pag
 backlinks, `validate`, the graph view, and `move_page`'s inbound repointing all cover
 records with no new machinery.
 
+The first read-only slice is available through `validate` with `focus: "week"`. It
+selects monthly files from the existing content index. A row has a table and a key,
+separate from page identity. The dedicated record index and write path remain open.
+
 Four capabilities: the tables themselves; aggregation in `okf-view` (`kind: records`,
 group-by a link column, and date-window predicates, which is the one genuinely new
 expression the engine needs); a propose-and-admit ledger so an agent can draft rows from an

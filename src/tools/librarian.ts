@@ -61,6 +61,7 @@ import {
 	type OpenIndex
 } from '../lib/brain-index.ts';
 import { isMediaPath, mediaTypeOf } from '../lib/media.ts';
+import { weeklyReview } from '../lib/weekly-review.ts';
 import { relatedResults } from '../lib/claim-record.ts';
 import { tryRenderViews, type ViewDeps } from '../lib/views.ts';
 import { isToolPagePath, planCustomTools } from '../lib/custom-tools.ts';
@@ -1402,18 +1403,22 @@ export function registerLibrarianTools(
 		{
 			...toolAnnotations('Check the brain for problems', 'read'),
 			description:
-				'`validate` checks a brain and reports what needs attention. For “what is due?” use focus "due". For “what questions remain?” use focus "questions" to read wiki/open-questions.md with linked decision results. Omit focus for the full report. Answer a question on that page by checking its box or striking it through and linking the answer. These bullets have no resolve key. Two kinds of result, deliberately separate. DEFECTS: broken links — markdown links to missing pages and [[wikilinks]] that match no page. Those have one right answer and cannot be silenced. FINDINGS: everything advisory, each carrying a `[key]` — pending import decisions, Open Knowledge Format structure notes (concepts written as sections inside a folder note instead of getting their own page, pages missing a `type:`, names two pages both answer to), consolidation tensions (a page nothing links to, a folder note that lists none of its pages, two pages telling the same story), pages past their `stale_after` date (the text needs checking again, which does not mean it is wrong), links that still point at a deprecated page whose `superseded_by` names its replacement, commitments whose check date has passed with no `outcome` recorded, and Decision or Commitment pages that are still open by their own `status` or `state` with no check date. To say how long a listed page has been quiet, call view_activity with its path. The check date is `check_at`, or a dated `due` when there is no `check_at`; a condition in a follow-up key is not a date and is not tracked; ask the person for a date and set `check_at` if they want it tracked. The result starts with a block of what is due or coming due within the next week, or a line saying nothing is; the overdue and undated commitment findings are listed there, with their keys, not in the findings list. After that block, for editors and above, there may be one line offering a feature the brain does not use; it carries a `[feature-offer:...]` key and is dismissed with `resolve` like a finding. A second block lists dates in other deadline-named fields (a key ending in `_due`, `-due`, `_due_date` or `-due-date`, such as a next-step date), nearest first and at most forty lines. Its header says how to move or remove a date and to ask the person first. They are not findings and have no outcome. A date under any other field name is not read: say so when answering what is due. Nothing advisory blocks a save, and any finding can be answered or permanently silenced with `resolve` using its key, so a deliberate choice stops being re-reported. For brain admins it also lists sensitive data found in writes (pages and kinds, never the values). Run after big changes or restructures, when asked to tidy a brain up, or when asked what is due or overdue.',
+				'`validate` checks a brain and reports what needs attention. For a weekly review of monthly records and dated meeting notes use focus "week". For “what is due?” use focus "due". For “what questions remain?” use focus "questions" to read wiki/open-questions.md with linked decision results. Omit focus for the full report. Answer a question on that page by checking its box or striking it through and linking the answer. These bullets have no resolve key. Two kinds of result, deliberately separate. DEFECTS: broken links — markdown links to missing pages and [[wikilinks]] that match no page. Those have one right answer and cannot be silenced. FINDINGS: everything advisory, each carrying a `[key]` — pending import decisions, Open Knowledge Format structure notes (concepts written as sections inside a folder note instead of getting their own page, pages missing a `type:`, names two pages both answer to), consolidation tensions (a page nothing links to, a folder note that lists none of its pages, two pages telling the same story), pages past their `stale_after` date (the text needs checking again, which does not mean it is wrong), links that still point at a deprecated page whose `superseded_by` names its replacement, commitments whose check date has passed with no `outcome` recorded, and Decision or Commitment pages that are still open by their own `status` or `state` with no check date. To say how long a listed page has been quiet, call view_activity with its path. The check date is `check_at`, or a dated `due` when there is no `check_at`; a condition in a follow-up key is not a date and is not tracked; ask the person for a date and set `check_at` if they want it tracked. The result starts with a block of what is due or coming due within the next week, or a line saying nothing is; the overdue and undated commitment findings are listed there, with their keys, not in the findings list. After that block, for editors and above, there may be one line offering a feature the brain does not use; it carries a `[feature-offer:...]` key and is dismissed with `resolve` like a finding. A second block lists dates in other deadline-named fields (a key ending in `_due`, `-due`, `_due_date` or `-due-date`, such as a next-step date), nearest first and at most forty lines. Its header says how to move or remove a date and to ask the person first. They are not findings and have no outcome. A date under any other field name is not read: say so when answering what is due. Nothing advisory blocks a save, and any finding can be answered or permanently silenced with `resolve` using its key, so a deliberate choice stops being re-reported. For brain admins it also lists sensitive data found in writes (pages and kinds, never the values). Run after big changes or restructures, when asked to tidy a brain up, or when asked what is due or overdue.',
 			inputSchema: z.object({
 				brain: brainArg,
 				focus: z
-					.enum(['due', 'questions'])
+					.enum(['due', 'questions', 'week'])
 					.optional()
 					.describe(
-						'Use due for commitments, upcoming dates and missing check dates. Use questions for unanswered bullets only. Omit for a full check including broken links and maintenance.'
-					)
+						'Use week for seven days of records and meeting candidates. Use due for commitments, upcoming dates and missing check dates. Use questions for unanswered bullets only. Omit for a full check including broken links and maintenance.'
+					),
+				weekEnding: z.iso
+					.date()
+					.optional()
+					.describe('Inclusive YYYY-MM-DD for focus week. Defaults to today UTC.')
 			})
 		},
-		async ({ brain, focus }) => {
+		async ({ brain, focus, weekEnding }) => {
 			const {
 				store,
 				locator,
@@ -1448,6 +1453,10 @@ export function registerLibrarianTools(
 				);
 			}
 			const { truncated } = await index.ensureFresh(store, locator, config);
+			if (focus === 'week')
+				return ok(
+					(await weeklyReview(index, weekEnding ?? todayIso())) + truncationNote(truncated)
+				);
 			if (focus === 'due')
 				return ok(
 					(await focusedDue({ store, locator, config, index })) + truncationNote(truncated)

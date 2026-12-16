@@ -2705,6 +2705,49 @@ try {
 		);
 
 		{
+			const table = 'wiki/records/calls';
+			const meeting = 'wiki/meetings/2026-02-28-review.md';
+			for (const [path, content] of [
+				[
+					table + '.md',
+					'---\ntype: Record Table\n---\n# Schema\n```okf-table\nfield: occurred_at (date, required)\n```'
+				],
+				[
+					table + '/2026-03.md',
+					'## calendar:9\n\n- occurred_at: 2026-03-01\n- gist: Ran the pilot\n- outcome: Accepted'
+				],
+				[
+					meeting,
+					'## Decisions\n- Extend the pilot\n\n## Next steps\n- [ ] Confirm renewal\n- [x] Already resolved'
+				]
+			]) {
+				const saved = await call('write_page', { path, content });
+				check('seed weekly source ' + path, !saved.isError, saved.text);
+			}
+			callerRole = 'viewer';
+			const beforeWeek = await headSha();
+			const weekly = await call('validate', { focus: 'week', weekEnding: '2026-03-03' });
+			const again = await call('validate', { focus: 'week', weekEnding: '2026-03-03' });
+			check(
+				'weekly review is read-only, repeatable and distinguishes records from meeting candidates',
+				!weekly.isError &&
+					[
+						meeting,
+						'calendar:9',
+						'Ran the pilot',
+						'Accepted',
+						'Extend the pilot',
+						'Confirm renewal',
+						'candidates'
+					].every((t) => weekly.text.includes(t)) &&
+					!weekly.text.includes('Already resolved') &&
+					weekly.text === again.text &&
+					beforeWeek === (await headSha()),
+				weekly.text
+			);
+			callerRole = 'owner';
+		}
+		{
 			const path = 'wiki/open-questions.md';
 			const question = 'Which decision sets the renewal date?';
 			const saved = await call('write_page', {
