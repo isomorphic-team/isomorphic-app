@@ -245,6 +245,17 @@ test.describe('the ⋯', () => {
 		await expect(app.getByRole('button', { name: 'Answer', exact: true })).toBeEnabled();
 	});
 
+	test('Review shows a linked result after the save and opens its decision', async ({ page }) => {
+		const app = await openApp(page, 'review-evidence');
+		await app.getByRole('button', { name: 'Record outcome' }).click();
+		await app.getByRole('textbox', { name: 'Record outcome' }).fill('Manual edits increased');
+		await app.getByRole('button', { name: 'Save outcome' }).click();
+		await expect(app.getByText('Outcome: Manual edits increased')).toBeVisible();
+		await app.getByRole('button', { name: 'Open decision' }).click();
+		await expectView(app, 'page');
+		await expect(app.locator('main')).toContainText('0001 — MCP write tools');
+	});
+
 	test('Review states its coverage and walks the baseline scan to the end', async ({ page }) => {
 		const app = await openApp(page, 'review');
 		await expect(app.getByText('has not been scanned')).toBeVisible();
