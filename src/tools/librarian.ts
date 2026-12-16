@@ -1065,7 +1065,7 @@ export function registerLibrarianTools(
 					.string()
 					.optional()
 					.describe(
-						'Blob sha from edit_page, passed by the in-client editor as a concurrency guard. Omit for conversational edits.'
+						'Version from read_page or edit_page. Pass it when revising a claim so a concurrent edit stops the save. Optional for ordinary edits.'
 					)
 			})
 		},

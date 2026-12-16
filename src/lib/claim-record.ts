@@ -91,3 +91,8 @@ export async function relatedResults(
 			.map((row) => ({ ...row, claims: shared.get(row.path) })) ?? []
 	);
 }
+
+// The person decides whether a claim changes. The same workflow applies at
+// outcome time and when returning to a deferred question.
+export const REVISION_NOTE =
+	'Only after explicit approval to revise, read_page the decision and the claim it tests. Use one write_page on the claim with its current sha, edits for the agreed change and append for a dated note preserving the previous wording, the person’s reason and links to the supporting decisions. Use claimTests citations or the record’s links. If the page changed, reread and review the difference first.';

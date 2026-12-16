@@ -81,6 +81,8 @@ Links: `[[Other Page]]` wikilinks (matched against a page's path, filename, or t
 
 When a decision tests a specific claim, set `tests: "[[Claim title]]"` on the decision. Ordinary links only provide context. Keep the observed `outcome` separate from the person's interpretation. When asked, record their conclusion and rationale as `lesson` on the decision. A surprising result alone does not authorize a change to the claim.
 
+When the person approves revising a claim, read the decision and the claim again. Save the agreed wording and a dated note together on the claim with one `write_page` call using its latest `sha`, `edits` and `append`. Preserve the previous wording, why the person changed their mind and links to the evidence. If the page changed, review the difference before retrying. Answering a question alone leaves the claim unchanged.
+
 To show the record on the claim page, add this view there:
 
 ```okf-view

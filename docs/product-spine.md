@@ -276,6 +276,12 @@ in `structuredContent.claimTests`. Recorded results come first, newest check dat
 within each group. Read the source decision for the full text. The page Markdown stays
 editable. An absent summary is inconclusive because the index may be unavailable or stale.
 
+After the person agrees to change a claim, use the version from `read_page` in one
+`write_page` call. Edit the claim and append a dated note with its previous wording,
+the reason for the change and supporting links. Completed tests in the structured
+summary include a Markdown citation relative to that claim. A stale version stops
+both parts of the edit. Closing a question alone never changes a claim.
+
 Where the vision takes it:
 
 - **Level 2:** commitments are part of the organization view, across every brain, by the page

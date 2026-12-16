@@ -136,12 +136,16 @@ export function planPageWrite(
 			error: `A page already exists at ${target}. Use mode "update" or "upsert" to change it, or pick a different path.`,
 			reason: 'conflict'
 		};
-	// The in-client editor passes the version it opened as `sha`; conversational callers pass none.
+	// Editors and evidence-backed revisions pass the version they read.
 	if (args.sha !== undefined && existing.version !== args.sha)
 		return {
 			ok: false,
 			error:
-				'This page changed since you opened it (someone else saved first). Reopen the editor to get the latest version (your unsaved text stays in the editor until you leave).',
+				args.append && args.edits?.length
+					? 'This page changed since you opened it. No edits were saved. Use read_page and review the changes before retrying with the new sha.'
+					: patching || args.fields
+						? 'This page changed since you opened it. Nothing was saved. Reopen the page and review the changes before saving.'
+						: 'This page changed since you opened it (someone else saved first). Reopen the editor to get the latest version (your unsaved text stays in the editor until you leave).',
 			reason: 'conflict'
 		};
 	if (

@@ -3,7 +3,7 @@
 import { Lexer, type Tokens } from 'marked';
 import type { QuestionEdit } from './review-edits.ts';
 import type { PageFields } from './brain-index.ts';
-import { excerpt } from './claim-record.ts';
+import { excerpt, REVISION_NOTE } from './claim-record.ts';
 import { parseFrontmatter, resolveRelative, relativeHref } from './wiki.ts';
 
 export const QUESTIONS_PATH = 'wiki/open-questions.md';
@@ -117,6 +117,7 @@ export function questionBlock(questions?: OpenQuestions): string {
 				return '- ' + text + (result ? '\n  Linked decision ' + JSON.stringify(result) : '');
 			})
 			.join('\n') +
-		more
+		more +
+		(questions.evidence?.some(Boolean) ? `\n\n${REVISION_NOTE}` : '')
 	);
 }

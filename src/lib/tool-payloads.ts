@@ -236,6 +236,7 @@ export interface ReadPageWire {
 		recent: {
 			path: string;
 			checkDate: string;
+			citation?: string;
 			expected?: string;
 			outcome: string | null;
 			lesson?: string;
