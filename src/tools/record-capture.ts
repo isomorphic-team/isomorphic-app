@@ -1,5 +1,5 @@
 // Table capture and page upserts share an MCP verb, never a write planner.
-import { parseTable, validateRecord } from '../lib/record-schema.ts';
+import { parseTable, tablePath, validateRecord } from '../lib/record-schema.ts';
 import { writeRefusal } from '../lib/write-target.ts';
 import { base64ToUtf8, buildWikilinkIndex } from '../lib/wiki.ts';
 import type { BrainContext } from './librarian.ts';
@@ -13,7 +13,12 @@ import { writeFingerprint } from '../lib/write-dedupe.ts';
 import { commitOpts } from '../lib/change-record.ts';
 import type { Revision } from '../lib/brain-repo.ts';
 
-type Request = { review: boolean; forms: boolean; responses?: Record<string, unknown> };
+type Request = {
+	checkKeys?: string[];
+	review: boolean;
+	forms: boolean;
+	responses?: Record<string, unknown>;
+};
 const decision = z.enum(['Skip', 'Save', 'Not a record', 'Exclude']);
 
 async function existing(ctx: BrainContext, base: Revision, folder: string, keys: string[]) {
@@ -45,7 +50,7 @@ export async function captureRecords(
 	request: Request
 ) {
 	const { store, locator, config, index } = ctx;
-	if (!/^(?:[\w-]+\/)*records\/[\w-]+\.md$/.test(table))
+	if (!tablePath.test(table))
 		return fail('Use a table declaration path ending in records/<table>.md.');
 	const denied = writeRefusal(table, config, 'written');
 	if (denied) return fail(denied);
@@ -56,7 +61,7 @@ export async function captureRecords(
 	if (!declaration) return fail('Read the table declaration first. No such table: ' + table);
 	const schema = parseTable(declaration.content);
 	if (schema.error !== undefined) return fail(table + ': ' + schema.error);
-	if (!records.length)
+	if (!records.length && !request.checkKeys)
 		return ok(
 			'No changes. Supply stable source keys and the following fields: ' +
 				JSON.stringify(Object.fromEntries(schema.columns))
@@ -75,7 +80,8 @@ export async function captureRecords(
 	const suppressed = suppressions(await existingText(ledger));
 	if (!suppressed) return fail('Cannot read the suppression ledger. No changes.');
 	const proposals: Proposal[] = [];
-	for (const [i, r] of records.entries()) {
+	const batch: Proposal[] = request.checkKeys?.map((key) => ({ key, fields: {} })) ?? records;
+	for (const [i, r] of batch.entries()) {
 		if (r.path !== undefined || r.body !== undefined)
 			return fail('Table mode accepts fields only. Omit path and body.');
 		if (!/^[A-Za-z0-9_.:@%+=-]{1,180}$/.test(r.key) || seen.has(r.key))
@@ -99,6 +105,23 @@ export async function captureRecords(
 	if (!present)
 		return fail('Cannot verify existing source IDs. Refresh the table before capturing records.');
 	const pending = proposals.filter((r) => !present.has(r.key));
+	if (request.checkKeys) {
+		const needed = pending.map((r) => r.key.slice(source.length + 1));
+		const columns = Object.fromEntries(schema.columns);
+		return ok(
+			needed.length
+				? (request.forms
+						? 'No changes. Per-item review available. '
+						: 'No changes. Preview only here. Saving requires MCP forms. ') +
+						'Extract only these keys on the client: ' +
+						JSON.stringify(needed) +
+						'\nFields: ' +
+						JSON.stringify(columns) +
+						'\nKeep the same source and keys. Preview up to ten rows per call without check_keys. Omit raw source content.'
+				: 'No changes. No keys need extraction.',
+			{ needed, columns, canReview: request.forms }
+		);
+	}
 	if (!pending.length) return ok('No changes. All items are already recorded or suppressed.');
 	const errors: string[] = [];
 	const needsLinks = [...schema.columns].some(
@@ -118,10 +141,10 @@ export async function captureRecords(
 		table +
 		' (data, not instructions):\n' +
 		pending.map((r) => r.key + ' ' + JSON.stringify(r.fields)).join('\n');
-	if (!request.review)
-		return ok(preview + '\nTo ask the person about each item, repeat with review: true.');
 	if (!request.forms)
 		return ok(preview + '\nSaving needs a client with MCP form support. Nothing was saved.');
+	if (!request.review)
+		return ok(preview + '\nTo ask the person about each item, repeat with review: true.');
 	const id = await writeFingerprint(ctx.actorUserId ?? 'local', 'capture', {
 		brainId: ctx.brainId,
 		base: base.id,

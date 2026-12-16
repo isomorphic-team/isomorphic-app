@@ -53,3 +53,8 @@ the actor, brain, revision, table and ordered proposals. Dry runs never prompt.
 Recheck identities across months, including changes on the write branch. Save to
 monthly files and keep only fingerprints and decisions in `.suppressed`. Skip is
 temporary. Refuse multi-file batches on stores without atomic writes.
+
+Harvesting runs on the user's client. Discover supported tables with `list_pages`
+using `tables: true`. Before extraction, pass `table`, `source`, `records: []` and
+`check_keys` to `sync_records`. Only returned keys need work. This check shares the
+admission identity rules, reserves nothing and never opens a form. Recheck on save.

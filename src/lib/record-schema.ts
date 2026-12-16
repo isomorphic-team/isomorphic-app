@@ -3,6 +3,8 @@ import { tableFences } from './record-shards.ts';
 import { datePart } from './view-directives.ts';
 import { resolveWikilink, type WikilinkIndex } from './wiki.ts';
 
+export const tablePath = /^(?:[\w-]+\/)*records\/[\w-]+\.md$/;
+
 type Column = { type: string; required: boolean; choices?: string[]; under?: string };
 type Schema =
 	{ columns: Map<string, Column>; error?: undefined } | { error: string; columns?: undefined };
