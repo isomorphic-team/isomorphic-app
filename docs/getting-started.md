@@ -150,6 +150,7 @@ organization, which is a different question.
 
 ## Where to go next
 
+- [Harvest from your AI client](harvesting.md) for recurring updates from meetings, documents, email and chat.
 - [`self-hosting.md`](self-hosting.md) to run your own server.
 - [`../brain-template/AGENTS.md`](../brain-template/AGENTS.md) for the page conventions
   agents follow when writing your brain.

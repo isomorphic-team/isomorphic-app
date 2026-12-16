@@ -1112,6 +1112,8 @@ export interface BrainIndex {
 	/** Drop every row, so the next read rebuilds from the store. */
 	reset(): Promise<void>;
 	hasPages(): Promise<boolean>;
+	// Indexed pages only. Includes undeclared files to avoid adopting an existing folder.
+	recordPaths(): Promise<string[]>;
 	recordIdentities(table: string, keys: string[]): ReturnType<typeof recordIdentities>;
 	recordWindow(start: string, end: string, limit: number): ReturnType<typeof recordWindow>;
 	listPages(): Promise<{ path: string; title: string }[]>;
@@ -1168,6 +1170,15 @@ export const d1Index =
 			writeThroughIndex(db, brainId, config, baseSha, landedSha, writes, deletes, versions),
 		reset: () => resetIndex(db, brainId),
 		hasPages: () => hasIndexedPages(db, brainId),
+		recordPaths: async () => {
+			const found = await db
+				.prepare(
+					"SELECT path FROM brain_pages WHERE brain_id=?1 AND '/' || path GLOB '*/records/*.md' ORDER BY path"
+				)
+				.bind(brainId)
+				.all<{ path: string }>();
+			return found.results.map((row) => row.path);
+		},
 		recordIdentities: (table, keys) => recordIdentities(db, brainId, table, keys),
 		recordWindow: (start, end, limit) => recordWindow(db, brainId, start, end, limit),
 		listPages: () => listIndexedPages(db, brainId),

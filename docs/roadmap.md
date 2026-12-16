@@ -571,7 +571,9 @@ The first read-only slice is available through `validate` with `focus: "week"`. 
 queries a dedicated date index. A row has a table and a key, separate from page
 identity. The declaration stays a page while monthly files have their own refresh
 budget. The same `sync_records` tool can preview schema-checked table rows and request
-per-item approval through MCP forms. Gathering candidates automatically remains open.
+per-item approval through MCP forms. [Client-led harvesting](harvesting.md) checks source
+IDs before extraction and offers a starter table when there is a single clear
+destination. The client owns connector access, scheduling and extraction.
 
 Four capabilities: the tables themselves; aggregation in `okf-view` (`kind: records`,
 group-by a link column, and date-window predicates, which is the one genuinely new
