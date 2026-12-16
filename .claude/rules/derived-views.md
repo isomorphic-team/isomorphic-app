@@ -35,6 +35,11 @@ snapshot keeps the raw value so a saved file does not change from day to day.
   “No outcome recorded”. Only whole wikilinks in `tests` resolving to the claim count as
   “Tests this claim”. Other rows say “Linked only”. The author supplies `lesson`.
   Plain backlink views keep their literal field semantics.
+- **Claim context on plain reads.** Only explicit tests appear in the optional
+  `read_page` structured summary. Share date rules with the record view. Never copy
+  these excerpts into the Markdown. Only a possible match triggers reconciliation.
+  Skip the summary if the index remains stale, on pages
+  with their own record view, or above 1,000 indexed `tests` values per brain.
 - **Three renderings from one source.** `display` (fence replaced by the live result; what
   `view_page` serves), `snapshotted` (fence + cached rendering between `okf-view:snapshot`
   markers; what is written to the file and what `read_page` serves), `stripSnapshots` (what

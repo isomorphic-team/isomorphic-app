@@ -1095,7 +1095,7 @@ console.log('\nDerived state keyed by brain_id: the 0011 re-key');
 	const dated = (check_at: string): FakePage => ({
 		path: 'wiki/d.md',
 		sha: 'sha-d-' + check_at,
-		content: `---\ntype: Decision\ncheck_at: ${check_at}\n---\n\n# Dated\n`
+		content: `---\ntype: Decision\ntests: "[[Page 0000 rev0]]"\ncheck_at: ${check_at}\n---\n\n# Dated\n`
 	});
 	gh.pages = [...makePages(3), dated('2026-11-01')];
 	gh.head = 'commit-dated';
@@ -1104,6 +1104,9 @@ console.log('\nDerived state keyed by brain_id: the 0011 re-key');
 		(await loadDatedPages(db, store, repo, brainId, config)) === null && meta() === undefined
 	);
 	await readUntilConverged(5);
+	const testPaths = () =>
+		d1Index(db)(brainId).currentTestPaths(store, repo, config, 'wiki/p-0000.md', 'Page 0000 rev0');
+	check('current tests resolve against page titles', (await testPaths()).join() === 'wiki/d.md');
 	const got = await loadDatedPages(db, store, repo, brainId, config);
 	check(
 		'current: the dated page with its fields',
@@ -1134,6 +1137,18 @@ console.log('\nDerived state keyed by brain_id: the 0011 re-key');
 		);
 	}
 	gh.head = 'commit-dated-2';
+	check(
+		'unrelated reads skip reconciliation',
+		(
+			await d1Index(db)(brainId).currentTestPaths(
+				store,
+				repo,
+				config,
+				'wiki/p-0001.md',
+				'Page 0001 rev0'
+			)
+		).length === 0 && meta()?.indexed_commit_sha === 'commit-dated'
+	);
 	const rows = () =>
 		(sqlite.prepare('SELECT COUNT(*) AS n FROM brain_pages').get() as { n: number }).n;
 	const before = rows();
@@ -1157,6 +1172,15 @@ console.log('\nDerived state keyed by brain_id: the 0011 re-key');
 		)
 		.run(INDEX_SCHEMA_VERSION, 'wiki/p-0001.md', brainId);
 	check('mid-rebuild: dropped', (await loadDatedPages(db, store, repo, brainId, config)) === null);
+	sqlite
+		.prepare('UPDATE brain_index_meta SET rebuild_cursor = NULL WHERE brain_id = ?')
+		.run(brainId);
+	gh.head = 'commit-dated-removed';
+	gh.pages = makePages(3);
+	check(
+		'a possible match refreshes and drops a deleted test',
+		(await testPaths()).length === 0 && meta()?.indexed_commit_sha === gh.head
+	);
 }
 
 // Closed pages (an `outcome`) do not count toward the dated-page cap.
