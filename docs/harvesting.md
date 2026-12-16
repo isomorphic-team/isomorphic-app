@@ -41,11 +41,11 @@ Send up to 100 unique keys to `sync_records` in a read-only call.
 
 ```json
 {
-  "brain": "team",
-  "table": "wiki/records/activity.md",
-  "source": "harvest",
-  "records": [],
-  "check_keys": ["meeting:e1", "doc:d1:r2", "mail:m1", "chat:c1:m1"]
+	"brain": "team",
+	"table": "wiki/records/activity.md",
+	"source": "harvest",
+	"records": [],
+	"check_keys": ["meeting:e1", "doc:d1:r2", "mail:m1", "chat:c1:m1"]
 }
 ```
 
@@ -55,31 +55,31 @@ that exist. Omit sensitive URLs, attachments and raw messages.
 
 ```json
 {
-  "brain": "team",
-  "table": "wiki/records/activity.md",
-  "source": "harvest",
-  "records": [
-    {
-      "key": "doc:d1:r2",
-      "fields": {
-        "occurred_at": "2026-05-01",
-        "kind": "document",
-        "unit": "[[Pilot]]",
-        "gist": "The pilot spec now includes a second site.",
-        "provenance": "Spec d1 revision r2"
-      }
-    },
-    {
-      "key": "chat:c1:m1",
-      "fields": {
-        "occurred_at": "2026-05-01",
-        "kind": "chat",
-        "unit": "[[Pilot]]",
-        "gist": "Operations confirmed staffing at both sites.",
-        "provenance": "Channel c1 message m1"
-      }
-    }
-  ]
+	"brain": "team",
+	"table": "wiki/records/activity.md",
+	"source": "harvest",
+	"records": [
+		{
+			"key": "doc:d1:r2",
+			"fields": {
+				"occurred_at": "2026-05-01",
+				"kind": "document",
+				"unit": "[[Pilot]]",
+				"gist": "The pilot spec now includes a second site.",
+				"provenance": "Spec d1 revision r2"
+			}
+		},
+		{
+			"key": "chat:c1:m1",
+			"fields": {
+				"occurred_at": "2026-05-01",
+				"kind": "chat",
+				"unit": "[[Pilot]]",
+				"gist": "Operations confirmed staffing at both sites.",
+				"provenance": "Channel c1 message m1"
+			}
+		}
+	]
 }
 ```
 
