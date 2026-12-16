@@ -1,18 +1,24 @@
-import type { PageFields } from './brain-index.ts';
+import type { PageFields, ResolvedGraph } from './brain-index.ts';
 import { checkDateOf } from './advisories.ts';
-import { resolveWikilink, type WikilinkIndex } from './wiki.ts';
+import { buildWikilinkIndex, resolveWikilink, type WikilinkIndex } from './wiki.ts';
 
 // An ordinary backlink establishes context. Only a whole wikilink in tests
 // identifies the claim the author means to test. Use the graph's resolution rules.
+function claimPath(value: string, index: WikilinkIndex) {
+	const match = /^\[\[([^\]|]+)(?:\|[^\]]*)?\]\]$/.exec(value.trim());
+	return match ? resolveWikilink(index, match[1]) : undefined;
+}
+
 export function testsClaim(
 	values: readonly string[] | undefined,
 	index: WikilinkIndex,
 	claim: string
 ): boolean {
-	return !!values?.some((value) => {
-		const match = /^\[\[([^\]|]+)(?:\|[^\]]*)?\]\]$/.exec(value.trim());
-		return !!match && resolveWikilink(index, match[1]) === claim;
-	});
+	return !!values?.some((value) => claimPath(value, index) === claim);
+}
+
+export function excerpt(text: string | undefined) {
+	return text && text.length > 240 ? text.slice(0, 239) + '…' : text;
 }
 
 export function historyDate(fields: PageFields) {
@@ -26,19 +32,19 @@ export function recentTests(rows: Map<string, PageFields>) {
 	for (const [path, fields] of rows) {
 		const date = historyDate(fields);
 		if (!date) continue;
-		const excerpt = (key: string) => {
-			const text = fields
-				.get(key)
-				?.find((v) => v.trim())
-				?.trim();
-			return text && text.length > 240 ? text.slice(0, 239) + '…' : text;
-		};
+		const field = (key: string) =>
+			excerpt(
+				fields
+					.get(key)
+					?.find((v) => v.trim())
+					?.trim()
+			);
 		tests.push({
 			path,
 			checkDate: date.date,
-			expected: excerpt('expected'),
-			outcome: excerpt('outcome') ?? null,
-			lesson: excerpt('lesson')
+			expected: field('expected'),
+			outcome: field('outcome') ?? null,
+			lesson: field('lesson')
 		});
 	}
 	if (!tests.length) return;
@@ -50,4 +56,38 @@ export function recentTests(rows: Map<string, PageFields>) {
 			a.path.localeCompare(b.path)
 	);
 	return { total: tests.length, recent: tests.slice(0, 3) };
+}
+
+// A result belongs to the decision, even when it tests several claims. Look up
+// shared links once and confirm the relationship from each candidate's fields.
+export async function relatedResults(
+	path: string,
+	tests: string[],
+	graph: ResolvedGraph,
+	fieldsFor: (paths: string[]) => Promise<Map<string, PageFields>>
+) {
+	const names = buildWikilinkIndex(graph.pages);
+	const targets = new Set(
+		tests.map((value) => claimPath(value, names)).filter((p): p is string => !!p && p !== path)
+	);
+	const candidates = new Set<string>();
+	for (const edge of graph.edges) {
+		if (edge.kind === 'wiki' && targets.has(edge.target) && edge.source !== path)
+			candidates.add(edge.source);
+	}
+	if (!candidates.size || candidates.size > 100) return [];
+	const rows = await fieldsFor([...candidates]);
+	const shared = new Map<string, string[]>();
+	for (const [source, fields] of rows) {
+		const claims = [...targets].filter(
+			(claim) => source !== claim && testsClaim(fields.get('tests'), names, claim)
+		);
+		if (claims.length) shared.set(source, claims);
+	}
+	const summary = recentTests(new Map([...rows].filter(([source]) => shared.has(source))));
+	return (
+		summary?.recent
+			.filter((row) => row.outcome)
+			.map((row) => ({ ...row, claims: shared.get(row.path) })) ?? []
+	);
 }

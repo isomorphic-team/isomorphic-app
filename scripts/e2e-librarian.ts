@@ -2767,6 +2767,25 @@ try {
 				title: 'Renewal pricing',
 				content: 'Renewals tolerate price changes.\n\n' + RECORD_VIEW
 			});
+			const prior = 'wiki/decisions/earlier-price.md';
+			await call('write_page', {
+				path: prior,
+				title: 'Earlier price',
+				content: 'Also mentions [[Retention]].',
+				fields: {
+					tests: '[[Renewal pricing]]',
+					expected: 'Flat cancellations',
+					due: inDays(-60),
+					outcome: 'Cancellations rose',
+					lesson: 'Separate annual renewals.'
+				}
+			});
+			await call('write_page', {
+				path: 'wiki/related.md',
+				title: 'Related',
+				content: 'See [[Renewal pricing]].',
+				fields: { check_at: inDays(-2), outcome: 'Unrelated result' }
+			});
 			const decision = 'wiki/decisions/renewal-price.md';
 			const started = await call('write_page', {
 				path: decision,
@@ -2811,6 +2830,17 @@ try {
 				mode: 'update',
 				fields: { outcome: 'Churn reached 8%' }
 			});
+			check(
+				'an outcome reply compares the expectation and shows completed tests and lessons once',
+				outcome.text.includes('Churn stays under 5%') &&
+					outcome.text.split('Churn reached 8%').length === 2 &&
+					outcome.text.includes(prior) &&
+					outcome.text.includes('Flat cancellations') &&
+					outcome.text.includes('Cancellations rose') &&
+					outcome.text.split('Separate annual renewals.').length === 2 &&
+					!outcome.text.includes('Unrelated result'),
+				outcome.text
+			);
 			const record = await call('read_page', { path: claim });
 			check(
 				'claim read pairs the explicit test with its outcome without changing the claim',

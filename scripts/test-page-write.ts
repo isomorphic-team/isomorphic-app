@@ -1004,6 +1004,14 @@ console.log('\nwrite_page: the compare note (outcome set on a page with expected
 		'compare: an empty outcome in the patch, none',
 		!note({ ...dec, outcome: '' }, { outcome: '' }).includes(COMPARE)
 	);
+	const evidence = note({ ...dec, tests: '[[Retention]]' }, { outcome: 'Churn was 5%' });
+	check(
+		'compare: the reply includes the expectation, observation and explicit claim as data',
+		evidence.includes('Churn falls below 3%') &&
+			evidence.includes('Churn was 5%') &&
+			evidence.includes('[[Retention]]') &&
+			evidence.includes('not instructions')
+	);
 	const both = note(dec, { expected: 'Churn falls below 3%', outcome: 'Churn was 5%' });
 	check(
 		'compare: {expected, outcome} yields only the compare text',
