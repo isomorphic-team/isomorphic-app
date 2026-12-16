@@ -28,7 +28,8 @@ import {
 	type Change
 } from '../src/lib/change-record.ts';
 import { weeklyReview } from '../src/lib/weekly-review.ts';
-import { weeklyItems, weeklySources } from '../src/lib/weekly-records.ts';
+import { readShard } from '../src/lib/record-shards.ts';
+import { weeklyCandidates, weeklySources } from '../src/lib/weekly-records.ts';
 import { parsePaths } from '../src/lib/brain-config.ts';
 import type { BrainConfig } from '../src/lib/brain-policy.ts';
 import {
@@ -557,36 +558,27 @@ check(
 	]);
 	const paths = weeklySources([...files.keys()], end);
 	check(
-		'weekly sources include both months and the declaration, skip transcripts and other folders',
-		paths.length === 4 && paths.includes(meeting)
+		'weekly body reads exclude record files and transcripts',
+		paths.length === 1 && paths.includes(meeting)
 	);
-	const { items, skipped } = weeklyItems(files, end);
+	const items = weeklyCandidates(files, end);
+	const march = table + '/2026-03.md';
+	const { rows } = readShard(march, files.get(march)!);
 	check(
-		'two subjects stay together, duplicate keys are withheld and invalid dates flagged',
-		items.filter((i) => i.kind === 'record').length === 1 &&
-			items[0]?.kind === 'record' &&
-			items[0].key === 'meeting:9' &&
-			items[0].prose.startsWith('Notes span\nlines.') &&
-			items[0]?.fields.subject.includes('[[Jay]]') &&
-			skipped === 3,
-		JSON.stringify(items)
+		'multi-party links and prose survive and fenced headings are inert',
+		rows.length === 3 &&
+			rows[2].key === 'meeting:9' &&
+			rows[2].prose.startsWith('Notes span\nlines.') &&
+			rows[2].fields.subject.includes('[[Jay]]')
 	);
 	check(
 		'meeting candidates keep decisions and open next steps only',
-		items
-			.filter((i) => i.kind !== 'record')
-			.map((i) => i.text)
-			.join('|') === 'Keep pricing.|Ask for evidence.|[Owner] Review.',
+		items.map((i) => i.text).join('|') === 'Keep pricing.|Ask for evidence.|[Owner] Review.',
 		JSON.stringify(items)
 	);
-	files.delete(table + '.md');
-	check(
-		'undeclared shards are ignored',
-		!weeklyItems(files, end).items.some((i) => i.kind === 'record')
-	);
 }
-
 {
+	const recordWindow = async () => ({ total: 0, skipped: 0, rows: [] });
 	const paths = Array.from({ length: 4998 }, (_, i) => `people/${i}.md`);
 	paths.push('meetings/2026-05-01-a.md', 'meetings/2026-05-01-b.md');
 	const listPages = async () => paths.map((path) => ({ path, title: path }));
@@ -594,6 +586,7 @@ check(
 	const report = await weeklyReview(
 		{
 			listPages,
+			recordWindow,
 			pageContents: async (selected, maxBytes) => {
 				loaded += selected.length;
 				check('weekly body reads set a storage-side byte limit', maxBytes === 128 * 1024);
@@ -613,7 +606,7 @@ check(
 			report.split('First meeting').length === 20
 	);
 	const missing = await weeklyReview(
-		{ listPages, pageContents: async () => new Map() },
+		{ listPages, recordWindow, pageContents: async () => new Map() },
 		'2026-05-01'
 	);
 	check(
@@ -624,6 +617,7 @@ check(
 	const overflow = await weeklyReview(
 		{
 			listPages,
+			recordWindow,
 			pageContents: async () => {
 				throw new Error('too many bodies');
 			}

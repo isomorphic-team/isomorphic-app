@@ -568,8 +568,9 @@ backlinks, `validate`, the graph view, and `move_page`'s inbound repointing all 
 records with no new machinery.
 
 The first read-only slice is available through `validate` with `focus: "week"`. It
-selects monthly files from the existing content index. A row has a table and a key,
-separate from page identity. The dedicated record index and write path remain open.
+queries a dedicated date index. A row has a table and a key, separate from page
+identity. The declaration stays a page while monthly files have their own refresh
+budget. Schema validation, capture and admission remain open.
 
 Four capabilities: the tables themselves; aggregation in `okf-view` (`kind: records`,
 group-by a link column, and date-window predicates, which is the one genuinely new

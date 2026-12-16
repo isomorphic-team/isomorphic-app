@@ -2,7 +2,7 @@
 import { Lexer, type Tokens } from 'marked';
 import { parseFrontmatter } from './wiki.ts';
 import { datePart } from './view-directives.ts';
-import { declared, readShard, shard, type RecordRow } from './record-shards.ts';
+import { shard, type RecordRow } from './record-shards.ts';
 
 type Candidate = { kind: 'decision' | 'action'; path: string; date: string; text: string };
 export type WeeklyItem = RecordRow | Candidate;
@@ -22,22 +22,10 @@ function meetingDate(path: string) {
 // Select from indexed paths before fetching any bodies.
 export function weeklySources(paths: string[], end: string): string[] {
 	const start = weekStart(end);
-	const known = new Set(paths);
-	const selected = new Set<string>();
-	for (const path of paths) {
-		const match = shard.exec(path);
-		if (match) {
-			const declaration = match[1] + '.md';
-			if (known.has(declaration) && [start.slice(0, 7), end.slice(0, 7)].includes(match[2])) {
-				selected.add(declaration);
-				selected.add(path);
-			}
-			continue;
-		}
+	return paths.filter((path) => {
 		const date = meetingDate(path);
-		if (date && date >= start && date <= end && datePart(date)) selected.add(path);
-	}
-	return [...selected];
+		return !!date && date >= start && date <= end && !!datePart(date);
+	});
 }
 
 function meetingCandidates(path: string, date: string, markdown: string) {
@@ -64,34 +52,8 @@ function meetingCandidates(path: string, date: string, markdown: string) {
 	return items;
 }
 
-export function weeklyItems(files: Map<string, string>, end: string) {
-	const start = weekStart(end);
-	const items: WeeklyItem[] = [];
-	const unique = new Map<string, RecordRow | null>();
-	let skipped = 0;
-	for (const path of weeklySources([...files.keys()], end)) {
-		const content = files.get(path)!;
-		const date = meetingDate(path);
-		if (date) {
-			items.push(...meetingCandidates(path, date, content));
-			continue;
-		}
-		const match = shard.exec(path);
-		if (!match || !declared(files.get(match[1] + '.md')!)) continue;
-		const { rows, invalid } = readShard(path, content);
-		skipped += invalid;
-		for (const row of rows) {
-			const id = JSON.stringify([row.table, row.key]);
-			if (unique.has(id)) {
-				skipped += unique.get(id) ? 2 : 1;
-				unique.set(id, null);
-			} else unique.set(id, row);
-		}
-	}
-	for (const row of unique.values())
-		if (row && row.date >= start && row.date <= end) items.push(row);
-	return {
-		items: items.sort((a, b) => b.date.localeCompare(a.date) || a.path.localeCompare(b.path)),
-		skipped
-	};
+export function weeklyCandidates(files: Map<string, string>, end: string) {
+	return weeklySources([...files.keys()], end).flatMap((path) =>
+		meetingCandidates(path, meetingDate(path)!, files.get(path)!)
+	);
 }

@@ -175,8 +175,7 @@ Where the vision takes it:
 
 Open seams:
 
-- Weekly review can read monthly records. Capture, admission and a dedicated row index
-  remain open.
+- Weekly review reads the dedicated record index. Capture and admission remain open.
 - Nothing tells the agent which brain owns a fact, so it writes in whichever brain is active.
 
 ## 2. Answer from what we know
@@ -325,8 +324,9 @@ the filename supply candidates from lists under Decisions, Action items and Next
 The report skips checked items and transcript folders. Declared monthly records use
 `occurred_at`. Read the source to verify the details and ask before capturing anything.
 
-This read-only preview uses the existing content index. It shows at most 20 excerpts
-across sources. Above 50 files or 128 KiB per file it reports incomplete coverage.
+This read-only preview shows at most 20 excerpts across sources. Records come from a
+date query. The limits of 50 files and 128 KiB per file apply only to meeting notes.
+An unfinished record refresh defers the report until the next pass.
 The focused review reads no outside sources and records no approvals or declines.
 
 ## 5. Decide what matters now

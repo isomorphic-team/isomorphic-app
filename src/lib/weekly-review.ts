@@ -1,7 +1,7 @@
-// Only a focused weekly review reads the selected bodies. The report works on
-// occurrences and candidates so a future row index can replace this loader.
+// Only a focused weekly review reads the selected bodies. Record payloads come
+// from the date index. The file limits below apply only to meeting notes.
 import type { BrainIndex } from './brain-index.ts';
-import { weeklySources, weeklyItems, weekStart, type WeeklyItem } from './weekly-records.ts';
+import { weeklySources, weeklyCandidates, weekStart, type WeeklyItem } from './weekly-records.ts';
 
 const FILE_LIMIT = 50;
 const FILE_BYTES = 128 * 1024;
@@ -25,7 +25,7 @@ function preview(item: WeeklyItem) {
 }
 
 export async function weeklyReview(
-	index: Pick<BrainIndex, 'listPages' | 'pageContents'>,
+	index: Pick<BrainIndex, 'listPages' | 'pageContents' | 'recordWindow'>,
 	end: string
 ) {
 	const paths = weeklySources(
@@ -33,26 +33,28 @@ export async function weeklyReview(
 		end
 	);
 	const header = `Weekly review ${weekStart(end)} through ${end} (UTC)`;
-	if (paths.length > FILE_LIMIT)
-		return (
-			header +
-			`\nReview incomplete. ${paths.length} source files exceed the ${FILE_LIMIT} file limit. No rows were counted.`
-		);
-	const files = paths.length
-		? await index.pageContents(paths, FILE_BYTES)
-		: new Map<string, string>();
-	if (files.size !== paths.length)
-		return (
-			header +
-			'\nReview incomplete. Missing or oversized sources (128 KiB per file). No rows were counted.\n' +
-			paths.filter((p) => !files.has(p)).join('\n')
-		);
-	const { items, skipped } = weeklyItems(files, end);
+	const records = await index.recordWindow(weekStart(end), end, ITEM_LIMIT);
 	const lines = [header];
-	if (skipped)
-		lines.push(`Skipped ${skipped} invalid or conflicting rows in the selected monthly files.`);
+	const files =
+		paths.length && paths.length <= FILE_LIMIT
+			? await index.pageContents(paths, FILE_BYTES)
+			: new Map<string, string>();
+	if (files.size !== paths.length)
+		lines.push(
+			paths.length > FILE_LIMIT
+				? `Meeting coverage incomplete. ${paths.length} notes exceed the ${FILE_LIMIT} file limit.`
+				: 'Meeting coverage incomplete. Missing or oversized notes (128 KiB per file).\n' +
+						paths.filter((p) => !files.has(p)).join('\n')
+		);
+	const candidates = weeklyCandidates(files, end);
+	const items: WeeklyItem[] = [...records.rows, ...candidates].sort(
+		(a, b) => b.date.localeCompare(a.date) || a.path.localeCompare(b.path)
+	);
+	const total = records.total + candidates.length;
+	if (records.skipped)
+		lines.push(`Skipped ${records.skipped} invalid or conflicting rows in the selected months.`);
 	if (!items.length)
-		return [...lines, 'No matching records or meeting candidates in the indexed sources.'].join(
+		return [...lines, 'No matching records or meeting candidates in the available sources.'].join(
 			'\n'
 		);
 	lines.push(
@@ -81,7 +83,7 @@ export async function weeklyReview(
 		}
 	}
 	lines.push(
-		`Showing ${shown} of ${items.length} records and meeting candidates. Candidates are unconfirmed. Use read_page for full sources.`
+		`Showing ${shown} of ${total} records and meeting candidates. Candidates are unconfirmed. Use read_page for full sources.`
 	);
 	return lines.join('\n');
 }

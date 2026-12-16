@@ -24,6 +24,8 @@ import {
 	type BrainStore,
 	MAX_SCAN_PAGES
 } from './brain-repo.ts';
+import { partitionRecords, refreshRecords } from './record-refresh.ts';
+import { recordWindow } from './record-index.ts';
 import { testsClaim } from './claim-record.ts';
 import { classifyMdLink } from './links.ts';
 import { BRAIN_INDEX_TABLES } from './brain-forget.ts';
@@ -199,6 +201,7 @@ function pageUpsert(
 // ---------- freshness guard (the read entrypoint) ----------
 
 export interface IndexState {
+	recordsPending?: boolean;
 	truncated: boolean; // the brain exceeded MAX_SCAN_PAGES, so the index is partial
 }
 
@@ -216,18 +219,19 @@ export async function ensureFresh(
 	const liveSha = await store.branchRevision(repo, config.defaultBranch);
 	const meta = await db
 		.prepare(
-			`SELECT indexed_commit_sha, truncated, schema_version, rebuild_cursor
+			`SELECT indexed_commit_sha, truncated, schema_version, rebuild_cursor, records_pending
 			 FROM brain_index_meta WHERE brain_id = ?1`
 		)
 		.bind(brainId)
 		.first<{
 			indexed_commit_sha: string | null;
 			truncated: number;
+			records_pending: number;
 			schema_version: number;
 			rebuild_cursor: string | null;
 		}>();
 
-	if (meta && meta.indexed_commit_sha === liveSha) {
+	if (meta && !meta.records_pending && meta.indexed_commit_sha === liveSha) {
 		// Content is current, but the rows may predate a row-shape bump (e.g. the
 		// brain was indexed before brain_page_fields existed). Rebuild the missing
 		// rows from the content already in brain_pages — no GitHub fetch. Bounded per
@@ -253,9 +257,10 @@ export async function ensureFresh(
 	// three-call config + write-policy reload.
 	const rev = await store.getRevision(repo, config.defaultBranch);
 	const freshConfig = await loadIndexConfig(store, repo, rev.id, config);
-	const entries = (await store.listTree(repo, rev)).filter(
+	const files = (await store.listTree(repo, rev)).filter(
 		(e) => e.path.endsWith('.md') && isContentPath(e.path, freshConfig)
 	);
+	const { pages: entries, records } = await partitionRecords(db, store, repo, brainId, files);
 	const truncated = entries.length > MAX_SCAN_PAGES;
 
 	// How the meta row should read afterwards. Both build paths are budgeted, so
@@ -292,15 +297,34 @@ export async function ensureFresh(
 		}
 	}
 
+	// A failed shard replacement rolls back its manifest. Keep page reads
+	// usable and retry the unfinished record diff even if HEAD stays put.
+	let recordsPending = true;
+	try {
+		recordsPending = !(await refreshRecords(db, store, repo, brainId, records));
+	} catch (error) {
+		console.warn(
+			'[record index] refresh incomplete',
+			error instanceof Error ? error.name : 'unknown error'
+		);
+	}
 	await db
 		.prepare(
-			`INSERT OR REPLACE INTO brain_index_meta (brain_id, indexed_commit_sha, truncated, updated_at, schema_version, rebuild_cursor)
-			 VALUES (?1, ?2, ?3, ?4, ?5, ?6)`
+			`INSERT OR REPLACE INTO brain_index_meta (brain_id, indexed_commit_sha, truncated, updated_at, schema_version, rebuild_cursor, records_pending)
+			 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`
 		)
-		.bind(brainId, indexedSha, truncated ? 1 : 0, Date.now(), schemaVersion, rebuildCursor)
+		.bind(
+			brainId,
+			indexedSha,
+			truncated ? 1 : 0,
+			Date.now(),
+			schemaVersion,
+			rebuildCursor,
+			recordsPending ? 1 : 0
+		)
 		.run();
 
-	return { truncated };
+	return { truncated, recordsPending };
 }
 
 // How many pages one request will rebuild derived rows for. An unbounded inline
@@ -490,6 +514,10 @@ export async function writeThroughIndex(
 	deletes: string[],
 	versions: Record<string, string>
 ): Promise<boolean> {
+	// Shard and declaration changes can move a file between indexes. The
+	// next refresh must see the complete tree before advancing either.
+	if ([...writes.map((w) => w.path), ...deletes].some((p) => /(?:^|\/)records\//.test(p)))
+		return false;
 	const meta = await db
 		.prepare(
 			`SELECT indexed_commit_sha, schema_version, rebuild_cursor
@@ -714,7 +742,12 @@ export async function loadResolvedGraph(
 		.bind(brainId)
 		.all<{ path: string; title: string | null }>();
 	const linksRes = await db
-		.prepare(`SELECT source, raw_target, kind, cnt FROM brain_links WHERE brain_id = ?1`)
+		.prepare(
+			`SELECT source, raw_target, kind, cnt FROM brain_links WHERE brain_id = ?1
+             UNION ALL
+             SELECT path, raw_target, kind, sum(cnt) FROM brain_record_links
+             WHERE brain_id = ?1 GROUP BY path, kind, raw_target`
+		)
 		.bind(brainId)
 		.all<{ source: string; raw_target: string; kind: string; cnt: number }>();
 
@@ -1079,6 +1112,7 @@ export interface BrainIndex {
 	/** Drop every row, so the next read rebuilds from the store. */
 	reset(): Promise<void>;
 	hasPages(): Promise<boolean>;
+	recordWindow(start: string, end: string, limit: number): ReturnType<typeof recordWindow>;
 	listPages(): Promise<{ path: string; title: string }[]>;
 	/** Each page's git blob sha, as indexed. */
 	pageShas(): Promise<Map<string, string>>;
@@ -1133,6 +1167,7 @@ export const d1Index =
 			writeThroughIndex(db, brainId, config, baseSha, landedSha, writes, deletes, versions),
 		reset: () => resetIndex(db, brainId),
 		hasPages: () => hasIndexedPages(db, brainId),
+		recordWindow: (start, end, limit) => recordWindow(db, brainId, start, end, limit),
 		listPages: () => listIndexedPages(db, brainId),
 		pageShas: () => readPageShas(db, brainId),
 		pageContents: (paths, maxBytes) => loadPageContents(db, brainId, paths, maxBytes),
