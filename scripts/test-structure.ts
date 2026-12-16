@@ -7,7 +7,7 @@
 // The first case is the regression this whole check exists for: a folder note that
 // held twelve event franchises as prose sections instead of giving each its own
 // page, in a brain whose other folders were already one-file-per-entity.
-import { openQuestions, questionBlock } from '../src/lib/open-questions.ts';
+import { openQuestions, questionBlock, withDecisionEvidence } from '../src/lib/open-questions.ts';
 import { folderMoveCollisions } from '../src/tools/librarian.ts';
 import {
 	inlinedConceptSuggestions,
@@ -915,6 +915,32 @@ console.log('\nfolder-note advisory: a note-less folder holding its own overview
 			JSON.stringify(editable.edit.lines) ===
 				JSON.stringify(['- Plain?', '- [ ] Pending?', null, null, null, null]) &&
 			!openQuestions(sample)?.edit
+	);
+	let loads = 0;
+	const inert = openQuestions(
+		[
+			'- ordinary [reference](x.md)',
+			'- `[decision](example.md)`',
+			'- [decision](https://example.com/a.md)',
+			'- [decision](a.md) or [decision](b.md)',
+			'- [x] [decision](closed.md)'
+		].join('\n')
+	);
+	await withDecisionEvidence(inert, async () => {
+		loads++;
+		return new Map();
+	});
+	check(
+		'unrelated, ambiguous, external and closed questions require no evidence lookup',
+		loads === 0
+	);
+	const linked = openQuestions('- [ ] Revisit [decision](decisions/a.md)?', 'v1');
+	const unavailable = await withDecisionEvidence(linked, async () => {
+		throw new Error('index unavailable');
+	});
+	check(
+		'missing evidence preserves the original question and answer action',
+		unavailable === linked && !!unavailable?.edit
 	);
 	const manyQuestions = openQuestions(
 		Array.from({ length: 21 }, (_, i) => `- ${i} ${'x'.repeat(400)}`).join('\n')

@@ -43,6 +43,7 @@ import {
 } from './findings.ts';
 import {
 	openQuestions,
+	withDecisionEvidence,
 	questionBlock,
 	QUESTIONS_PATH,
 	type OpenQuestions
@@ -340,9 +341,9 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 		resolved.pages.some((p) => p.path === QUESTIONS_PATH)
 	) {
 		const pages = contents ?? (await index.pageContents([QUESTIONS_PATH]));
-		questions = openQuestions(
-			pages.get(QUESTIONS_PATH) ?? '',
-			input.reviewVersions?.get(QUESTIONS_PATH)
+		questions = await withDecisionEvidence(
+			openQuestions(pages.get(QUESTIONS_PATH) ?? '', input.reviewVersions?.get(QUESTIONS_PATH)),
+			async () => fieldsByPath
 		);
 	}
 

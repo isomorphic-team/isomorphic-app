@@ -2892,6 +2892,20 @@ try {
 			);
 			const action = async () =>
 				parseReview((await call('view_review', {})).sc).open.questions?.edit;
+			const context = parseReview((await call('view_review', {})).sc).open.questions?.evidence?.[0];
+			const narrow = (await call('validate', { focus: 'questions' })).text;
+			check(
+				'returning to a deferred question shows the live decision evidence in Review and validate',
+				context?.path === decision &&
+					context.expected === 'Churn stays under 5%' &&
+					context.outcome === 'Churn reached 8%' &&
+					context.lesson === lesson &&
+					narrow.includes(lesson) &&
+					narrow.includes('Churn reached 8%') &&
+					narrow.includes('Churn stays under 5%') &&
+					!(await fileText(path))?.includes(lesson),
+				narrow
+			);
 			const initial = await action();
 			if (!initial || initial.lines[0] !== pending) throw new Error('Missing answer action');
 			const edits = [

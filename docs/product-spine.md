@@ -290,8 +290,9 @@ Where the vision takes it:
 Open seams:
 
 - The agent offers to revisit a difference after the outcome lands. With the person's agreement
-  it appends an unchecked question to the existing questions page. Answering it there keeps
-  the rationale with the question. There is no background comparison or automatic claim edit.
+  it appends an unchecked question to the existing questions page. Review and `validate` show the
+  expectation, outcome and optional lesson from the linked decision. Answering keeps the
+  rationale with the question. There is no background comparison or automatic claim edit.
 - Review shows what was expected and lets editors record the outcome of a due commitment.
   The comparison prompt in the write reply still targets the agent.
 - Reminders reach the person by two surfaces: the handshake line, which counts what is past

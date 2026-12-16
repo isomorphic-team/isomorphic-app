@@ -163,12 +163,23 @@ function OpenList({ open }: { open: OpenListWire }) {
 						<div class={`mb-1 ${eyebrow}`}>Open questions ({questions.total})</div>
 						<List>
 							{questions.items.map((text, i) => {
+								const evidence = questions.evidence?.[i];
 								const line = questions.edit?.lines[i];
 								const sha = questions.edit?.sha;
 								return (
 									<ListRow key={JSON.stringify([sha, i, text])}>
 										<div class="min-w-0 flex-1 break-words text-sm text-fg">
 											<div>{text}</div>
+											{evidence ? (
+												<div class="mt-1 text-muted">
+													<div>Expected: {evidence.expected}</div>
+													<div>Outcome: {evidence.outcome}</div>
+													{evidence.lesson ? <div>Lesson: {evidence.lesson}</div> : null}
+													<Button variant="link" onClick={() => navigateTo(evidence.path)}>
+														Open decision
+													</Button>
+												</div>
+											) : null}
 											{line && sha ? (
 												<ReviewAction
 													label="Answer"

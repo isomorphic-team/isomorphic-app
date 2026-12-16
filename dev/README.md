@@ -59,6 +59,7 @@ for everything. Right tool for behaviour, wrong tool for access. Loopback only.
 | `/?platform=mobile` (plus `&maxheight=500`, `&insets=50,0,80,0`) | present the host as Claude's mobile app: its cap told to the app, its safe-area insets |
 | `/#graph`                                                        | the link graph                                                                         |
 | `/#activity`                                                     | recent changes                                                                         |
+| `/#review-evidence`                                              | Review with a question linked to the due decision. Record its outcome to see the result. |
 | `/#review`                                                       | the admin Review screen (data policy)                                                  |
 | `/#brains`                                                       | the brains list (a shortcut, below)                                                    |
 | `/#nobrains`                                                     | first touch: no brains, the create form                                                |

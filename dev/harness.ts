@@ -21,7 +21,7 @@ import { BRAIN_APP_HTML } from '../src/lib/app-bundle.generated.ts';
 import { slugify, resolveRelative, parseFrontmatter } from '../src/lib/wiki.ts';
 import { DEFAULT_BRAIN_CONFIG, isContentPath } from '../src/lib/brain-policy.ts';
 import { classifyMdLink } from '../src/lib/links.ts';
-import { openQuestions, QUESTIONS_PATH } from '../src/lib/open-questions.ts';
+import { openQuestions, QUESTIONS_PATH, withDecisionEvidence } from '../src/lib/open-questions.ts';
 import { composeUpdate, planPageWrite } from '../src/lib/page-write.ts';
 import { MAX_FIELD_KEYS_PER_PAGE } from '../src/lib/brain-index.ts';
 import { uniqueAttachmentPath } from '../src/lib/media.ts';
@@ -1006,7 +1006,12 @@ async function handleTool(name: string, args: Record<string, unknown>): Promise<
 		case 'view_review': {
 			const commitment = 'wiki/decisions/0001-mcp-write-tools.md';
 			if (pg[QUESTIONS_PATH]?.includes('_(none yet)_'))
-				pg[QUESTIONS_PATH] = pg[QUESTIONS_PATH].replace('_(none yet)_', '- Who owns renewals?');
+				pg[QUESTIONS_PATH] = pg[QUESTIONS_PATH].replace(
+					'_(none yet)_',
+					hashMode === 'review-evidence'
+						? '- [ ] Revisit this [decision](decisions/0001-mcp-write-tools.md)?'
+						: '- Who owns renewals?'
+				);
 			// Fixtures record no writes, so the guard's report is synthesized: two
 			// flagged pages, to preview the Review screen with rows in it.
 			const pages = [
@@ -1031,7 +1036,21 @@ async function handleTool(name: string, args: Record<string, unknown>): Promise<
 				structuredContent: {
 					view: 'review',
 					open: {
-						questions: openQuestions(pg[QUESTIONS_PATH] ?? '', 'preview-sha'),
+						questions: await withDecisionEvidence(
+							openQuestions(pg[QUESTIONS_PATH] ?? '', 'preview-sha'),
+							async () => {
+								const result = parseFrontmatter(pg[commitment] ?? '').frontmatter?.outcome;
+								return new Map([
+									[
+										commitment,
+										new Map([
+											['expected', ['Fewer manual edits']],
+											['outcome', [String(result ?? '')]]
+										])
+									]
+								]);
+							}
+						),
 						due:
 							!pg[commitment] || parseFrontmatter(pg[commitment]).frontmatter?.outcome
 								? []
@@ -1658,7 +1677,7 @@ const editMode = hashMode === 'edit';
 // worth looking at once the app knows where it is.
 const browseMode = hashMode === 'browse' || hashMode === 'loading';
 const activityMode = hashMode === 'activity';
-const reviewMode = hashMode === 'review';
+const reviewMode = hashMode === 'review' || hashMode === 'review-evidence';
 const graphMode = hashMode === 'graph';
 const membersMode = hashMode === 'members';
 const analyticsMode = hashMode === 'analytics';

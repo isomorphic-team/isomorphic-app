@@ -349,6 +349,16 @@ check(
 	);
 	const questions = { sourcePath: 'wiki/open-questions.md', total: 23, items: ['Who decides?'] };
 	const withQuestions = openListRows({ ...open, questions });
+	const result = { path: 'wiki/pricing.md', expected: 'Flat', outcome: 'Up' };
+	const parseEvidence = (evidence: unknown[]) =>
+		parseReview({ view: 'review', open: { questions: { ...questions, evidence } } }).open.questions
+			?.evidence;
+	check(
+		'misaligned or malformed evidence never attaches to another question',
+		!parseEvidence([null, result]) &&
+			parseEvidence([{ ...result, outcome: 4 }])?.[0] === null &&
+			parseEvidence([result])?.[0]?.outcome === 'Up'
+	);
 	check(
 		'Review counts all questions even when the preview is capped',
 		openListSummary(withQuestions).startsWith('25 open, 1 due') &&

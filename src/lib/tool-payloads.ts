@@ -674,7 +674,25 @@ function parseQuestions(v: unknown): OpenQuestions | undefined {
 					)
 				}
 			: undefined;
-	return { sourcePath: q.sourcePath, total, items, edit };
+	const rows = list<unknown>(q.evidence);
+	const evidence =
+		rows.length === items.length && list(q.items).length === items.length
+			? rows.map((value) => {
+					const r = obj(value);
+					return typeof r.path === 'string' &&
+						r.path.endsWith('.md') &&
+						typeof r.expected === 'string' &&
+						typeof r.outcome === 'string'
+						? {
+								path: r.path,
+								expected: r.expected,
+								outcome: r.outcome,
+								lesson: typeof r.lesson === 'string' ? r.lesson : undefined
+							}
+						: null;
+				})
+			: undefined;
+	return { sourcePath: q.sourcePath, total, items, edit, evidence };
 }
 
 /** The open list and, for brain admins, the policy block. A result without `open` (an older server) reads as nothing open. */
