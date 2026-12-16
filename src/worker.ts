@@ -31,6 +31,7 @@
 //     implements none. BRAIN_FILES serves a brain bound to the platform-files
 //     connection (openStorage).
 
+import { expireDrafts } from './lib/pending-records.ts';
 import { McpServer, type RegisteredTool } from '@modelcontextprotocol/server';
 import { indexFor, indexRefs, type BrainIndex, type OpenIndex } from './lib/brain-index.ts';
 import { registeredTools, wrapToolHandler } from './lib/registered-tools.ts';
@@ -1934,6 +1935,7 @@ export default {
 	// The cron trigger (`triggers.crons` in the wrangler template): one run of the
 	// scheduled organization pass. The log line carries counts and brain ids, no content.
 	async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+		await expireDrafts(env.PLATFORM_DB).catch(() => console.error('Pending record cleanup failed'));
 		const report = await orgPass(env);
 		if (report?.steps) console.log(JSON.stringify({ orgPass: report }));
 	}

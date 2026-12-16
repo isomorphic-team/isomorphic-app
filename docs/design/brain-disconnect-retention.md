@@ -31,7 +31,7 @@ That had three consequences:
 
 ## What is stored per brain
 
-Every table with a `brain_id` column, as of migration 0025:
+The table below lists how disconnect handles brain-scoped data.
 
 | Table               | Holds                                                                | On disconnect |
 | ------------------- | -------------------------------------------------------------------- | ------------- |
@@ -45,6 +45,7 @@ Every table with a `brain_id` column, as of migration 0025:
 | `policy_baseline`   | scan status and a cursor holding the last path scanned               | Purged        |
 | `brain_passes`      | pass run state: status, cursor, counters                             | Purged        |
 | `brain_pass_items`  | per-item fingerprints; `item` is a page path or pair of paths        | Purged        |
+| `pending_records`   | private source keys and derived fields awaiting per-item review      | Purged        |
 | `write_attempts`    | retry ledger; `summary` is the tool's reply text, replayed on retry  | Purged        |
 | `brain_memberships` | per-brain grants                                                     | Purged        |
 | `invitations`       | rows with `brain_id` set are pending brain invites, with the email   | Purged        |

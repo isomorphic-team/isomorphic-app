@@ -42,6 +42,7 @@ export const BRAIN_UNLINKED_TABLES = [
 	'policy_baseline',
 	'brain_passes',
 	'brain_pass_items',
+	'pending_records',
 	'write_attempts'
 ] as const;
 

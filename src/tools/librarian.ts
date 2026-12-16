@@ -61,6 +61,7 @@ import {
 	type OpenIndex
 } from '../lib/brain-index.ts';
 import { isMediaPath, mediaTypeOf } from '../lib/media.ts';
+import { draftCount, draftSummary } from '../lib/pending-records.ts';
 import { weeklyReview } from '../lib/weekly-review.ts';
 import { relatedResults } from '../lib/claim-record.ts';
 import { tryRenderViews, type ViewDeps } from '../lib/views.ts';
@@ -1411,10 +1412,10 @@ export function registerLibrarianTools(
 			inputSchema: z.object({
 				brain: brainArg,
 				focus: z
-					.enum(['due', 'questions', 'week'])
+					.enum(['due', 'questions', 'week', 'pending'])
 					.optional()
 					.describe(
-						'Use week for seven days of records and meeting candidates. Use due for commitments, upcoming dates and missing check dates. Use questions for unanswered bullets only. Omit for a full check including broken links and maintenance.'
+						'Use pending for your unattended harvest batches awaiting review. Use week for seven days of records and meeting candidates. Use due for commitments, upcoming dates and missing check dates. Use questions for unanswered bullets only. Omit for a full check including broken links and maintenance.'
 					),
 				weekEnding: z.iso
 					.date()
@@ -1438,6 +1439,27 @@ export function registerLibrarianTools(
 				consolidate,
 				openIndex
 			} = await getContext({ brain });
+			const owner = { db, brainId, actorUserId };
+			if (focus === 'pending') {
+				const batches = role === 'viewer' ? [] : await draftSummary(owner);
+				if (!batches.length) return ok('No pending harvests for you in this brain.', { batches });
+				return ok(
+					'Your pending harvests (unapproved). Preview via sync_records with records: [] and the arguments below. Add review: true for per-item decisions.\n' +
+						batches
+							.map(
+								({ n, expires_at, first_day, last_day, ...args }) =>
+									(first_day === last_day ? first_day : first_day + ' to ' + last_day) +
+									' · ' +
+									n +
+									' pending until ' +
+									new Date(expires_at).toISOString().slice(0, 10) +
+									' UTC ' +
+									JSON.stringify(args)
+							)
+							.join('\n'),
+					{ batches }
+				);
+			}
 			if (focus === 'questions') {
 				if (!isContentPath(QUESTIONS_PATH, config))
 					return ok(
@@ -1456,14 +1478,26 @@ export function registerLibrarianTools(
 						: `No open questions in ${QUESTIONS_PATH}.`
 				);
 			}
+			// A temporary queue failure must not block an unrelated validation.
+			const count =
+				focus === 'due' || role === 'viewer' ? 0 : await draftCount(owner).catch(() => 0);
+			const draftHint = count
+				? '\n\nYou have ' +
+					count +
+					(count === 1 ? ' pending harvest draft' : ' pending harvest drafts') +
+					' across all dates. Excluded from totals. Use validate with focus: "pending" to review.'
+				: '';
 			const { truncated, recordsPending } = await index.ensureFresh(store, locator, config);
 			if (focus === 'week' && recordsPending)
 				return ok(
-					'Weekly review incomplete. Records are still indexing. Run the same review again to continue. No totals reported.'
+					'Weekly review incomplete. Records are still indexing. Run the same review again to continue. No totals reported.' +
+						draftHint
 				);
 			if (focus === 'week')
 				return ok(
-					(await weeklyReview(index, weekEnding ?? todayIso())) + truncationNote(truncated)
+					(await weeklyReview(index, weekEnding ?? todayIso())) +
+						truncationNote(truncated) +
+						draftHint
 				);
 			if (focus === 'due')
 				return ok(
@@ -1550,7 +1584,7 @@ export function registerLibrarianTools(
 				// Advisory only; link validation stands alone.
 			}
 
-			const extras = `${truncationNote(truncated)}${comingDueText}${pendingText}${toolText}${findingsText}${policyText}${VIEW_REVIEW_HINT}`;
+			const extras = `${truncationNote(truncated)}${comingDueText}${draftHint}${pendingText}${toolText}${findingsText}${policyText}${VIEW_REVIEW_HINT}`;
 			if (problemCount === 0) {
 				return ok(`Checked ${pageCount} page(s) — no broken links.${extras}`);
 			}

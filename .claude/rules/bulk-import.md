@@ -58,3 +58,10 @@ Harvesting runs on the user's client. Discover supported tables with `list_pages
 using `tables: true`. Before extraction, pass `table`, `source`, `records: []` and
 `check_keys` to `sync_records`. Only returned keys need work. This check shares the
 admission identity rules, reserves nothing and never opens a form. Recheck on save.
+
+Only explicit `stage: true` stores unattended drafts. Scope pending data by brain
+and actor in the platform database, outside the rebuildable content index. Never
+put draft fields in Git, logs or weekly evidence. Review with `validate` focus
+`pending` and `sync_records` using `pending_batch` and empty records. Revalidate
+on resume. Clear decided drafts only after commit or PR creation. Skip retains
+the item, discard permits fresh extraction, and expiration never admits a row.

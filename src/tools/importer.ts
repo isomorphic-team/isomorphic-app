@@ -69,7 +69,7 @@ export function registerImportTools(
 		{
 			...toolAnnotations('Sync records from an external source', 'destructive'),
 			description:
-				'For dated occurrences, read the Record Table declaration and pass its path as table, a stable source id and up to ten records with key and fields. Preview first. Pass review: true for per-item confirmation in a supported MCP form. Never turn a skipped or declined item into a page. Omit source_owned. For page imports, non-destructively upsert a batch of keyed records from an external source (spreadsheet, CRM…) into the brain. Creates new pages, updates ONLY the declared source-owned frontmatter on existing pages (found by source_key, wherever they moved), and never touches human-written prose, human-added fields, or pages. Deletions are only ever PROPOSED (pass the full key manifest to detect them). Send large imports in batches; include `manifest` on the final call. Re-running with unchanged data is a no-op.',
+				'For dated occurrences, read the Record Table declaration and pass its path as table, a stable source id and up to ten records with key and fields. For unattended harvests use stage: true to hold drafts privately. Find them via validate focus pending. Preview first. Pass review: true for per-item confirmation in a supported MCP form. Never turn a skipped or declined item into a page. Omit source_owned. For page imports, non-destructively upsert a batch of keyed records from an external source (spreadsheet, CRM…) into the brain. Creates new pages, updates ONLY the declared source-owned frontmatter on existing pages (found by source_key, wherever they moved), and never touches human-written prose, human-added fields, or pages. Deletions are only ever PROPOSED (pass the full key manifest to detect them). Send large imports in batches; include `manifest` on the final call. Re-running with unchanged data is a no-op.',
 			inputSchema: z.object({
 				brain: brainArg,
 				table: z
@@ -129,6 +129,19 @@ export function registerImportTools(
 					.describe(
 						'Bind records to EXISTING unclaimed pages at their paths (merge source-owned fields, add the key, keep the body) instead of erroring. For adopting a brain that predates import keys. Default false.'
 					),
+				stage: z
+					.boolean()
+					.optional()
+					.describe(
+						'Unattended table harvest only. Keep derived fields for your review for 30 days without admitting rows. Omit review.'
+					),
+				pending_batch: z
+					.string()
+					.uuid()
+					.optional()
+					.describe(
+						'Resume your batch from validate focus pending. Repeat table and source, send records: [], add review: true to decide in a form.'
+					),
 				review: z
 					.boolean()
 					.optional()
@@ -143,6 +156,8 @@ export function registerImportTools(
 				table,
 				source,
 				records,
+				stage,
+				pending_batch,
 				check_keys,
 				source_owned,
 				manifest,
@@ -161,6 +176,12 @@ export function registerImportTools(
 					'This brain declares sourceOfTruth: "source", which is not supported yet — the importer only implements app-authored semantics (curation wins). Remove the declaration to import.'
 				);
 			}
+			if ((stage !== undefined || pending_batch) && !table)
+				return fail('Drafts require a record table.');
+			if (stage && (pending_batch || review || check_keys || !records.length))
+				return fail('Stage nonempty proposals separately from review or key checks.');
+			if (pending_batch && (records.length || check_keys))
+				return fail('Resume with records: [] and no check_keys.');
 			if (check_keys && (!table || records.length || review))
 				return fail('Use check_keys with table and records: [] only. Omit review.');
 			if (table !== undefined) {
@@ -170,6 +191,8 @@ export function registerImportTools(
 				const caps = envelope?.['io.modelcontextprotocol/clientCapabilities'] as
 					{ elicitation?: { form?: unknown } } | undefined;
 				return captureRecords(ctx, table, source, records, {
+					stage: !!stage && !dry_run,
+					batch: pending_batch,
 					checkKeys: check_keys,
 					review: !!review && !dry_run,
 					forms: !!caps?.elicitation?.form,

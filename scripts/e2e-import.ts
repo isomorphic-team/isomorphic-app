@@ -12,6 +12,13 @@
 // In both modes the content index runs on a real SQLite database via node:sqlite,
 // shimmed to the D1 surface brain-index uses, so ensureFresh / key discovery run for
 // real.
+import {
+	draftSummary,
+	readBatch,
+	stageBatch,
+	expireDrafts,
+	draftKeys
+} from '../src/lib/pending-records.ts';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { serveMcp, serverOptions } from '../src/lib/mcp-serve.ts';
 import { McpServer } from '@modelcontextprotocol/server';
@@ -31,7 +38,9 @@ const brain = await scratchBrain('brain-import-e2e', 'Importer E2E test, safe to
 const { store, locator, brainId, name, headSha } = brain;
 
 const server = new McpServer({ name: 'import-e2e', version: '0.0.0' });
+let actorUserId = 'editor-one';
 const getContext = async () => ({
+	actorUserId,
 	store,
 	locator,
 	role: 'owner' as const,
@@ -435,13 +444,13 @@ try {
 		}
 	);
 	let prompts = 0;
-	let next: 'mixed' | 'cancel' | 'stale' | 'harvest' = 'mixed';
+	let next: 'mixed' | 'cancel' | 'stale' | 'harvest' | 'discard' = 'mixed';
 	reviewer.setRequestHandler('elicitation/create', async (request) => {
 		prompts++;
 		if (next === 'mixed')
 			check(
 				'the person sees each source key and observation before choosing',
-				JSON.stringify(request.params).includes('calendar:first') &&
+				JSON.stringify(request.params).includes(':first') &&
 					JSON.stringify(request.params).includes('Pilot finished')
 			);
 		if (next === 'harvest')
@@ -451,6 +460,11 @@ try {
 					string,
 					string
 				>
+			};
+		if (next === 'discard')
+			return {
+				action: 'accept' as const,
+				content: { item1: 'Discard draft' } as Record<string, string>
 			};
 		if (next === 'cancel') return { action: 'cancel' as const };
 		if (next === 'stale')
@@ -610,7 +624,170 @@ try {
 			again.text
 		);
 	}
+	// A scheduled, form-less client can hand off to another connection.
+	const beforeStage = await headSha();
+	const scheduled = { ...batch, source: 'scheduled', review: undefined, stage: true };
+	await call('sync_records', { ...scheduled, dry_run: true });
+	const empty = await call('validate', { focus: 'pending' });
+	check('dry runs leave no draft', empty.text.includes('No pending'), empty.text);
+	const staged = await call('sync_records', scheduled);
+	const pending_batch = staged.sc.pending_batch;
+	check(
+		'staging creates a private batch without writing the brain',
+		typeof pending_batch === 'string' &&
+			staged.sc.staged === 4 &&
+			!staged.text.includes('Pilot finished') &&
+			(await headSha()) === beforeStage,
+		staged.text
+	);
+	if (typeof pending_batch === 'string') {
+		const resume = { table, source: 'scheduled', records: [], pending_batch };
+		const scheduledCheck = {
+			...resume,
+			pending_batch: undefined,
+			check_keys: ['first', 'later', 'unseen']
+		};
+		const skipped = await call('sync_records', scheduledCheck);
+		check(
+			'preflight avoids repeat extraction of queued keys',
+			JSON.stringify(skipped.sc.needed) === '["unseen"]',
+			skipped.text
+		);
+		const replay = await call('sync_records', {
+			...scheduled,
+			records: [{ key: 'first', fields: { occurred_at: '2026-04-01', gist: 'Changed draft' } }]
+		});
+		check(
+			'a rerun cannot replace pending data',
+			!replay.isError && replay.sc.staged === 0,
+			replay.text
+		);
+		const inbox = await call('validate', { focus: 'pending' });
+		const queuedWeek = await call('validate', { focus: 'week', weekEnding: '2026-04-04' });
+		check(
+			'pending work discoverable separately from weekly evidence',
+			inbox.text.includes('2026-04-01') &&
+				inbox.text.includes('2026-04-02') &&
+				!inbox.text.includes('Pilot finished') &&
+				inbox.text.includes(pending_batch) &&
+				inbox.text.includes('scheduled') &&
+				queuedWeek.text.includes('pending') &&
+				!queuedWeek.text.includes('Payload later'),
+			inbox.text
+		);
+		actorUserId = 'editor-two';
+		const hidden = await call('validate', { focus: 'pending' });
+		const stolen = await call('sync_records', resume);
+		check(
+			'another editor cannot read or resume the batch',
+			!hidden.text.includes(pending_batch) &&
+				stolen.isError &&
+				!stolen.text.includes('Pilot finished'),
+			stolen.text
+		);
+		actorUserId = 'editor-one';
+		const readback = await call('sync_records', resume);
+		check(
+			'form-less clients can inspect without saving',
+			readback.text.includes('Pilot finished') &&
+				!readback.text.includes('Changed draft') &&
+				(await headSha()) === beforeStage,
+			readback.text
+		);
+		for (const args of [
+			{ ...scheduled, review: true },
+			{ ...scheduled, check_keys: ['first'] },
+			{ ...resume, records: input.records },
+			{ ...resume, source: 'elsewhere' },
+			{ ...scheduled, table: undefined, source_owned: OWNED }
+		]) {
+			const refused = await call('sync_records', args);
+			check(
+				'reject conflicting or misrouted queue arguments',
+				refused.isError && (await headSha()) === beforeStage,
+				refused.text
+			);
+		}
+		next = 'cancel';
+		await review({ ...resume, review: true });
+		check(
+			'cancel retains the whole batch',
+			(await call('sync_records', resume)).text.includes('Payload ignored') &&
+				(await headSha()) === beforeStage
+		);
+		next = 'mixed';
+		const approved = await review({ ...resume, review: true });
+		await replicationLag();
+		const remainder = await call('sync_records', resume);
+		check(
+			'only skipped drafts remain after approval',
+			!approved.isError &&
+				remainder.text.includes('Payload later') &&
+				!remainder.text.includes('Payload ignored') &&
+				!remainder.text.includes('Payload private') &&
+				!remainder.text.includes('Pilot finished') &&
+				!!(await readPage(month))?.content.includes('scheduled:first'),
+			remainder.text
+		);
+		const prior = (await readPage(table))!.content;
+		await humanWrite(table, prior.replace('gist (text', 'summary (text'), 'Change required column');
+		await replicationLag();
+		const staleDraft = await call('sync_records', resume);
+		check(
+			'schema drift prevents stale draft admission',
+			staleDraft.text.includes('Unavailable for saving') && staleDraft.text.includes('summary'),
+			staleDraft.text
+		);
+		await humanDelete(table, 'Remove table before clearing the stale draft');
+		await replicationLag();
+		const beforeDiscard = await headSha();
+		next = 'discard';
+		const discard = await review({ ...resume, review: true });
+		const cleared = await call('validate', { focus: 'pending' });
+		const untouched = (await headSha()) === beforeDiscard;
+		await humanWrite(table, prior, 'Restore declaration');
+		await replicationLag();
+		const recheck = await call('sync_records', scheduledCheck);
+		check(
+			'discard after table removal leaves Git untouched and permits future reuse',
+			!discard.isError &&
+				cleared.text.includes('No pending') &&
+				JSON.stringify(recheck.sc.needed) === '["later","unseen"]' &&
+				untouched,
+			JSON.stringify(discard).slice(0, 180)
+		);
+	}
 	await reviewer.close();
+	// D1 scope, quota, concurrent retries, and expiry independent of the source store.
+	const owner = { db, brainId, actorUserId };
+	const [a, b] = await Promise.all([
+		stageBatch(owner, table, 'race', input.records),
+		stageBatch(owner, table, 'race', input.records)
+	]);
+	check('simultaneous staging has a single winner', (a?.staged ?? 0) + (b?.staged ?? 0) === 1);
+	const id = a?.pending_batch ?? b?.pending_batch ?? '';
+	check(
+		'a batch cannot cross brains',
+		!(await readBatch({ ...owner, brainId: 'another' }, table, 'race', id)).length
+	);
+	const fill = Array.from({ length: 98 }, (_, i) => ({ ...input.records[0], key: String(i) }));
+	await stageBatch(owner, table, 'fill', fill);
+	check(
+		'a batch exceeding quota is never partially staged',
+		!(await stageBatch(owner, table, 'overflow', batch.records)) &&
+			!(await draftKeys(owner, table, 'overflow')).size
+	);
+	await db.prepare('UPDATE pending_records SET expires_at=0 WHERE brain_id=?1').bind(brainId).run();
+	check(
+		'expired drafts are invisible before cleanup',
+		!(await draftSummary(owner)).length && !(await readBatch(owner, table, 'race', id)).length
+	);
+	await expireDrafts(db);
+	check(
+		'expiration removes the payloads',
+		(await db.prepare('SELECT count(*) AS n FROM pending_records').first<{ n: number }>())?.n === 0
+	);
+
 	// Inside the try on purpose: `done()` sets process.exitCode rather than exiting,
 	// so the finally below still deletes the scratch brain.
 	done();

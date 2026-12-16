@@ -20,8 +20,8 @@ for review and stores approved rows. The record flow makes no model calls.
 > claim. Keep private material out of shared brains.
 >
 > When I am present, ask me about each item using `review: true`. If I am away or
-> forms are unavailable, leave records unsaved and report the source window to
-> revisit. Never route around approval by writing a monthly file or a page per event.
+> forms are unavailable, stage the derived rows for my review with `stage: true`
+> and omit `review`. Never route around approval by writing a monthly file or a page per event.
 > Summarize page changes, records saved or proposed, and missing source coverage separately.
 
 ## How a mixed harvest works
@@ -87,8 +87,37 @@ This previews the rows. If `canReview` was true and the person is present,
 include `review: true` on the batch to request the form directly. The server
 rechecks the keys and schema. Save records the event, Skip leaves it eligible,
 and Not a record or Exclude remembers a fingerprint and decision. A key check
-never reserves a row. An unattended run leaves no server-side draft, so overlap
-the time window when the person returns. Preview text may remain in client history.
+never reserves a row. Preview text may remain in client history.
+
+## Review an unattended harvest
+
+> Show me my pending harvests in the team brain. Start with the oldest batch,
+> summarize what changed, and ask me about each item.
+
+1. On an authorized unattended run, add `"stage": true` to the second call above.
+   Omit `review`. Only send derived fields suitable for this brain. The reply gives
+   the number staged and a `pending_batch` ID. Ordinary previews and dry runs
+   leave no draft. A repeated key check skips your queued items. The first version
+   stays pending even if the next harvest proposes different fields.
+2. Later call `validate` with `focus: "pending"` using the same account and brain.
+   This lists your batches, oldest first. Full and weekly checks show the outstanding
+   count across all dates. Drafts are excluded from weekly evidence and totals.
+3. Pass the returned `table`, `source` and `pending_batch` to `sync_records` with
+   `records: []`. This previews the stored fields without fetching sources again.
+   Add `review: true` on a client supporting MCP forms to decide. A client without
+   forms can stage and preview but cannot admit records.
+4. Skip leaves the item pending. Discard draft removes it and allows fresh extraction.
+   Saved or suppressed items leave the queue when the write lands or a pull request
+   is opened. Cancellation keeps the whole batch. If a link or field no longer
+   validates, skip or discard the affected draft and harvest it again.
+
+Drafts contain the opaque source key and derived fields. They live in the platform
+database, or local SQLite when running locally, outside Git and page search.
+Each account has room for 100 drafts per brain. A batch that exceeds the remaining
+capacity must be retried after review. Drafts expire 30 days after staging.
+Expired drafts stop appearing immediately. An hourly hosted cleanup removes expired
+rows in batches. Local cleanup runs on queue access. Disconnecting a brain purges
+its queue. Anyone sharing a single local or static identity shares its drafts.
 
 Run `validate` with `focus: "week"` and `weekEnding: "2026-05-05"` to check
 the example after the write lands. On a protected brain, wait for the pull

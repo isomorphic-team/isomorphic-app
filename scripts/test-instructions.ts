@@ -232,7 +232,7 @@ console.log('\nthe guidance');
 		);
 	has(
 		'harvest routes to discovery and key check',
-		/HARVEST.*list_pages.*tables.*sync_records.*check_keys/
+		/HARVEST.*list_pages.*tables.*sync_records.*check_keys.*stage: true.*focus pending/
 	);
 	has('answer from the brain first', 'ANSWER FROM THE BRAIN FIRST');
 	has('read_page is for the model, view_page for the user', 'Use read_page (not view_page)');
