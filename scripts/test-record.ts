@@ -27,6 +27,7 @@ import {
 	describeChange,
 	type Change
 } from '../src/lib/change-record.ts';
+import { weeklyReview } from '../src/lib/weekly-review.ts';
 import { weeklyItems, weeklySources } from '../src/lib/weekly-records.ts';
 import { parsePaths } from '../src/lib/brain-config.ts';
 import type { BrainConfig } from '../src/lib/brain-policy.ts';
@@ -582,6 +583,56 @@ check(
 	check(
 		'undeclared shards are ignored',
 		!weeklyItems(files, end).items.some((i) => i.kind === 'record')
+	);
+}
+
+{
+	const paths = Array.from({ length: 4998 }, (_, i) => `people/${i}.md`);
+	paths.push('meetings/2026-05-01-a.md', 'meetings/2026-05-01-b.md');
+	const listPages = async () => paths.map((path) => ({ path, title: path }));
+	let loaded = 0;
+	const report = await weeklyReview(
+		{
+			listPages,
+			pageContents: async (selected, maxBytes) => {
+				loaded += selected.length;
+				check('weekly body reads set a storage-side byte limit', maxBytes === 128 * 1024);
+				return new Map([
+					[selected[0], '## Decisions\n' + '- First meeting\n'.repeat(25)],
+					[selected[1], '## Action items\n- Second meeting']
+				]);
+			}
+		},
+		'2026-05-01'
+	);
+	check(
+		'a large brain loads only relevant bodies and shares the preview between sources',
+		loaded === 2 &&
+			report.includes('Second meeting') &&
+			report.includes('Showing 20 of 26') &&
+			report.split('First meeting').length === 20
+	);
+	const missing = await weeklyReview(
+		{ listPages, pageContents: async () => new Map() },
+		'2026-05-01'
+	);
+	check(
+		'an oversized or missing body never produces a false empty week',
+		missing.includes('incomplete') && missing.includes('2026-05-01-a.md')
+	);
+	paths.push(...Array.from({ length: 51 }, (_, i) => `meetings/2026-05-01-${i}.md`));
+	const overflow = await weeklyReview(
+		{
+			listPages,
+			pageContents: async () => {
+				throw new Error('too many bodies');
+			}
+		},
+		'2026-05-01'
+	);
+	check(
+		'a week over budget is reported before loading any bodies',
+		overflow.includes('incomplete')
 	);
 }
 

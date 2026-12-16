@@ -76,7 +76,9 @@ For a narrow conversation, `validate` takes `focus`. `questions` reads
 `wiki/open-questions.md` from the store. Only an explicit link labeled `decision` in the
 preview triggers an indexed lookup of the expected result, outcome and optional lesson.
 `due` reads the indexed page list, fields and
-dismissals, sharing `datesFor` with the full report. Neither runs maintenance checks.
+dismissals, sharing `datesFor` with the full report. The `week` focus selects bounded weekly sources from indexed paths
+before loading bodies. It reads monthly records and separate meeting candidates.
+No focused report runs maintenance checks.
 
 Without a focus, `validate` reports two things. **Defects** (broken links, `brokenLinkReport`) have one right
 answer, carry no key, and cannot be silenced. **Findings** are advisory, carry a stable

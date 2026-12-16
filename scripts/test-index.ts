@@ -1104,6 +1104,12 @@ console.log('\nDerived state keyed by brain_id: the 0011 re-key');
 		(await loadDatedPages(db, store, repo, brainId, config)) === null && meta() === undefined
 	);
 	await readUntilConverged(5);
+	const pagesForWeek = d1Index(db)(brainId);
+	check(
+		'weekly body size limit excludes oversized files at the index',
+		(await pagesForWeek.pageContents(['wiki/d.md'], 1)).size === 0 &&
+			(await pagesForWeek.pageContents(['wiki/d.md'], 1024)).has('wiki/d.md')
+	);
 	const testPaths = () =>
 		d1Index(db)(brainId).currentTestPaths(store, repo, config, 'wiki/p-0000.md', 'Page 0000 rev0');
 	check('current tests resolve against page titles', (await testPaths()).join() === 'wiki/d.md');

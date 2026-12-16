@@ -102,7 +102,9 @@ console.log('\ncommitments');
 	);
 	check(
 		'it routes conversational due and open question requests to focused validation',
-		line.includes('focus: "due"') && line.includes('focus: "questions"')
+		line.includes('focus: "due"') &&
+			line.includes('focus: "questions"') &&
+			line.includes('focus: "week"')
 	);
 	check(
 		'it sends what-is-due questions to validate',

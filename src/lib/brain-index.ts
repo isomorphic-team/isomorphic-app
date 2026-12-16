@@ -995,7 +995,8 @@ export async function loadDatedPages(
 export async function loadPageContents(
 	db: D1Database,
 	brainId: string,
-	paths: string[]
+	paths: string[],
+	maxBytes?: number
 ): Promise<Map<string, string>> {
 	const byPath = new Map<string, string>();
 	const CHUNK = 50; // bound per-statement bind params (D1 caps ~100)
@@ -1005,9 +1006,9 @@ export async function loadPageContents(
 		const rows = await db
 			.prepare(
 				`SELECT path, content FROM brain_pages
-				 WHERE brain_id = ?1 AND path IN (${placeholders})`
+				 WHERE brain_id = ?1 AND path IN (${placeholders}) ${maxBytes === undefined ? '' : 'AND length(CAST(content AS BLOB)) <= ?'}`
 			)
-			.bind(brainId, ...chunk)
+			.bind(brainId, ...chunk, ...(maxBytes === undefined ? [] : [maxBytes]))
 			.all<{ path: string; content: string }>();
 		for (const r of rows.results) byPath.set(r.path, r.content);
 	}
@@ -1081,7 +1082,7 @@ export interface BrainIndex {
 	listPages(): Promise<{ path: string; title: string }[]>;
 	/** Each page's git blob sha, as indexed. */
 	pageShas(): Promise<Map<string, string>>;
-	pageContents(paths: string[]): Promise<Map<string, string>>;
+	pageContents(paths: string[], maxBytes?: number): Promise<Map<string, string>>;
 	graph(config: BrainConfig): Promise<ResolvedGraph>;
 	allFields(): Promise<Map<string, PageFields>>;
 	fieldsFor(paths: string[]): Promise<Map<string, PageFields>>;
@@ -1134,7 +1135,7 @@ export const d1Index =
 		hasPages: () => hasIndexedPages(db, brainId),
 		listPages: () => listIndexedPages(db, brainId),
 		pageShas: () => readPageShas(db, brainId),
-		pageContents: (paths) => loadPageContents(db, brainId, paths),
+		pageContents: (paths, maxBytes) => loadPageContents(db, brainId, paths, maxBytes),
 		graph: (config) => loadResolvedGraph(db, brainId, config),
 		allFields: () => loadAllFields(db, brainId),
 		fieldsFor: (paths) => loadFieldsFor(db, brainId, paths),
