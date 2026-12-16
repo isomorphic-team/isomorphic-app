@@ -52,6 +52,7 @@ import {
 import type { BrainContext } from './librarian.ts';
 import type { TenantOpts } from '../lib/orgs.ts';
 import { brainArg, fail, ok } from './shared.ts';
+import { captureRecords } from './record-capture.ts';
 import { toolAnnotations } from '../lib/tool-annotations.ts';
 
 const MAX_RECORDS_PER_CALL = 200;
@@ -68,9 +69,15 @@ export function registerImportTools(
 		{
 			...toolAnnotations('Sync records from an external source', 'destructive'),
 			description:
-				'Non-destructively upsert a batch of keyed records from an external source (spreadsheet, CRM…) into the brain. Creates new pages, updates ONLY the declared source-owned frontmatter on existing pages (found by source_key, wherever they moved), and never touches human-written prose, human-added fields, or pages. Deletions are only ever PROPOSED (pass the full key manifest to detect them). Send large imports in batches; include `manifest` on the final call. Re-running with unchanged data is a no-op.',
+				'For dated occurrences, read the Record Table declaration and pass its path as table, a stable source id and up to ten records with key and fields. This only validates and previews. Omit source_owned. For page imports, non-destructively upsert a batch of keyed records from an external source (spreadsheet, CRM…) into the brain. Creates new pages, updates ONLY the declared source-owned frontmatter on existing pages (found by source_key, wherever they moved), and never touches human-written prose, human-added fields, or pages. Deletions are only ever PROPOSED (pass the full key manifest to detect them). Send large imports in batches; include `manifest` on the final call. Re-running with unchanged data is a no-op.',
 			inputSchema: z.object({
 				brain: brainArg,
+				table: z
+					.string()
+					.optional()
+					.describe(
+						'Record Table declaration path, e.g. wiki/records/calls.md. Omit for page imports.'
+					),
 				source: z
 					.string()
 					.regex(/^[a-z0-9][a-z0-9_-]*$/)
@@ -96,7 +103,10 @@ export function registerImportTools(
 				source_owned: z
 					.array(z.string())
 					.min(1)
-					.describe('Frontmatter keys the source owns and may update, e.g. ["title","email"].'),
+					.optional()
+					.describe(
+						'Required for page imports. Frontmatter keys the source owns and may update, e.g. ["title","email"].'
+					),
 				manifest: z
 					.array(z.string())
 					.optional()
@@ -112,7 +122,7 @@ export function registerImportTools(
 				dry_run: z.boolean().optional().describe('Plan and report only — no write. Default false.')
 			})
 		},
-		async ({ source, records, source_owned, manifest, adopt_existing, dry_run, brain }) => {
+		async ({ table, source, records, source_owned, manifest, adopt_existing, dry_run, brain }) => {
 			const ctx = await getContext({ requires: 'editor', brain });
 			const { index, store, locator, config, author } = ctx;
 
@@ -121,6 +131,13 @@ export function registerImportTools(
 					'This brain declares sourceOfTruth: "source", which is not supported yet — the importer only implements app-authored semantics (curation wins). Remove the declaration to import.'
 				);
 			}
+			if (table !== undefined) {
+				if (source_owned !== undefined || manifest !== undefined || adopt_existing !== undefined)
+					return fail('Do not combine table capture with page import options.');
+				return captureRecords(ctx, table, source, records);
+			}
+			if (!source_owned)
+				return fail('Page imports require source_owned. For dated records supply table instead.');
 			const reserved = source_owned.filter((k) => RESERVED_FIELDS.has(k));
 			if (reserved.length) {
 				return fail(`source_owned may not include importer-managed keys: ${reserved.join(', ')}.`);

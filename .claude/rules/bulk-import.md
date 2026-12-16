@@ -38,3 +38,12 @@ Invariants, in order:
 - `pnpm test:e2e-import` runs the importer end to end offline in CI; `--github` runs it against
   a scratch repo.
 - **Not built:** a reconciliation widget.
+
+## Table proposals
+
+The optional `table` path selects a separate `sync_records` planner. Page imports still
+require `source_owned`. Table proposals carry a stable key and derived fields only, with
+no page path or body. Read the declaration at the write base, parse exactly one schema
+and resolve links against the active brain. An `under` path is relative to the folder
+containing `records/`. Reject the whole batch on validation errors. A plain table call
+is a read-only preview. Never pass these rows to the page importer.

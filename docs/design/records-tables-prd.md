@@ -482,8 +482,15 @@ are directly readable by path and their links still participate in backlinks.
 `record-index.ts` stores source positions so colliding keys across all months of
 one table can be withheld without arbitrarily choosing a winner. Refresh replaces a
 month’s rows, links and version in one transaction. Weekly review reads a bounded
-date window. Existing meeting notes supply separate candidates. Schema validation,
-aggregation and admission remain open.
+date window. Existing meeting notes supply separate candidates.
+
+**Schema preview.** Read the declaration, then call `sync_records` with `table`
+(the declaration path), `source` and up to ten `records` with a stable key and fields.
+An empty array reports the columns. The default call checks the proposals without
+saving. Dates, enums, text, numeric and boolean values use strings. Send page links
+as whole wikilinks and multiple subjects as an array. A link restriction such as
+`under: people/` is relative to the folder containing `records/`. Existing handwritten
+rows still use the structural reader. The proposal validator does not rewrite them.
 
 **Phase 1: Records layer, read-only.** Items 1 to 7 and 11. Rows land by hand or by script;
 views work. Proves storage, indexing, and query design without depending on capture adoption.
