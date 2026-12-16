@@ -338,6 +338,17 @@ try {
 	check('dry run plans a create', !r.isError && (r.sc.created as unknown[])?.length === 1, r.text);
 	check('dry run writes nothing', (await headSha()) === shaDry);
 
+	const beforeOffer = await headSha();
+	const offer = await call('list_pages', { tables: true });
+	const starter = offer.sc.starter as Record<string, unknown> | undefined;
+	check(
+		'first harvest offers an optional create-only activity table without writing',
+		starter?.path === 'wiki/records/activity.md' &&
+			starter.mode === 'create' &&
+			offer.text.includes('write_page') &&
+			beforeOffer === (await headSha()),
+		offer.text
+	);
 	const table = 'wiki/records/calls.md';
 	await humanWrite(
 		table,
@@ -359,7 +370,8 @@ try {
 	const catalog = await call('list_pages', { tables: true });
 	check(
 		'table discovery gives the schema without unrelated pages',
-		catalog.text.includes(table) &&
+		!catalog.sc.starter &&
+			catalog.text.includes(table) &&
 			catalog.text.includes('occurred_at') &&
 			catalog.text.includes('orgs/') &&
 			!catalog.text.includes(ada.path),
@@ -368,7 +380,7 @@ try {
 	const none = await call('list_pages', { tables: true, prefix: 'wiki/people/' });
 	check(
 		'table discovery respects prefix',
-		!none.text.includes(table) && none.text.includes('No record tables'),
+		!none.sc.starter && !none.text.includes(table) && none.text.includes('No record tables'),
 		none.text
 	);
 	const input = {
@@ -423,7 +435,7 @@ try {
 		}
 	);
 	let prompts = 0;
-	let next: 'mixed' | 'cancel' | 'stale' = 'mixed';
+	let next: 'mixed' | 'cancel' | 'stale' | 'harvest' = 'mixed';
 	reviewer.setRequestHandler('elicitation/create', async (request) => {
 		prompts++;
 		if (next === 'mixed')
@@ -432,6 +444,14 @@ try {
 				JSON.stringify(request.params).includes('calendar:first') &&
 					JSON.stringify(request.params).includes('Pilot finished')
 			);
+		if (next === 'harvest')
+			return {
+				action: 'accept' as const,
+				content: { item1: 'Save', item2: 'Save', item3: 'Save', item4: 'Save' } as Record<
+					string,
+					string
+				>
+			};
 		if (next === 'cancel') return { action: 'cancel' as const };
 		if (next === 'stale')
 			await humanWrite('wiki/edit.md', 'A concurrent change', 'Change the review base');
@@ -533,6 +553,63 @@ try {
 		!!staleResult.isError && (await readPage(month))?.content === content,
 		JSON.stringify(staleResult).slice(0, 200)
 	);
+	if (starter) {
+		await replicationLag();
+		const setup = await call('write_page', starter);
+		check('write_page can create the offered table', !setup.isError, setup.text);
+		await replicationLag();
+		const tables = await call('list_pages', { tables: true });
+		check(
+			'new table discoverable for the next harvest',
+			tables.text.includes(String(starter.path)) && tables.text.includes('provenance'),
+			tables.text
+		);
+		const harvest = {
+			table: starter.path,
+			source: 'harvest',
+			records: [
+				['meeting', 'meeting:abc', 'Pilot scoped'],
+				['document', 'doc:abc:v2', 'Scope published'],
+				['email', 'mail:abc', 'Sponsor replied'],
+				['chat', 'chat:team:abc', 'Rollout confirmed']
+			].map(([kind, key, gist]) => ({
+				key,
+				fields: {
+					kind,
+					occurred_at: '2026-05-01',
+					gist,
+					unit: '[[Acme Health]]',
+					provenance: 'ref-' + key
+				}
+			}))
+		};
+		next = 'harvest';
+		const admission = await review({ ...harvest, review: true });
+		check(
+			'one form reviews four client-derived sources',
+			!admission.isError && prompts === 4,
+			JSON.stringify(admission).slice(0, 300)
+		);
+		await replicationLag();
+		const report = await call('validate', { focus: 'week', weekEnding: '2026-05-05' });
+		check(
+			'weekly review keeps each source reference and project',
+			harvest.records.every(
+				(r) => report.text.includes(r.fields.provenance) && report.text.includes(r.fields.gist)
+			) && report.text.includes('[[Acme Health]]'),
+			report.text
+		);
+		const again = await call('sync_records', {
+			...harvest,
+			records: [],
+			check_keys: harvest.records.map((r) => r.key)
+		});
+		check(
+			'replaying a mixed harvest needs no extraction',
+			JSON.stringify(again.sc.needed) === '[]',
+			again.text
+		);
+	}
 	await reviewer.close();
 	// Inside the try on purpose: `done()` sets process.exitCode rather than exiting,
 	// so the finally below still deletes the scratch brain.

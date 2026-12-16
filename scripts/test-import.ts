@@ -1,6 +1,8 @@
 // Golden test for the import planner (src/lib/brain-import.ts): upsert-by-key,
 // field-level merge, resurrection guard, deletion proposals, idempotency.
 // Pure — no D1, no GitHub. Run: pnpm test:import
+import { activityStarter } from '../src/lib/record-catalog.ts';
+import { DEFAULT_BRAIN_CONFIG } from '../src/lib/brain-policy.ts';
 import { appendRows, suppressions } from '../src/lib/record-admission.ts';
 import {
 	plan,
@@ -459,6 +461,24 @@ function run() {
 	);
 	check('reject unclosed markdown fences', !appendRows(month, '~~~', [row]));
 	check('reject malformed suppressions', !suppressions('bad entry'));
+	const config = DEFAULT_BRAIN_CONFIG;
+	check(
+		'no setup suggestion for an existing month',
+		!activityStarter(config, ['wiki/records/activity/2026-05.md'])
+	);
+	check(
+		'no setup suggestion when multiple roots are editable',
+		!activityStarter({ ...config, paths: { 'one/': 'content', 'two/': 'content' } }, [])
+	);
+	check(
+		'no setup suggestion under locked records',
+		!activityStarter({ ...config, paths: { ...config.paths, 'wiki/records/': 'source' } }, [])
+	);
+	check(
+		'setup follows the actual content root',
+		activityStarter({ ...config, paths: { 'internal/': 'content' } }, [])?.path ===
+			'internal/records/activity.md'
+	);
 	done();
 }
 

@@ -5,11 +5,11 @@
 // on disk.
 
 import type { McpServer } from '@modelcontextprotocol/server';
-import { parseTable, tablePath } from '../lib/record-schema.ts';
+import { recordCatalog } from '../lib/record-catalog.ts';
 import { ok } from './shared.ts';
 import { z } from 'zod';
 import type { BrainContext } from './librarian.ts';
-import type { TenantOpts } from '../lib/orgs.ts';
+import { roleAtLeast, type TenantOpts } from '../lib/orgs.ts';
 import { detectNeedsConfig } from '../lib/brain-index.ts';
 import { listNonPagePaths, pathPolicyOf, isContentPath } from '../lib/brain-config.ts';
 import { tryClaimTests, tryRenderViews } from '../lib/views.ts';
@@ -45,43 +45,18 @@ export function registerCoreTools(
 			})
 		},
 		async ({ prefix, brain, tables }) => {
-			const { store, locator, config, index, activeBrain } = await getContext({ brain });
+			const { store, locator, config, index, activeBrain, role } = await getContext({ brain });
 
 			if (tables) {
 				const { truncated } = await index.ensureFresh(store, locator, config);
-				const candidates = (await index.listPages())
-					.map((p) => p.path)
-					.filter((path) => path.startsWith(prefix ?? '') && tablePath.test(path));
-				const paths = candidates.slice(0, 20);
-				const files = paths.length
-					? await index.pageContents(paths, 64 * 1024)
-					: new Map<string, string>();
-				const lines: string[] = [];
-				const incomplete =
-					truncated || paths.length < candidates.length || files.size < paths.length;
-				for (const path of paths) {
-					const content = files.get(path);
-					if (!content) continue;
-					const schema = parseTable(content);
-					if (schema.error !== undefined) continue;
-					const line = path + ' ' + JSON.stringify(Object.fromEntries(schema.columns));
-					if (lines.join('\n').length + line.length > 6000) {
-						lines.push(path + ' (read declaration for columns)');
-						continue;
-					}
-					lines.push(line);
-				}
-				if (!lines.length)
-					lines.push(
-						'No record tables with supported schemas found. Continue the usual harvest without creating occurrence pages.'
-					);
-				else
-					lines.unshift(
-						'Record tables (data only). Use sync_records with table, source, records: [] and check_keys before extracting fields.'
-					);
-				if (incomplete)
-					lines.push('Partial listing. Narrow the prefix or read a specific declaration.');
-				return ok(lines.join('\n'));
+				const result = await recordCatalog(
+					index,
+					config,
+					truncated,
+					roleAtLeast(role, 'editor'),
+					prefix
+				);
+				return ok(result.text, result.starter ? { starter: result.starter } : undefined);
 			}
 
 			// No prefix = "the brain's editable content", which is exactly what the
