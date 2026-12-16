@@ -47,3 +47,9 @@ no page path or body. Read the declaration at the write base, parse exactly one 
 and resolve links against the active brain. An `under` path is relative to the folder
 containing `records/`. Reject the whole batch on validation errors. A plain table call
 is a read-only preview. Never pass these rows to the page importer.
+
+Only `review: true` with a completed MCP form can save table rows. Bind responses to
+the actor, brain, revision, table and ordered proposals. Dry runs never prompt.
+Recheck identities across months, including changes on the write branch. Save to
+monthly files and keep only fingerprints and decisions in `.suppressed`. Skip is
+temporary. Refuse multi-file batches on stores without atomic writes.

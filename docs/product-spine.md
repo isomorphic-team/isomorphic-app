@@ -175,7 +175,7 @@ Where the vision takes it:
 
 Open seams:
 
-- Weekly review reads the dedicated record index. Capture and admission remain open.
+- Weekly review reads the dedicated record index. Editors can preview table rows in `sync_records` and request per-item approval in a supporting MCP client.
 - Nothing tells the agent which brain owns a fact, so it writes in whichever brain is active.
 
 ## 2. Answer from what we know

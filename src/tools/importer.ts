@@ -69,7 +69,7 @@ export function registerImportTools(
 		{
 			...toolAnnotations('Sync records from an external source', 'destructive'),
 			description:
-				'For dated occurrences, read the Record Table declaration and pass its path as table, a stable source id and up to ten records with key and fields. This only validates and previews. Omit source_owned. For page imports, non-destructively upsert a batch of keyed records from an external source (spreadsheet, CRM…) into the brain. Creates new pages, updates ONLY the declared source-owned frontmatter on existing pages (found by source_key, wherever they moved), and never touches human-written prose, human-added fields, or pages. Deletions are only ever PROPOSED (pass the full key manifest to detect them). Send large imports in batches; include `manifest` on the final call. Re-running with unchanged data is a no-op.',
+				'For dated occurrences, read the Record Table declaration and pass its path as table, a stable source id and up to ten records with key and fields. Preview first. Pass review: true for per-item confirmation in a supported MCP form. Never turn a skipped or declined item into a page. Omit source_owned. For page imports, non-destructively upsert a batch of keyed records from an external source (spreadsheet, CRM…) into the brain. Creates new pages, updates ONLY the declared source-owned frontmatter on existing pages (found by source_key, wherever they moved), and never touches human-written prose, human-added fields, or pages. Deletions are only ever PROPOSED (pass the full key manifest to detect them). Send large imports in batches; include `manifest` on the final call. Re-running with unchanged data is a no-op.',
 			inputSchema: z.object({
 				brain: brainArg,
 				table: z
@@ -94,7 +94,9 @@ export function registerImportTools(
 								// zod 4 wants the key schema named; without it the value widens to
 								// unknown and stops matching ImportRecord's fields.
 								.record(z.string(), z.union([z.string(), z.array(z.string())]))
-								.describe('Frontmatter facts. Only source-owned keys are ever written.'),
+								.describe(
+									'Table fields include occurred_at (YYYY-MM-DD). Use strings and arrays of wikilinks. Send records: [] to inspect columns. Page imports write source-owned frontmatter only.'
+								),
 							body: z.string().optional().describe('Initial body markdown (create only).')
 						})
 					)
@@ -119,10 +121,19 @@ export function registerImportTools(
 					.describe(
 						'Bind records to EXISTING unclaimed pages at their paths (merge source-owned fields, add the key, keep the body) instead of erroring. For adopting a brain that predates import keys. Default false.'
 					),
+				review: z
+					.boolean()
+					.optional()
+					.describe(
+						'Table mode only. Ask the person to save, skip or suppress each proposed row. Default preview only.'
+					),
 				dry_run: z.boolean().optional().describe('Plan and report only — no write. Default false.')
 			})
 		},
-		async ({ table, source, records, source_owned, manifest, adopt_existing, dry_run, brain }) => {
+		async (
+			{ table, source, records, source_owned, manifest, adopt_existing, dry_run, brain, review },
+			{ mcpReq }
+		) => {
 			const ctx = await getContext({ requires: 'editor', brain });
 			const { index, store, locator, config, author } = ctx;
 
@@ -134,8 +145,16 @@ export function registerImportTools(
 			if (table !== undefined) {
 				if (source_owned !== undefined || manifest !== undefined || adopt_existing !== undefined)
 					return fail('Do not combine table capture with page import options.');
-				return captureRecords(ctx, table, source, records);
+				const envelope = mcpReq.envelope as Record<string, unknown> | undefined;
+				const caps = envelope?.['io.modelcontextprotocol/clientCapabilities'] as
+					{ elicitation?: { form?: unknown } } | undefined;
+				return captureRecords(ctx, table, source, records, {
+					review: !!review && !dry_run,
+					forms: !!caps?.elicitation?.form,
+					responses: mcpReq.inputResponses
+				});
 			}
+			if (review !== undefined) return fail('Only use review with a table declaration.');
 			if (!source_owned)
 				return fail('Page imports require source_owned. For dated records supply table instead.');
 			const reserved = source_owned.filter((k) => RESERVED_FIELDS.has(k));

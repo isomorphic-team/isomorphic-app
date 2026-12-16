@@ -25,7 +25,7 @@ import {
 	MAX_SCAN_PAGES
 } from './brain-repo.ts';
 import { partitionRecords, refreshRecords } from './record-refresh.ts';
-import { recordWindow } from './record-index.ts';
+import { recordIdentities, recordWindow } from './record-index.ts';
 import { testsClaim } from './claim-record.ts';
 import { classifyMdLink } from './links.ts';
 import { BRAIN_INDEX_TABLES } from './brain-forget.ts';
@@ -1112,6 +1112,7 @@ export interface BrainIndex {
 	/** Drop every row, so the next read rebuilds from the store. */
 	reset(): Promise<void>;
 	hasPages(): Promise<boolean>;
+	recordIdentities(table: string, keys: string[]): ReturnType<typeof recordIdentities>;
 	recordWindow(start: string, end: string, limit: number): ReturnType<typeof recordWindow>;
 	listPages(): Promise<{ path: string; title: string }[]>;
 	/** Each page's git blob sha, as indexed. */
@@ -1167,6 +1168,7 @@ export const d1Index =
 			writeThroughIndex(db, brainId, config, baseSha, landedSha, writes, deletes, versions),
 		reset: () => resetIndex(db, brainId),
 		hasPages: () => hasIndexedPages(db, brainId),
+		recordIdentities: (table, keys) => recordIdentities(db, brainId, table, keys),
 		recordWindow: (start, end, limit) => recordWindow(db, brainId, start, end, limit),
 		listPages: () => listIndexedPages(db, brainId),
 		pageShas: () => readPageShas(db, brainId),

@@ -599,6 +599,10 @@ check(
 		'2026-05-01'
 	);
 	check(
+		'weekly review explains table capture',
+		report.includes('sync_records') && report.includes('review: true')
+	);
+	check(
 		'a large brain loads only relevant bodies and shares the preview between sources',
 		loaded === 2 &&
 			report.includes('Second meeting') &&
