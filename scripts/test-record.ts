@@ -27,6 +27,7 @@ import {
 	describeChange,
 	type Change
 } from '../src/lib/change-record.ts';
+import { weeklyItems, weeklySources } from '../src/lib/weekly-records.ts';
 import { parsePaths } from '../src/lib/brain-config.ts';
 import type { BrainConfig } from '../src/lib/brain-policy.ts';
 import {
@@ -518,6 +519,69 @@ check(
 		activityText({ ...base, entries: [entry], history: true }).includes(
 			'- 2026-01-02 — Ada: Edit X (abc1234)'
 		)
+	);
+}
+
+// Weekly activity is dated by occurrence, never the last edit.
+{
+	const end = '2026-03-03';
+	const table = 'wiki/records/interactions';
+	const row = (key: string, date: string) =>
+		`## ${key}\n\n- occurred_at: ${date}\n- subject: [[Ada]], [[Jay]]\n- gist: Two people, one call\n\nNotes span\nlines.\n\n`;
+	const meeting = 'wiki/Meetings/2026-02-25 Planning.md';
+	const files = new Map([
+		[
+			table + '.md',
+			'---\ntype: Record Table\n---\n# Schema\n```okf-table\nfield: occurred_at (date, required)\n```'
+		],
+		[
+			table + '/2026-02.md',
+			row('old', '2026-02-24') + row('mail:123', '2026-02-25') + row('bad', '2026-02-29')
+		],
+		[
+			table + '/2026-03.md',
+			row('mail:123', '2026-03-01') +
+				row('future', '2026-03-04') +
+				row('meeting:9', end) +
+				'```md\n' +
+				row('example', end) +
+				'```'
+		],
+		[
+			meeting,
+			'---\nupdated: 2026-05-02\n---\n## Decisions\n### Pricing\n1. Keep pricing.\n\n## Action items\n- [x] Closed\n- [ ] Ask for evidence.\n\n## Next steps\n- [Owner] Review.\n## Details\n- Unrelated'
+		],
+		['meetings/transcripts/2026-03-02.md', '## Decisions\n- Duplicate'],
+		['people/2026-03-02.md', '## Decisions\n- Not a meeting']
+	]);
+	const paths = weeklySources([...files.keys()], end);
+	check(
+		'weekly sources include both months and the declaration, skip transcripts and other folders',
+		paths.length === 4 && paths.includes(meeting)
+	);
+	const { items, skipped } = weeklyItems(files, end);
+	check(
+		'two subjects stay together, duplicate keys are withheld and invalid dates flagged',
+		items.filter((i) => i.kind === 'record').length === 1 &&
+			items[0]?.kind === 'record' &&
+			items[0].key === 'meeting:9' &&
+			items[0].prose.startsWith('Notes span\nlines.') &&
+			items[0]?.fields.subject.includes('[[Jay]]') &&
+			skipped === 3,
+		JSON.stringify(items)
+	);
+	check(
+		'meeting candidates keep decisions and open next steps only',
+		items
+			.filter((i) => i.kind !== 'record')
+			.map((i) => i.text)
+			.join('|') === 'Keep pricing.|Ask for evidence.|[Owner] Review.',
+		JSON.stringify(items)
+	);
+	files.delete(table + '.md');
+	check(
+		'undeclared shards are ignored',
+		!weeklyItems(files, end).items.some((i) => i.kind === 'record')
 	);
 }
 

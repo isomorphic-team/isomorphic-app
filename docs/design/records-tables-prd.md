@@ -474,6 +474,17 @@ It yields the field list empirically instead of by guess, the duplication rate (
 critically **the fraction of records naming a subject the brain can resolve**. Everything
 downstream is capped by that last number, and it is cheap to measure and expensive to assume.
 
+**Initial read path.** `record-shards.ts` parses monthly sections independently of
+the page model. The logical identity is the table path and source key. The monthly file
+is a storage container. `weekly-records.ts` reads only the months in a seven-day window
+and withholds colliding keys within those files. Existing dated meeting notes supply
+separate review candidates. An unchecked bullet alone cannot establish a commitment,
+and an edited date cannot establish when something happened. Keep the source path even
+when no participant link resolves. This first slice recognizes declarations and checks
+row structure and dates. Schema validation, a dedicated row index, global deduplication
+and admission are still open. Until the row index lands, the content index still sees
+each monthly file as a page.
+
 **Phase 1: Records layer, read-only.** Items 1 to 7 and 11. Rows land by hand or by script;
 views work. Proves storage, indexing, and query design without depending on capture adoption.
 
