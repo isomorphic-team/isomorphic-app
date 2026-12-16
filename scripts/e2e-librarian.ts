@@ -2755,6 +2755,12 @@ try {
 		{
 			const path = 'wiki/open-questions.md';
 			const before = await fileText(path);
+			const plain = 'wiki/retention.md';
+			await call('write_page', {
+				path: plain,
+				title: 'Retention',
+				content: 'Our customers tend to stay.'
+			});
 			const claim = 'wiki/renewal-pricing.md';
 			await call('write_page', {
 				path: claim,
@@ -2768,7 +2774,7 @@ try {
 				type: 'Decision',
 				content: 'Raise the renewal price.',
 				fields: {
-					tests: '[[Renewal pricing]]',
+					tests: ['[[Renewal pricing]]', '[[Retention]]'],
 					expected: 'Churn stays under 5%',
 					check_at: inDays(-1)
 				}
@@ -2815,9 +2821,22 @@ try {
 			);
 			const lesson = 'Check the cohort mix before changing prices again.';
 			await call('write_page', { path: decision, fields: { lesson } });
+			const read = await call('read_page', { path: plain });
 			check(
 				'a recorded interpretation appears alongside the result',
 				(await call('read_page', { path: claim })).text.includes(lesson)
+			);
+			const tests = read.sc.claimTests as
+				{ recent: { path: string; lesson: string; outcome: string }[] } | undefined;
+			check(
+				'a plain claim carries prior results separately from editable Markdown',
+				tests?.recent[0]?.path === decision &&
+					tests.recent[0].lesson === lesson &&
+					tests.recent[0].outcome === 'Churn reached 8%' &&
+					read.text === read.sc.markdown &&
+					read.text === (await fileText(plain)) &&
+					!record.sc.claimTests,
+				JSON.stringify(read.sc)
 			);
 			const link = '[decision](decisions/renewal-price.md)';
 			check(

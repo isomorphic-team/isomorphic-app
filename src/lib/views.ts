@@ -31,7 +31,6 @@
 // Worker-safe (no node:*). Callers MUST ensureFresh() before building a context.
 
 import type { BrainConfig } from './brain-config.ts';
-import { checkDateOf } from './advisories.ts';
 import type { BrainLocator, BrainStore } from './brain-repo.ts';
 import {
 	type ResolvedGraph,
@@ -39,8 +38,8 @@ import {
 	backlinksTo,
 	type BrainIndex
 } from './brain-index.ts';
-import { testsClaim } from './claim-record.ts';
-import { buildWikilinkIndex, relativePath, resolveRelative } from './wiki.ts';
+import { historyDate, recentTests, testsClaim } from './claim-record.ts';
+import { buildWikilinkIndex, pageTitle, relativePath, resolveRelative } from './wiki.ts';
 import {
 	type ViewSpec,
 	type ParsedView,
@@ -206,12 +205,8 @@ async function resolveRows(spec: ViewSpec, pagePath: string, ctx: ViewContext): 
 		}))
 		.filter((r) => {
 			if (names) {
-				const check = checkDateOf((key) => r.fields.get(key), 'history');
+				const check = historyDate(r.fields);
 				if (!check) return false;
-				if (check.key !== 'check_at') {
-					// A generic deadline on a mentioning page is not a prediction.
-					if (!r.fields.get('expected')?.some((v) => v.trim())) return false;
-				}
 				const relationship = testsClaim(r.fields.get('tests'), names, target)
 					? 'Tests this claim'
 					: 'Linked only';
@@ -405,6 +400,31 @@ export interface ViewDeps {
 	store: BrainStore;
 	locator: BrainLocator;
 	config: BrainConfig;
+}
+
+// Keep the source editable. Only the structured result carries this extra context.
+export async function tryClaimTests(
+	content: string,
+	path: string,
+	{ index, store, locator, config }: ViewDeps
+) {
+	try {
+		if (
+			hasViews(content) &&
+			segmentViews(content).some((s) => s.type === 'view' && s.view.spec?.record && !s.view.spec.of)
+		)
+			return;
+		const paths = await index.currentTestPaths(
+			store,
+			locator,
+			config,
+			path,
+			pageTitle(path, content)
+		);
+		if (paths.length) return recentTests(await index.fieldsFor(paths));
+	} catch (err) {
+		console.warn('[claim tests] failed to compute context', err);
+	}
 }
 
 export async function tryRenderViews(

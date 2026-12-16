@@ -1,3 +1,4 @@
+import { recentTests } from '../src/lib/claim-record.ts';
 // Golden test for the derived-views engine (src/lib/views.ts and the pure layer
 // it re-exports from src/lib/view-directives.ts). No D1, no GitHub: the
 // ViewContext is a fixed graph and field map over a small in-memory brain.
@@ -861,6 +862,23 @@ async function main() {
 		check(
 			'other view kinds refuse record mode',
 			!!parseViewSpec('kind: pages\nrecord: expectations').error
+		);
+	}
+
+	{
+		const rows = new Map<string, PageFields>();
+		for (let day = 1; day <= 5; day++) {
+			const fields: PageFields = new Map([['check_at', [`2026-12-0${day}`]]]);
+			if (day < 3) fields.set('outcome', ['x'.repeat(350)]);
+			rows.set(`${day}.md`, fields);
+		}
+		const summary = recentTests(rows);
+		check(
+			'claim context bounds excerpts and favors results over pending checks',
+			summary?.total === 5 &&
+				summary.recent.map((t) => t.path).join() === '2.md,1.md,5.md' &&
+				summary.recent[0].outcome?.length === 240 &&
+				summary.recent[2].outcome === null
 		);
 	}
 

@@ -10,7 +10,7 @@ import type { BrainContext } from './librarian.ts';
 import type { TenantOpts } from '../lib/orgs.ts';
 import { detectNeedsConfig } from '../lib/brain-index.ts';
 import { listNonPagePaths, pathPolicyOf, isContentPath } from '../lib/brain-config.ts';
-import { tryRenderViews } from '../lib/views.ts';
+import { tryClaimTests, tryRenderViews } from '../lib/views.ts';
 import type { ListPagesWire, ReadPageWire } from '../lib/tool-payloads.ts';
 import { toolAnnotations } from '../lib/tool-annotations.ts';
 
@@ -123,7 +123,7 @@ export function registerCoreTools(
 			// read pages at all. So view_page's description no longer names read_page,
 			// and the read-before-you-replace rule lives here, at the point of need.
 			description:
-				"Read a page: read_page returns the page's raw markdown source (frontmatter and body) as text, fetched from the brain repo. Use it whenever you need a page's contents to reason over, quote, or edit. Read a page before any write_page call that passes `content`, since that replaces the whole body and would destroy text you have not seen (to change only part of a page, prefer write_page's non-destructive `append` / `edits` arguments, which need no prior read). read_page returns text to you and shows nothing to the user.",
+				"Read a page: read_page returns the page's raw markdown source (frontmatter and body) as text, fetched from the brain repo. Use it whenever you need a page's contents to reason over, quote, or edit. Read a page before any write_page call that passes `content`, since that replaces the whole body and would destroy text you have not seen (to change only part of a page, prefer write_page's non-destructive `append` / `edits` arguments, which need no prior read). Before relying on a claim, check structuredContent.claimTests for prior results and lessons when available. A null outcome means no result was recorded. read_page returns text to you and shows nothing to the user.",
 			inputSchema: z.object({
 				path: z.string().describe('Path relative to the repo root, e.g. "AGENTS.md"'),
 				brain: z
@@ -152,9 +152,15 @@ export function registerCoreTools(
 			// carries the same page and version. No `view` key, so this stays a quiet
 			// read and never routes the MCP App.
 			const markdown = views?.snapshotted ?? text;
+			const claimTests = await tryClaimTests(text, path, { index, store, locator, config });
 			return {
 				content: [{ type: 'text' as const, text: markdown }],
-				structuredContent: { path, markdown, sha: file.version } satisfies ReadPageWire
+				structuredContent: {
+					path,
+					markdown,
+					sha: file.version,
+					...(claimTests ? { claimTests } : {})
+				} satisfies ReadPageWire
 			};
 		}
 	);

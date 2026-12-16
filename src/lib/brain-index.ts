@@ -24,6 +24,7 @@ import {
 	type BrainStore,
 	MAX_SCAN_PAGES
 } from './brain-repo.ts';
+import { testsClaim } from './claim-record.ts';
 import { classifyMdLink } from './links.ts';
 import { BRAIN_INDEX_TABLES } from './brain-forget.ts';
 import { searchIndexFts } from './search-fts-index.ts';
@@ -878,6 +879,75 @@ export interface DatedPage {
 /** The most dated pages `loadDatedPages` reads. */
 export const MAX_DATED_PAGES = 400;
 
+// Check freshness without triggering a rebuild.
+async function indexCurrent(
+	db: D1Database,
+	store: BrainStore,
+	repo: BrainLocator,
+	brainId: string,
+	config: BrainConfig
+) {
+	const liveSha = await store.branchRevision(repo, config.defaultBranch);
+	const meta = await db
+		.prepare(
+			`SELECT indexed_commit_sha, schema_version, rebuild_cursor
+			 FROM brain_index_meta WHERE brain_id = ?1`
+		)
+		.bind(brainId)
+		.first<{
+			indexed_commit_sha: string | null;
+			schema_version: number;
+			rebuild_cursor: string | null;
+		}>();
+	return !(
+		!meta ||
+		meta.indexed_commit_sha !== liveSha ||
+		(meta.schema_version ?? 0) < INDEX_SCHEMA_VERSION ||
+		meta.rebuild_cursor
+	);
+}
+
+// Narrow by the page's own names first. Only a possible hit pays for branch
+// verification and resolving collisions against the whole set of page titles.
+// Skip oversized sets instead of silently presenting an arbitrary partial history.
+async function currentTestPaths(
+	db: D1Database,
+	brainId: string,
+	store: BrainStore,
+	repo: BrainLocator,
+	config: BrainConfig,
+	path: string,
+	title: string
+): Promise<string[]> {
+	const limit = 1000;
+	const own = buildWikilinkIndex([{ path, title }]);
+	const candidates = async () => {
+		const { results } = await db
+			.prepare(
+				`SELECT path, value FROM brain_page_fields
+ WHERE brain_id = ?1 AND key = 'tests' LIMIT ${limit + 1}`
+			)
+			.bind(brainId)
+			.all<{ path: string; value: string }>();
+		if (results.length > limit) return [];
+		return results.filter((r) => r.path !== path && testsClaim([r.value], own, path));
+	};
+	let possible = await candidates();
+	if (!possible.length) return [];
+	if (!(await indexCurrent(db, store, repo, brainId, config))) {
+		// Local writes leave the index behind. Reconcile once, then recheck both
+		// freshness (the index can take several passes) and the link itself.
+		await ensureFresh(db, store, repo, brainId, config);
+		if (!(await indexCurrent(db, store, repo, brainId, config))) return [];
+		possible = await candidates();
+		if (!possible.length) return [];
+	}
+	const names = buildWikilinkIndex(await listIndexedPages(db, brainId));
+	return [
+		...new Set(possible.filter((r) => testsClaim([r.value], names, path)).map((r) => r.path))
+	];
+}
+
 /**
  * Pages that carry `check_at` or `due` and no recorded outcome, with all their indexed fields, or null when the
  * index does not reflect the branch tip right now (never built, mid-reindex, mid-rebuild, or
@@ -891,25 +961,7 @@ export async function loadDatedPages(
 	brainId: string,
 	config: BrainConfig
 ): Promise<DatedPage[] | null> {
-	const liveSha = await store.branchRevision(repo, config.defaultBranch);
-	const meta = await db
-		.prepare(
-			`SELECT indexed_commit_sha, schema_version, rebuild_cursor
-			 FROM brain_index_meta WHERE brain_id = ?1`
-		)
-		.bind(brainId)
-		.first<{
-			indexed_commit_sha: string | null;
-			schema_version: number;
-			rebuild_cursor: string | null;
-		}>();
-	if (
-		!meta ||
-		meta.indexed_commit_sha !== liveSha ||
-		(meta.schema_version ?? 0) < INDEX_SCHEMA_VERSION ||
-		meta.rebuild_cursor
-	)
-		return null;
+	if (!(await indexCurrent(db, store, repo, brainId, config))) return null;
 	const rows = await db
 		.prepare(
 			`SELECT DISTINCT p.path AS path, p.title AS title
@@ -1033,6 +1085,13 @@ export interface BrainIndex {
 	graph(config: BrainConfig): Promise<ResolvedGraph>;
 	allFields(): Promise<Map<string, PageFields>>;
 	fieldsFor(paths: string[]): Promise<Map<string, PageFields>>;
+	currentTestPaths(
+		store: BrainStore,
+		repo: BrainLocator,
+		config: BrainConfig,
+		path: string,
+		title: string
+	): Promise<string[]>;
 	/** Pages with a check date key and their fields, or null unless the index is current. See `loadDatedPages`. */
 	datedPages(
 		store: BrainStore,
@@ -1079,6 +1138,8 @@ export const d1Index =
 		graph: (config) => loadResolvedGraph(db, brainId, config),
 		allFields: () => loadAllFields(db, brainId),
 		fieldsFor: (paths) => loadFieldsFor(db, brainId, paths),
+		currentTestPaths: (store, repo, config, path, title) =>
+			currentTestPaths(db, brainId, store, repo, config, path, title),
 		datedPages: (store, repo, config) => loadDatedPages(db, store, repo, brainId, config),
 		search: (query, prefix, max, perPage) =>
 			timedSearch(

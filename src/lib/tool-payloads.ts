@@ -231,6 +231,16 @@ export interface ListPagesWire extends InBrain {
 }
 
 export interface ReadPageWire {
+	claimTests?: {
+		total: number;
+		recent: {
+			path: string;
+			checkDate: string;
+			expected?: string;
+			outcome: string | null;
+			lesson?: string;
+		}[];
+	};
 	path: string;
 	markdown: string;
 	sha: string;

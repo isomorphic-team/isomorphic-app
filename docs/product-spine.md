@@ -266,6 +266,11 @@ Use `tests: "[[Claim title]]"` on the decision to identify what it tested. The r
 keeps ordinary backlinks visible as “Linked only”. Record the person's interpretation in
 `lesson` on the decision, separate from the observed `outcome`.
 
+On a claim without its own record view, `read_page` can return up to three dated tests
+in `structuredContent.claimTests`. Recorded results come first, newest check date first
+within each group. Read the source decision for the full text. The page Markdown stays
+editable. An absent summary is inconclusive because the index may be unavailable or stale.
+
 Where the vision takes it:
 
 - **Level 2:** commitments are part of the organization view, across every brain, by the page
