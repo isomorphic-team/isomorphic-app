@@ -102,6 +102,14 @@ export function registerImportTools(
 					)
 					.max(MAX_RECORDS_PER_CALL)
 					.describe(`This batch of records (max ${MAX_RECORDS_PER_CALL} per call).`),
+				check_keys: z
+					.array(z.string())
+					.min(1)
+					.max(100)
+					.optional()
+					.describe(
+						'Read-only harvest check. Pass table, source, records: [] and up to 100 stable keys. Extract fields on the client only for returned keys.'
+					),
 				source_owned: z
 					.array(z.string())
 					.min(1)
@@ -131,7 +139,18 @@ export function registerImportTools(
 			})
 		},
 		async (
-			{ table, source, records, source_owned, manifest, adopt_existing, dry_run, brain, review },
+			{
+				table,
+				source,
+				records,
+				check_keys,
+				source_owned,
+				manifest,
+				adopt_existing,
+				dry_run,
+				brain,
+				review
+			},
 			{ mcpReq }
 		) => {
 			const ctx = await getContext({ requires: 'editor', brain });
@@ -142,6 +161,8 @@ export function registerImportTools(
 					'This brain declares sourceOfTruth: "source", which is not supported yet — the importer only implements app-authored semantics (curation wins). Remove the declaration to import.'
 				);
 			}
+			if (check_keys && (!table || records.length || review))
+				return fail('Use check_keys with table and records: [] only. Omit review.');
 			if (table !== undefined) {
 				if (source_owned !== undefined || manifest !== undefined || adopt_existing !== undefined)
 					return fail('Do not combine table capture with page import options.');
@@ -149,6 +170,7 @@ export function registerImportTools(
 				const caps = envelope?.['io.modelcontextprotocol/clientCapabilities'] as
 					{ elicitation?: { form?: unknown } } | undefined;
 				return captureRecords(ctx, table, source, records, {
+					checkKeys: check_keys,
 					review: !!review && !dry_run,
 					forms: !!caps?.elicitation?.form,
 					responses: mcpReq.inputResponses

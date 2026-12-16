@@ -16,6 +16,7 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import { serveMcp, serverOptions } from '../src/lib/mcp-serve.ts';
 import { McpServer } from '@modelcontextprotocol/server';
 import { d1Index, indexRefs } from '../src/lib/brain-index.ts';
+import { registerCoreTools } from '../src/tools/core.ts';
 import { registerImportTools } from '../src/tools/importer.ts';
 import { importKey } from '../src/lib/findings.ts';
 import { registerLibrarianTools } from '../src/tools/librarian.ts';
@@ -42,6 +43,7 @@ const getContext = async () => ({
 	...indexRefs(d1Index(localD1(':memory:', INDEX_MIGRATIONS_DIR).db), brainId),
 	activeBrain: { id: brainId, label: name }
 });
+registerCoreTools(server, getContext);
 registerImportTools(server, getContext);
 registerLibrarianTools(server, getContext); // for validate (pending-decision surfacing)
 const { call } = await connect(server);
@@ -354,6 +356,21 @@ try {
 		'Declare calls'
 	);
 	const previewHead = await headSha();
+	const catalog = await call('list_pages', { tables: true });
+	check(
+		'table discovery gives the schema without unrelated pages',
+		catalog.text.includes(table) &&
+			catalog.text.includes('occurred_at') &&
+			catalog.text.includes('orgs/') &&
+			!catalog.text.includes(ada.path),
+		catalog.text
+	);
+	const none = await call('list_pages', { tables: true, prefix: 'wiki/people/' });
+	check(
+		'table discovery respects prefix',
+		!none.text.includes(table) && none.text.includes('No record tables'),
+		none.text
+	);
 	const input = {
 		table,
 		source: 'calendar',
@@ -469,6 +486,43 @@ try {
 			!repeat.text.includes('Payload ignored'),
 		repeat.text
 	);
+	const probe = {
+		table,
+		source: input.source,
+		records: [],
+		check_keys: ['ignored', 'private', 'first', 'later', 'new']
+	};
+	const checked = await call('sync_records', probe);
+	check(
+		'check identities before extracting fields and omit handled keys',
+		checked.sc.canReview === false &&
+			checked.text.includes('Preview only') &&
+			JSON.stringify(checked.sc.needed) === '["later","new"]' &&
+			!checked.text.includes('private') &&
+			!checked.text.includes('first') &&
+			checked.text.includes('gist') &&
+			(await headSha()) === afterCapture,
+		checked.text
+	);
+	const interactive = await review(probe);
+	check(
+		'a supported client can plan review without prompting',
+		(interactive.structuredContent as Record<string, unknown>)?.canReview === true && prompts === 1
+	);
+	for (const args of [
+		{ ...probe, review: true },
+		{ ...probe, records: input.records },
+		{ ...probe, check_keys: ['bad key'] },
+		{ ...probe, check_keys: ['new', 'new'] },
+		{ source: input.source, source_owned: OWNED, records: [], check_keys: ['new'] }
+	]) {
+		const invalid = await call('sync_records', args);
+		check(
+			'invalid key checks cannot trigger imports or review',
+			invalid.isError && (await headSha()) === afterCapture,
+			invalid.text
+		);
+	}
 	next = 'cancel';
 	await review(batch);
 	check('cancelling changes nothing', (await headSha()) === afterCapture && prompts === 2);
