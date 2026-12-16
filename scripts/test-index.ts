@@ -13,7 +13,7 @@
 //   pnpm test:index
 
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -37,6 +37,7 @@ import { pageTitle } from '../src/lib/wiki.ts';
 
 import { checker } from './check.ts';
 import { checkFtsIndex, rebuildFtsIndex, searchIndexFts } from '../src/lib/search-fts-index.ts';
+import { weeklyReview } from '../src/lib/weekly-review.ts';
 import { replaceShard, recordWindow } from '../src/lib/record-index.ts';
 import { BRAIN_INDEX_TABLES, LEGACY_INDEX_TABLES } from '../src/lib/brain-forget.ts';
 import { openFolderAsBrain } from './local-brain.ts';
@@ -953,7 +954,11 @@ console.log('\nContent index — bounded, resumable ensureFresh\n');
 				notnull: number;
 			}[]
 		)
-			.filter((c) => !(table === 'brain_pages' && c.name === 'id'))
+			.filter(
+				(c) =>
+					!(table === 'brain_pages' && c.name === 'id') &&
+					!(table === 'brain_index_meta' && c.name === 'records_pending')
+			)
 			.map((c) => `${c.name} ${c.type} ${c.notnull}`)
 			.sort()
 			.join(', ');
@@ -1321,6 +1326,127 @@ console.log('\nDerived state keyed by brain_id: the 0011 re-key');
 		'reset removes record state for only this brain',
 		(await week()).total === 0 &&
 			(await recordWindow(db, 'other', '2026-08-01', '2026-08-07', 2)).total === 1
+	);
+}
+
+{
+	resetDb();
+	const api = d1Index(db)(brainId);
+	const table = 'wiki/records/events';
+	const declaration = {
+		path: table + '.md',
+		sha: 'schema',
+		content:
+			'---\ntype: Record Table\n---\n# Schema\n```okf-table\nfield: occurred_at (date, required)\n```'
+	};
+	const month = (n: number) => {
+		const period = `2026-${String(n).padStart(2, '0')}`;
+		return {
+			path: table + '/' + period + '.md',
+			sha: 'month' + n,
+			content: `## evt:${n}\n\n- occurred_at: ${period}-01\n- subject: [[p-0000]]\n- gist: traceable${n}\n`
+		};
+	};
+	const months = Array.from({ length: 12 }, (_, i) => month(i + 1));
+	gh.pages = [...months, declaration, ...makePages(1)];
+	gh.head = 'records-full';
+	const first = await api.ensureFresh(store, repo, config);
+	check(
+		'record backlog consumes no page slots and does not delay concept freshness',
+		!!first.recordsPending && storedTitles().size === 2 && meta()?.indexed_commit_sha === gh.head
+	);
+	await api.ensureFresh(store, repo, config);
+	const win = () => recordWindow(db, brainId, '2026-01-01', '2026-12-31', 20);
+	check(
+		'resuming on the same head indexes all months without adding pages',
+		(await win()).total === 12 && storedTitles().size === 2
+	);
+	check(
+		'shard links remain discoverable for repointing',
+		(await api.graph(config)).edges.some(
+			(e) => e.source === month(2).path && e.target === 'wiki/p-0000.md'
+		)
+	);
+	check(
+		'direct shard writes defer to the record reconciler',
+		!(await writeThroughIndex(db, brainId, config, gh.head, 'next', [month(2)], []))
+	);
+	gh.pages = [
+		declaration,
+		...makePages(1),
+		{ ...month(2), sha: 'updated', content: month(2).content.replace('traceable2', 'corrected') }
+	];
+	gh.head = 'records-edit';
+	for (let n = 0; n < 3; n++) await api.ensureFresh(store, repo, config);
+	const changed = await win();
+	check(
+		'refresh removes deleted months and replaces changed rows',
+		changed.total === 1 && changed.rows[0]?.fields.gist === 'corrected'
+	);
+	gh.pages = [...makePages(1), month(2)];
+	gh.head = 'records-undeclare';
+	await api.ensureFresh(store, repo, config);
+	check(
+		'without a declaration the monthly file is ordinary Markdown again',
+		(await win()).total === 0 && storedTitles().has(month(2).path)
+	);
+	// Model a warm pre-cutover index with both the declaration and shard in FTS.
+	gh.pages = [declaration, ...makePages(1), month(2)];
+	sqlite
+		.prepare('INSERT INTO brain_pages(brain_id,path,title,blob_sha,content) VALUES(?,?,?,?,?)')
+		.run(brainId, declaration.path, 'Events', declaration.sha, declaration.content);
+	sqlite.exec('ALTER TABLE brain_index_meta DROP COLUMN records_pending');
+	sqlite.exec(readFileSync(new URL('0004_record_refresh.sql', INDEX_MIGRATIONS_DIR), 'utf8'));
+	await api.ensureFresh(store, repo, config);
+	check(
+		'migration revisits a warm head and removes the monthly file from page search',
+		(await win()).total === 1 &&
+			!storedTitles().has(month(2).path) &&
+			!(await api.search('traceable2', undefined, 10)).hits.length
+	);
+	gh.pages = Array.from({ length: 55 }, (_, i) => {
+		const name = 'wiki/records/table-' + i;
+		return [
+			{ ...declaration, path: name + '.md' },
+			{ ...month(2), path: name + '/2026-02.md' }
+		];
+	}).flat();
+	gh.head = 'many-tables';
+	let passes = 0;
+	while ((await api.ensureFresh(store, repo, config)).recordsPending && ++passes < 10) {}
+	const report = await weeklyReview(
+		{
+			listPages: api.listPages,
+			recordWindow: api.recordWindow,
+			pageContents: async () => {
+				throw new Error('fetched record bodies');
+			}
+		},
+		'2026-02-03'
+	);
+	check(
+		'more than fifty monthly sources use only the date index, one occurrence per table',
+		report.includes('Showing 20 of 55') && storedTitles().size === 55,
+		report.slice(-140)
+	);
+	gh.head = 'failed-refresh';
+	gh.pages[1] = {
+		...gh.pages[1],
+		sha: 'changed-row',
+		content: gh.pages[1].content.replace('traceable2', 'recovered')
+	};
+	failBatchStatement = 1;
+	const failure = await api.ensureFresh(store, repo, config);
+	failBatchStatement = null;
+	const recovered = await api.ensureFresh(store, repo, config);
+	check(
+		'record failure keeps the page index current and retries on the same head',
+		failure.recordsPending === true &&
+			!recovered.recordsPending &&
+			meta()?.indexed_commit_sha === gh.head &&
+			(await api.recordWindow('2026-02-01', '2026-02-03', 20)).rows.some(
+				(r) => r.fields.gist === 'recovered'
+			)
 	);
 }
 done();

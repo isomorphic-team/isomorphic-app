@@ -476,14 +476,14 @@ downstream is capped by that last number, and it is cheap to measure and expensi
 
 **Initial read path.** `record-shards.ts` parses monthly sections independently of
 the page model. The logical identity is the table path and source key. The monthly file
-is a storage container. `weekly-records.ts` reads only the months in a seven-day window
-and withholds colliding keys within those files. Existing dated meeting notes supply
-separate review candidates. An unchecked bullet alone cannot establish a commitment,
-and an edited date cannot establish when something happened. Keep the source path even
-when no participant link resolves. This first slice recognizes declarations and checks
-row structure and dates. Schema validation, a dedicated row index, global deduplication
-and admission are still open. Until the row index lands, the content index still sees
-each monthly file as a page.
+is a storage container. `record-refresh.ts` partitions declared shards from pages
+before applying the page budget. The declaration stays searchable. Monthly files
+are directly readable by path and their links still participate in backlinks.
+`record-index.ts` stores source positions so colliding keys across all months of
+one table can be withheld without arbitrarily choosing a winner. Refresh replaces a
+month’s rows, links and version in one transaction. Weekly review reads a bounded
+date window. Existing meeting notes supply separate candidates. Schema validation,
+aggregation and admission remain open.
 
 **Phase 1: Records layer, read-only.** Items 1 to 7 and 11. Rows land by hand or by script;
 views work. Proves storage, indexing, and query design without depending on capture adoption.

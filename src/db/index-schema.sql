@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS brain_index_meta (
   truncated           INTEGER DEFAULT 0,  -- 1 if the brain exceeded MAX_SCAN_PAGES at build time
   updated_at          INTEGER,            -- ms epoch of the last (re)index
   schema_version      INTEGER NOT NULL DEFAULT 0,  -- INDEX_SCHEMA_VERSION the rows were built with
+  records_pending     INTEGER NOT NULL DEFAULT 0,
   rebuild_cursor      TEXT                -- mid-rebuild resume point (last path done); NULL = not mid-rebuild
 );
 

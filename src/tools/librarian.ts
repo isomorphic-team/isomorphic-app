@@ -362,7 +362,9 @@ async function fetchInboundLinkersForPaths(
 	tree?: FileEntry[]
 ): Promise<{ pages: PageContent[]; truncated: boolean }> {
 	const { store, locator, config, index } = ctx;
-	const { truncated } = await index.ensureFresh(store, locator, config);
+	const { truncated, recordsPending } = await index.ensureFresh(store, locator, config);
+	if (recordsPending)
+		throw new Error('Record links are still indexing. Retry before changing the link target.');
 	const resolved = await index.graph(config);
 	const linkerPaths = new Set<string>();
 	for (const t of targetPaths) {
@@ -1363,7 +1365,9 @@ export function registerLibrarianTools(
 				title = pageTitle(path, existing.content);
 			}
 
-			const { truncated } = await index.ensureFresh(store, locator, config);
+			const { truncated, recordsPending } = await index.ensureFresh(store, locator, config);
+			if (recordsPending)
+				return fail('Record links are still indexing. Retry to get complete references.');
 			const resolved = await index.graph(config);
 			const refs = backlinksTo(resolved, path);
 
@@ -1452,7 +1456,11 @@ export function registerLibrarianTools(
 						: `No open questions in ${QUESTIONS_PATH}.`
 				);
 			}
-			const { truncated } = await index.ensureFresh(store, locator, config);
+			const { truncated, recordsPending } = await index.ensureFresh(store, locator, config);
+			if (focus === 'week' && recordsPending)
+				return ok(
+					'Weekly review incomplete. Records are still indexing. Run the same review again to continue. No totals reported.'
+				);
 			if (focus === 'week')
 				return ok(
 					(await weeklyReview(index, weekEnding ?? todayIso())) + truncationNote(truncated)

@@ -89,6 +89,13 @@ a derived index in D1 (`src/lib/brain-index.ts`, schema in `migrations/`).
   `ensureStaticTenant` after a config change keeps its rows in `INDEX_DB`. The platform
   database still carries the four index tables from before the split: nothing reads them,
   `forgetBrain` still deletes a brain's rows from them, and a later migration drops them.
+- **Declared monthly files have a separate budget.** `partitionRecords` checks the
+  sibling declaration at the indexed revision before the page diff. `refreshRecords`
+  reconciles up to eight monthly files per pass, independently of page limits. A
+  version advances atomically with its rows and raw links. `records_pending` keeps
+  reconciliation running at an unchanged head. Changes under `records/` skip direct
+  write-through. Index migrations 0003 and 0004 are required before the cutover.
+  Never add the three record tables to platform purge statements.
 - **The index is a derived cache, NEVER the source of truth.** Every read calls
   `index.ensureFresh(store, repo, config)`, which compares the branch head to
   `brain_index_meta.indexed_commit_sha` and reindexes changed pages (diffing blob shas) before
