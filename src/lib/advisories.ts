@@ -583,10 +583,11 @@ const hasClosedValue = (get: (key: string) => string[] | undefined): boolean =>
  * ignored). The follow-up keys are not read on a page that carries `source_key` or
  * `source_keys` (imported records), or whose `status` or `state` says it is closed.
  * `get` returns a key's values, or undefined. Whether an `outcome` closes the page is the
- * caller's.
+ * caller's. History keeps a closed follow-up's date when it has a recorded outcome.
  */
 export function checkDateOf(
-	get: (key: string) => string[] | undefined
+	get: (key: string) => string[] | undefined,
+	purpose: 'reminder' | 'history' = 'reminder'
 ): { date: string; key: string } | undefined {
 	const first = (key: string): string | undefined => {
 		for (const v of get(key) ?? []) {
@@ -601,7 +602,8 @@ export function checkDateOf(
 	if (get('check_at')?.some((v) => v.trim() !== '')) return undefined;
 	const has = (key: string) => (get(key) ?? []).some((v) => v.trim() !== '');
 	if (has(SOURCE_KEY_FIELD) || has(SOURCE_KEYS_FIELD)) return undefined;
-	if (hasClosedValue(get)) return undefined;
+	// A completed decision no longer needs a reminder but keeps its historical date.
+	if (hasClosedValue(get) && !(purpose === 'history' && has('outcome'))) return undefined;
 	for (const key of FOLLOW_UP_DATE_KEYS) {
 		const date = first(key);
 		if (date !== undefined) return { date, key };

@@ -31,6 +31,7 @@
 // Worker-safe (no node:*). Callers MUST ensureFresh() before building a context.
 
 import type { BrainConfig } from './brain-config.ts';
+import { checkDateOf } from './advisories.ts';
 import type { BrainLocator, BrainStore } from './brain-repo.ts';
 import {
 	type ResolvedGraph,
@@ -184,6 +185,7 @@ async function resolveRows(spec: ViewSpec, pagePath: string, ctx: ViewContext): 
 		);
 	}
 	const needFields =
+		spec.record !== undefined ||
 		Object.keys(spec.filter).length > 0 ||
 		spec.conditions.length > 0 ||
 		spec.columns.some((c) => c !== 'title') ||
@@ -200,7 +202,18 @@ async function resolveRows(spec: ViewSpec, pagePath: string, ctx: ViewContext): 
 			title: c.title,
 			fields: fieldsByPath.get(c.path) ?? new Map<string, string[]>()
 		}))
-		.filter((r) => matchesFilter(r.fields, spec, today));
+		.filter((r) => {
+			if (spec.record) {
+				const check = checkDateOf((key) => r.fields.get(key), 'history');
+				if (!check) return false;
+				if (check.key !== 'check_at') {
+					// A generic deadline on a mentioning page is not a prediction.
+					if (!r.fields.get('expected')?.some((v) => v.trim())) return false;
+					r.fields = new Map(r.fields).set('check_at', [check.date]);
+				}
+			}
+			return matchesFilter(r.fields, spec, today);
+		});
 	rows.sort((a, b) => compareRows(a, b, spec.sort));
 	if (spec.order === 'desc') rows.reverse();
 	return rows;
@@ -280,9 +293,13 @@ function renderFlat(
 		);
 		const out = [`| ${header.join(' | ')} |`, `| ${header.map(() => '---').join(' | ')} |`];
 		for (const r of rows) {
-			const cells = spec.columns.map((c) =>
-				c === 'title' ? linkTo(r, fromPath) : cellText(r.fields.get(c) ?? [], c, opts)
-			);
+			const cells = spec.columns.map((c) => {
+				if (c === 'title') return linkTo(r, fromPath);
+				const values = r.fields.get(c) ?? [];
+				if (spec.record && c === 'outcome' && !values.some((v) => v.trim()))
+					return 'No outcome recorded';
+				return cellText(values, c, opts);
+			});
 			out.push(`| ${cells.join(' | ')} |`);
 		}
 		return out.join('\n');
