@@ -77,6 +77,7 @@ import {
 import { webUrlFor } from '../src/lib/web-app.ts';
 import { answerEdit } from '../src/lib/review-edits.ts';
 import { parseReview } from '../src/lib/tool-payloads.ts';
+import { RECORD_VIEW } from '../src/lib/view-directives.ts';
 import { todayIso } from '../src/lib/wiki.ts';
 import { checker } from './check.ts';
 import { BIND_FIXTURE_STORAGE } from './fixture-storage.ts';
@@ -2754,13 +2755,23 @@ try {
 		{
 			const path = 'wiki/open-questions.md';
 			const before = await fileText(path);
+			const claim = 'wiki/renewal-pricing.md';
+			await call('write_page', {
+				path: claim,
+				title: 'Renewal pricing',
+				content: 'Renewals tolerate price changes.\n\n' + RECORD_VIEW
+			});
 			const decision = 'wiki/decisions/renewal-price.md';
 			const started = await call('write_page', {
 				path: decision,
 				title: 'Renewal price',
 				type: 'Decision',
 				content: 'Raise the renewal price.',
-				fields: { expected: 'Churn stays under 5%', check_at: inDays(-1) }
+				fields: {
+					tests: '[[Renewal pricing]]',
+					expected: 'Churn stays under 5%',
+					check_at: inDays(-1)
+				}
 			});
 			check('record the expectation before the result', !started.isError, started.text);
 			const dueRow = async () =>
@@ -2794,6 +2805,20 @@ try {
 				mode: 'update',
 				fields: { outcome: 'Churn reached 8%' }
 			});
+			const record = await call('read_page', { path: claim });
+			check(
+				'claim read pairs the explicit test with its outcome without changing the claim',
+				/Renewal price.*Tests this claim.*Churn stays under 5%.*Churn reached 8%/.test(
+					record.text
+				) && !(await fileText(claim))?.includes('Churn reached 8%'),
+				record.text
+			);
+			const lesson = 'Check the cohort mix before changing prices again.';
+			await call('write_page', { path: decision, fields: { lesson } });
+			check(
+				'a recorded interpretation appears alongside the result',
+				(await call('read_page', { path: claim })).text.includes(lesson)
+			);
 			const link = '[decision](decisions/renewal-price.md)';
 			check(
 				'recording an outcome offers a linked follow-up without adding it',

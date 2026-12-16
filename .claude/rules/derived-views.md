@@ -32,7 +32,9 @@ snapshot keeps the raw value so a saved file does not change from day to day.
   carries to show dated backlinks. `record: expectations` enables the `due` fallback on
   non-imported expectations with no `check_at`, including closed ones with an outcome.
   The check date is projected for sorting and filtering. Missing outcomes render as
-  “No outcome recorded”. Plain backlink views keep their literal field semantics.
+  “No outcome recorded”. Only whole wikilinks in `tests` resolving to the claim count as
+  “Tests this claim”. Other rows say “Linked only”. The author supplies `lesson`.
+  Plain backlink views keep their literal field semantics.
 - **Three renderings from one source.** `display` (fence replaced by the live result; what
   `view_page` serves), `snapshotted` (fence + cached rendering between `okf-view:snapshot`
   markers; what is written to the file and what `read_page` serves), `stripSnapshots` (what

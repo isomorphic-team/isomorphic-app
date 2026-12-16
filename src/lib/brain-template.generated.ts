@@ -84,14 +84,16 @@ Links: \`[[Other Page]]\` wikilinks (matched against a page's path, filename, or
 
 **Record a commitment as its own page.** A decision or promise that expects a result gets a page of its own (\`type: Decision\` or \`Commitment\`), linked from the page it concerns, with \`expected\` (what you expect) and \`check_at\` (\`YYYY-MM-DD\`, when to look) in its frontmatter, and \`outcome\` once it is known. One commitment per page, so each has one date. \`validate\` lists the ones whose date has passed or comes within a week and have no outcome, so run it when asked what is due, coming up or overdue. A page is dated by its \`check_at\`, or by a dated \`due\` when it has no \`check_at\`. Dates under other deadline-named keys (ending \`_due\`, \`-due\`, \`_due_date\`, \`-due-date\`) are listed apart and not tracked as commitments. An open Decision or Commitment page (by its \`state\` or \`status\`) with no date is raised, to be dated or closed.
 
-To show a page the record of the decisions that test its claim, link from each commitment page to that page and add this view to that page:
+When a decision tests a specific claim, set \`tests: "[[Claim title]]"\` on the decision. Ordinary links only provide context. Keep the observed \`outcome\` separate from the person's interpretation. When asked, record their conclusion and rationale as \`lesson\` on the decision. A surprising result alone does not authorize a change to the claim.
+
+To show the record on the claim page, add this view there:
 
 \`\`\`okf-view
 kind: backlinks
 record: expectations
 filter: { check_at: ">= 2000-01-01" }
 as: table
-columns: [title, expected, check_at, outcome]
+columns: [title, relationship, expected, check_at, outcome, lesson]
 sort: check_at
 order: desc
 \`\`\`

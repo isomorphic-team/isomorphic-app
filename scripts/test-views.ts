@@ -733,7 +733,9 @@ async function main() {
 					['type', ['Decision']],
 					['expected', ['Churn under 5%']],
 					['check_at', ['2026-10-01']],
-					['outcome', ['held']]
+					['outcome', ['held']],
+					['tests', ['[[Pricing claim]]']],
+					['lesson', ['Try a second cohort']]
 				])
 			],
 			[
@@ -749,6 +751,7 @@ async function main() {
 				new Map([
 					['type', ['Bet']],
 					['expected', ['Annual plans sell']],
+					['tests', ['[[Renewal push]]']],
 					['check_at', ['2026-11-20']]
 				])
 			],
@@ -791,13 +794,20 @@ async function main() {
 		);
 		check(
 			'the columns are title, expected, check date and outcome, with the expectation text',
-			out.display.includes('| Title | Expected | Check at | Outcome |') &&
+			out.display.includes('| Title | Relationship | Expected | Check at | Outcome | Lesson |') &&
 				out.display.includes('Win two renewals'),
 			out.display
 		);
 		check(
 			'a missing outcome is explicit',
 			/Renewal push[^\n]*No outcome recorded/.test(out.display),
+			out.display
+		);
+		check(
+			'explicit test, another target and ordinary mentions stay distinct from a verdict',
+			/Raise the price.*Tests this claim.*held.*Try a second cohort/.test(out.display) &&
+				/Annual plans.*Linked only/.test(out.display) &&
+				/Renewal push.*Linked only/.test(out.display),
 			out.display
 		);
 		check('a filled outcome shows', /Raise the price[^\n]*held/.test(out.display), out.display);
@@ -833,7 +843,13 @@ async function main() {
 				!history.display.includes('Standup'),
 			history.snapshotted
 		);
-		const old = await renderViews(RECORD_VIEW.replace('record: expectations\n', ''), claim, recCtx);
+		const old = await renderViews(
+			RECORD_VIEW.replace('record: expectations\n', '')
+				.replace('relationship, ', '')
+				.replace(', lesson]', ']'),
+			claim,
+			recCtx
+		);
 		check(
 			'ordinary backlink filters still mean exactly check_at and keep empty cells',
 			!old.display.includes('Sold ten plans') && !old.display.includes('No outcome recorded')

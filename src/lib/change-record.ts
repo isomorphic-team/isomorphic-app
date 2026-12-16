@@ -137,10 +137,10 @@ function compareNote(input: ExpectationInput): string {
 	if (!patch || firstValue(patch.outcome) === '') return '';
 	const expected = firstValue(fm.expected);
 	if (expected === '') return '';
-	return 'If it met what was expected, say so in one line and stop. If it departed: when the page this one links to asserts something the result contradicts, ask the person ONE question offering to revise that page, and do not edit it in this reply. When no linked page asserts anything, say no claim page is linked and ask which page, if any, it tested.';
+	return 'If it met what was expected, say so in one line and stop. If it departed, use only the tests field to identify the claim. If tests is missing, ask which page, if any, it tested. Otherwise read the named page. If the result contradicts its claim, ask the person ONE question offering to revise that page, and do not edit it in this reply.';
 }
 
-const RECORD_TEXT = `If this page links to the page whose claim it tests and that page does not already show its record (read it first), offer to append this there with write_page append:\n${RECORD_VIEW}\none yes completes it. Then tell the person that page now shows its record.`;
+const RECORD_TEXT = `If the tests field links to a claim page and that page does not already show its record (read it first), offer to append this there with write_page append:\n${RECORD_VIEW}\none yes completes it. Then tell the person that page now shows its record.`;
 
 const EXPECTATION_TEXT =
 	'If the person gave a date, use it as check_at; otherwise ask. Tell the person the check date you set. One commitment per page: a second gets its own page. write_page fields {expected, check_at: YYYY-MM-DD}.';
