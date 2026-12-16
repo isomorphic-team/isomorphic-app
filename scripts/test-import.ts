@@ -1,6 +1,7 @@
 // Golden test for the import planner (src/lib/brain-import.ts): upsert-by-key,
 // field-level merge, resurrection guard, deletion proposals, idempotency.
 // Pure — no D1, no GitHub. Run: pnpm test:import
+import { appendRows, suppressions } from '../src/lib/record-admission.ts';
 import {
 	plan,
 	planDecisions,
@@ -444,6 +445,20 @@ function run() {
 		errors({ ...valid, subject: [] }).length > 0 &&
 			errors({ ...valid, subject: '[[Missing]]' }).length > 0
 	);
+	const month = 'wiki/records/calls/2026-02.md';
+	const row = { key: 'feed:a', fields: valid };
+	const first = appendRows(month, '', [row]);
+	const second = first && appendRows(month, first, [{ ...row, key: 'feed:b' }]);
+	check(
+		'append preserves previous rows and links',
+		!!first &&
+			!!second &&
+			second.startsWith(first) &&
+			second.includes('[[Ada]], [[Jay]]') &&
+			second.includes('## feed:b')
+	);
+	check('reject unclosed markdown fences', !appendRows(month, '~~~', [row]));
+	check('reject malformed suppressions', !suppressions('bad entry'));
 	done();
 }
 

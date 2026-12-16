@@ -570,7 +570,8 @@ records with no new machinery.
 The first read-only slice is available through `validate` with `focus: "week"`. It
 queries a dedicated date index. A row has a table and a key, separate from page
 identity. The declaration stays a page while monthly files have their own refresh
-budget. Schema validation, capture and admission remain open.
+budget. The same `sync_records` tool can preview schema-checked table rows and request
+per-item approval through MCP forms. Gathering candidates automatically remains open.
 
 Four capabilities: the tables themselves; aggregation in `okf-view` (`kind: records`,
 group-by a link column, and date-window predicates, which is the one genuinely new

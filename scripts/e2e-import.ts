@@ -12,6 +12,8 @@
 // In both modes the content index runs on a real SQLite database via node:sqlite,
 // shimmed to the D1 surface brain-index uses, so ensureFresh / key discovery run for
 // real.
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { serveMcp, serverOptions } from '../src/lib/mcp-serve.ts';
 import { McpServer } from '@modelcontextprotocol/server';
 import { d1Index, indexRefs } from '../src/lib/brain-index.ts';
 import { registerImportTools } from '../src/tools/importer.ts';
@@ -377,6 +379,107 @@ try {
 			(await headSha()) === previewHead,
 		bad.text
 	);
+	// Exercise a real stateless MCP form round trip. A tool argument alone
+	// must never authorize capture.
+	const batch = {
+		...input,
+		review: true,
+		records: [
+			...input.records,
+			...['ignored', 'private', 'later'].map((key) => ({
+				key,
+				fields: { occurred_at: '2026-04-02', gist: 'Payload ' + key }
+			}))
+		]
+	};
+	const unsupported = await call('sync_records', batch);
+	check(
+		'a client without forms can only preview',
+		unsupported.text.includes('form') && (await headSha()) === previewHead,
+		unsupported.text
+	);
+	const reviewer = new Client(
+		{ name: 'reviewer', version: '1' },
+		{
+			versionNegotiation: { mode: { pin: '2026-07-28' } },
+			capabilities: { elicitation: { form: {} } }
+		}
+	);
+	let prompts = 0;
+	let next: 'mixed' | 'cancel' | 'stale' = 'mixed';
+	reviewer.setRequestHandler('elicitation/create', async (request) => {
+		prompts++;
+		if (next === 'mixed')
+			check(
+				'the person sees each source key and observation before choosing',
+				JSON.stringify(request.params).includes('calendar:first') &&
+					JSON.stringify(request.params).includes('Pilot finished')
+			);
+		if (next === 'cancel') return { action: 'cancel' as const };
+		if (next === 'stale')
+			await humanWrite('wiki/edit.md', 'A concurrent change', 'Change the review base');
+		return {
+			action: 'accept' as const,
+			content: (next === 'mixed'
+				? { item1: 'Save', item2: 'Not a record', item3: 'Exclude', item4: 'Skip' }
+				: { item1: 'Save' }) as Record<string, string>
+		};
+	});
+	await reviewer.connect(
+		new StreamableHTTPClientTransport(new URL('http://test.local/mcp'), {
+			fetch: async (url, init) => {
+				const s = new McpServer({ name: 'test', version: '1' }, serverOptions(''));
+				registerImportTools(s, getContext);
+				return (await serveMcp(new Request(url, init), s)).response;
+			}
+		})
+	);
+	const review = async (args: Record<string, unknown>) =>
+		reviewer.callTool({ name: 'sync_records', arguments: args });
+	await review({ ...batch, dry_run: true });
+	check('dry run never opens a form', !prompts && (await headSha()) === previewHead);
+	const result = await review(batch);
+	await replicationLag();
+	const week = await call('validate', { focus: 'week', weekEnding: '2026-04-04' });
+	check(
+		'weekly review only shows admitted rows',
+		week.text.includes('Pilot finished') && !week.text.includes('Payload'),
+		week.text
+	);
+	const month = 'wiki/records/calls/2026-04.md';
+	const content = (await readPage(month))?.content ?? '';
+	const ledger = (await readPage('wiki/records/calls/.suppressed'))?.content ?? '';
+	check(
+		'only explicitly admitted rows land and declines retain no payload',
+		prompts === 1 &&
+			content.includes('## calendar:first') &&
+			!content.includes('Payload') &&
+			ledger.includes('excluded') &&
+			!ledger.includes('private') &&
+			!ledger.includes('Payload'),
+		JSON.stringify(result).slice(0, 400)
+	);
+	const afterCapture = await headSha();
+	const repeat = await call('sync_records', { ...batch, review: false });
+	check(
+		'a repeated preview keeps only the skipped item',
+		repeat.text.includes('Payload later') &&
+			!repeat.text.includes('Pilot finished') &&
+			!repeat.text.includes('Payload private') &&
+			!repeat.text.includes('Payload ignored'),
+		repeat.text
+	);
+	next = 'cancel';
+	await review(batch);
+	check('cancelling changes nothing', (await headSha()) === afterCapture && prompts === 2);
+	next = 'stale';
+	const staleResult = await review(batch);
+	check(
+		'a changed base invalidates the earlier approval',
+		!!staleResult.isError && (await readPage(month))?.content === content,
+		JSON.stringify(staleResult).slice(0, 200)
+	);
+	await reviewer.close();
 	// Inside the try on purpose: `done()` sets process.exitCode rather than exiting,
 	// so the finally below still deletes the scratch brain.
 	done();

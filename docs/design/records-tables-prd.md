@@ -270,8 +270,8 @@ items every run, it will be abandoned inside a month.
 
 The third state suppresses re-proposal without recording what the occurrence was. Domains that
 need it: journalism (source protection), HR and legal (privilege), health (consent). The
-tombstone list lives at `records/<table>/.suppressed` and is the same shape as `sync_records`'s
-no-resurrection ledger.
+tombstone list lives at `records/<table>/.suppressed` with one SHA-256 fingerprint of the table and source identity plus the decision per line.
+Use opaque source IDs. A fingerprint can still be guessed from a predictable key.
 
 **FR-3e: Store the derived record, not the source artifact.** Retain enough to verify a
 disputed row (source key, timestamp, counterparty) and nothing more. Scanning someone's mail to
@@ -491,6 +491,14 @@ saving. Dates, enums, text, numeric and boolean values use strings. Send page li
 as whole wikilinks and multiple subjects as an array. A link restriction such as
 `under: people/` is relative to the folder containing `records/`. Existing handwritten
 rows still use the structural reader. The proposal validator does not rewrite them.
+
+**MCP admission.** Repeat a preview with `review: true` to open a form on clients
+supporting MCP 2026-07-28 input requests and form elicitation. The client presents
+each new item to the person. Save appends to the dated month, Skip leaves the item
+eligible next time, and Not a record or Exclude suppress it. Cancellation and incomplete
+forms save nothing. A changed write base requires fresh review. A client without forms
+gets a preview only. The server trusts the client to present the choices.
+The brain stores no pending queue. Suppression cannot erase client conversation history.
 
 **Phase 1: Records layer, read-only.** Items 1 to 7 and 11. Rows land by hand or by script;
 views work. Proves storage, indexing, and query design without depending on capture adoption.

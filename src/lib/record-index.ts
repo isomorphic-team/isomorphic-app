@@ -138,3 +138,29 @@ FROM chosen c JOIN brain_records r ON r.rowid=c.id ORDER BY c.turn,c.occurred_at
 	});
 	return { total: n - conflicts, skipped: conflicts + invalid, rows };
 }
+
+// Capture checks only requested identities. The manifest lets the caller
+// overlay changed months on an open PR without scanning historical bodies.
+export async function recordIdentities(
+	db: D1Database,
+	brain: string,
+	table: string,
+	keys: string[]
+) {
+	const [manifest, found] = await db.batch<Record<string, string>>([
+		db
+			.prepare(
+				'SELECT path,blob_sha FROM brain_record_shards WHERE brain_id=?1 AND path>=?2 AND path<?3'
+			)
+			.bind(brain, table + '/', table + '0'),
+		db
+			.prepare(
+				'SELECT path,record_key FROM brain_records WHERE brain_id=?1 AND table_path=?2 AND record_key IN (SELECT value FROM json_each(?3))'
+			)
+			.bind(brain, table, JSON.stringify(keys))
+	]);
+	return {
+		versions: new Map(manifest.results.map((r) => [String(r.path), String(r.blob_sha)])),
+		found: found.results.map((r) => ({ path: String(r.path), key: String(r.record_key) }))
+	};
+}
