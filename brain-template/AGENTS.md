@@ -83,6 +83,7 @@ To show a page the record of the decisions that test its claim, link from each c
 
 ```okf-view
 kind: backlinks
+record: expectations
 filter: { check_at: ">= 2000-01-01" }
 as: table
 columns: [title, expected, check_at, outcome]
@@ -90,7 +91,7 @@ sort: check_at
 order: desc
 ```
 
-It lists every page that links here and carries a `check_at`, whatever its `type`, with what was expected and what happened.
+It shows dated backlinks with what was expected and what happened. A dated `due` can stand in for a missing `check_at` on a page with an expectation. “No outcome recorded” means the result is unknown.
 
 **Nested frontmatter is preserved, not interpreted.** The keys the tools understand are flat: a string, or a list of strings. OKF's richer provenance shapes (`sources:` as a list of `resource:`/`title:` mappings, `generated: { by, at }`, `verified:`) are kept **verbatim**, in either YAML layout — a page carrying them can be edited and saved through the tools without losing a byte. What you cannot do is query them: nested values aren't indexed, so `okf-view` `filter:` and `group-by:` can't see inside them. Write the keys you want to filter on flat, and let the nested provenance ride along.
 

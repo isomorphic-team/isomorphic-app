@@ -796,8 +796,8 @@ async function main() {
 			out.display
 		);
 		check(
-			'a pending decision shows with an empty outcome',
-			/Renewal push[^\n]*\|\s*\|\s*$/m.test(out.display),
+			'a missing outcome is explicit',
+			/Renewal push[^\n]*No outcome recorded/.test(out.display),
 			out.display
 		);
 		check('a filled outcome shows', /Raise the price[^\n]*held/.test(out.display), out.display);
@@ -818,6 +818,33 @@ async function main() {
 			out.display.indexOf('Renewal push') < out.display.indexOf('Annual plans') &&
 				out.display.indexOf('Annual plans') < out.display.indexOf('Raise the price'),
 			out.display
+		);
+		const due = recFields.get('bets/annual.md')!;
+		due.delete('check_at');
+		due.set('due', ['2026-11-20']);
+		due.set('state', ['closed']);
+		due.set('outcome', ['Sold ten plans']);
+		recFields.get('notes/standup.md')!.set('due', ['2026-11-22']);
+		const history = await renderViews(RECORD_VIEW, claim, recCtx);
+		check(
+			'a completed expectation kept under due remains in history and sorts by its date',
+			/Annual plans.*2026-11-20.*Sold ten plans/.test(history.snapshotted) &&
+				history.display.indexOf('Annual plans') > history.display.indexOf('Renewal push') &&
+				!history.display.includes('Standup'),
+			history.snapshotted
+		);
+		const old = await renderViews(RECORD_VIEW.replace('record: expectations\n', ''), claim, recCtx);
+		check(
+			'ordinary backlink filters still mean exactly check_at and keep empty cells',
+			!old.display.includes('Sold ten plans') && !old.display.includes('No outcome recorded')
+		);
+		check(
+			'record rendering leaves the index alone',
+			!due.has('check_at') && !recFields.get('decisions/pending.md')!.has('outcome')
+		);
+		check(
+			'other view kinds refuse record mode',
+			!!parseViewSpec('kind: pages\nrecord: expectations').error
 		);
 	}
 

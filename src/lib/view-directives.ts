@@ -18,15 +18,12 @@
 // single source of truth; app/core/util.ts re-exports it so the browser tree and
 // the view engine can never disagree on what a folder note is.
 
-/**
- * The view that shows a page its record: the pages linking to it that carry a check
- * date, with what was expected and what happened. It filters on `check_at`, not on
- * `type`, so a page typed Bet or ADR counts and a page that links without a date does not.
- * A page whose date is only in `due` is not listed here, though `validate` reads it.
- */
+// The claim's dated backlinks. Record mode also recognizes expectations dated
+// with due. Older explicit check_at filters keep their existing semantics.
 export const RECORD_VIEW = [
 	'```okf-view',
 	'kind: backlinks',
+	'record: expectations',
 	'filter: { check_at: ">= 2000-01-01" }',
 	'as: table',
 	'columns: [title, expected, check_at, outcome]',
@@ -50,6 +47,7 @@ export interface ViewSpec {
 	// folder note). A directory index (FR-1d) is `pages`/`folders` with `under`.
 	// (`kind: count` is accepted as shorthand for backlinks + `as: count`.)
 	kind: 'backlinks' | 'pages' | 'folders';
+	record?: 'expectations';
 	// backlinks only: target page. Defaults to the page containing the view.
 	of?: string;
 	// pages/folders: path prefix scope, e.g. "organizations/" (root-relative, or
@@ -307,6 +305,9 @@ export function parseViewSpec(yaml: string): ParsedView {
 	if (order !== 'asc' && order !== 'desc') {
 		return { yaml, error: `order must be "asc" or "desc" (got "${order}")` };
 	}
+	const record = raw.record === undefined ? undefined : stripQuotes(raw.record);
+	if (record !== undefined && (record !== 'expectations' || kind !== 'backlinks'))
+		return { yaml, error: 'Use record: expectations only with kind: backlinks.' };
 	if (raw.of && kind !== 'backlinks') {
 		return { yaml, error: `"of" only applies to kind: backlinks` };
 	}
@@ -327,6 +328,7 @@ export function parseViewSpec(yaml: string): ParsedView {
 		yaml,
 		spec: {
 			kind,
+			record,
 			of: raw.of ? stripQuotes(raw.of) : undefined,
 			under: raw.under ? stripQuotes(raw.under) : undefined,
 			filter,
