@@ -18,7 +18,7 @@ import { MAX_SCAN_PAGES } from './brain-repo.ts';
 import { isToolPagePath } from './custom-tools.ts';
 import { RECORD_VIEW } from './view-directives.ts';
 import type { Frontmatter } from './wiki.ts';
-import { excerpt } from './claim-record.ts';
+import { excerpt, REVISION_NOTE } from './claim-record.ts';
 import { QUESTIONS_PATH } from './open-questions.ts';
 import { insertLogEntry, listOf, relativeHref } from './wiki.ts';
 
@@ -253,7 +253,10 @@ function deferredReview(c: Extract<Change, { kind: 'create' | 'update' }>): stri
 		return '';
 	const href = relativeHref(QUESTIONS_PATH, c.path);
 	const link = /^[a-zA-Z0-9_./%-]+$/.test(href) ? `[decision](${href})` : 'a link to this decision';
-	return `\n\nIf the result differed and the person is unsure, offer “revisit later” in that same question. Save it only if the person chooses that option. Read ${QUESTIONS_PATH} in this brain first. If it exists and the question is new, use write_page append with one unchecked bullet (- [ ]) asking what to reconsider, including ${link}. Keep the claim unchanged. When the person settles it, use write_page edits to check that bullet and link the answer.`;
+	return (
+		`\n\nIf the result differed and the person is unsure, offer “revisit later” in that same question. Save it only if the person chooses that option. Read ${QUESTIONS_PATH} in this brain first. If it exists and the question is new, use write_page append with one unchecked bullet (- [ ]) asking what to reconsider, including ${link}. Keep the claim unchanged. When the person settles it, use write_page edits to check that bullet and link the answer.` +
+		(hasValue(c.expectation.frontmatter, 'tests') ? `\n\n${REVISION_NOTE}` : '')
+	);
 }
 
 const VIA = 'Proposed via the Isomorphic brain tools.';

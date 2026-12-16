@@ -607,7 +607,18 @@ console.log('\nwrite_page: create, update, or refuse (planPageWrite)');
 			return p.ok && p.kind === 'update';
 		})()
 	);
-	check('plan: no sha is a conversational caller and passes', plan({ content: 'x' }, PAGE_NOW).ok);
+	check(
+		'plan: a stale partial revision tells the agent to reread before retrying',
+		refusedRevision()
+	);
+	function refusedRevision() {
+		const result = plan(
+			{ edits: [{ find: 'one', replace: 'two' }], append: 'Rationale', sha: 'sha-old' },
+			PAGE_NOW
+		);
+		return !result.ok && result.error.includes('read_page') && result.error.includes('review');
+	}
+	check('plan: an ordinary edit without sha passes', plan({ content: 'x' }, PAGE_NOW).ok);
 	check(
 		'plan: the clobber guard outranks the sha guard',
 		refuses(

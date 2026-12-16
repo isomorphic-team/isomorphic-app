@@ -2857,7 +2857,8 @@ try {
 				(await call('read_page', { path: claim })).text.includes(lesson)
 			);
 			const tests = read.sc.claimTests as
-				{ recent: { path: string; lesson: string; outcome: string }[] } | undefined;
+				| { recent: { path: string; lesson: string; outcome: string; citation?: string }[] }
+				| undefined;
 			check(
 				'a plain claim carries prior results separately from editable Markdown',
 				tests?.recent[0]?.path === decision &&
@@ -2935,6 +2936,47 @@ try {
 					after.includes('~~Which decision'),
 				closed.text
 			);
+			// A later, explicit request to narrow the claim. The answer alone changed nothing.
+			const citation = tests?.recent[0]?.citation;
+			check(
+				'the claim is unchanged until approved and both conversations describe the guarded edit',
+				(await fileText(plain)) === read.text &&
+					citation === '[evidence](decisions/renewal-price.md)' &&
+					[outcome.text, narrow].every((t) => t.includes('previous wording') && t.includes('sha')),
+				narrow
+			);
+			if (citation) {
+				const previous = 'Our customers tend to stay.';
+				const revised = 'Annual customers tend to stay.';
+				const reason = 'Monthly renewals were more sensitive to price.';
+				const change = {
+					path: plain,
+					mode: 'update',
+					edits: [{ find: previous, replace: revised }],
+					append: `${inDays(0)} — Previously “${previous}” ${reason} See ${citation}.`
+				};
+				await call('write_page', { path: plain, append: 'Review the next cohort.' });
+				const conflict = await call('write_page', { ...change, sha: read.sc.sha });
+				const current = await call('read_page', { path: plain });
+				check(
+					'a stale claim revision writes neither the change nor its history',
+					conflict.isError &&
+						current.text.includes(previous) &&
+						!current.text.includes(reason) &&
+						!current.text.includes(revised)
+				);
+				const saved = await call('write_page', { ...change, sha: current.sc.sha });
+				const final = (await call('read_page', { path: plain })).text;
+				check(
+					'the approved edit and its linked rationale land together without losing other changes',
+					!saved.isError &&
+						[previous, revised, reason, citation, 'Review the next cohort.'].every((t) =>
+							final.includes(t)
+						) &&
+						final.indexOf(revised) < final.indexOf(previous),
+					final
+				);
+			}
 		}
 
 		// The guard as a producer: a write raises a finding through the real tools, an

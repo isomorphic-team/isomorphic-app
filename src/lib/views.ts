@@ -39,7 +39,13 @@ import {
 	type BrainIndex
 } from './brain-index.ts';
 import { historyDate, recentTests, testsClaim } from './claim-record.ts';
-import { buildWikilinkIndex, pageTitle, relativePath, resolveRelative } from './wiki.ts';
+import {
+	buildWikilinkIndex,
+	pageTitle,
+	relativeHref,
+	relativePath,
+	resolveRelative
+} from './wiki.ts';
 import {
 	type ViewSpec,
 	type ParsedView,
@@ -421,7 +427,16 @@ export async function tryClaimTests(
 			path,
 			pageTitle(path, content)
 		);
-		if (paths.length) return recentTests(await index.fieldsFor(paths));
+		if (!paths.length) return;
+		const summary = recentTests(await index.fieldsFor(paths));
+		if (!summary) return;
+		return {
+			...summary,
+			recent: summary.recent.map((row) => ({
+				...row,
+				citation: row.outcome ? `[evidence](${relativeHref(path, row.path)})` : undefined
+			}))
+		};
 	} catch (err) {
 		console.warn('[claim tests] failed to compute context', err);
 	}
