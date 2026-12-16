@@ -39,7 +39,8 @@ import {
 	backlinksTo,
 	type BrainIndex
 } from './brain-index.ts';
-import { relativePath, resolveRelative } from './wiki.ts';
+import { testsClaim } from './claim-record.ts';
+import { buildWikilinkIndex, relativePath, resolveRelative } from './wiki.ts';
 import {
 	type ViewSpec,
 	type ParsedView,
@@ -169,8 +170,9 @@ function folderCandidates(
 // under a scope), attach fields, filter, sort. All renderings share this.
 async function resolveRows(spec: ViewSpec, pagePath: string, ctx: ViewContext): Promise<ViewRow[]> {
 	let candidates: { path: string; title: string }[];
+	const target = spec.of ? resolveArgPath(pagePath, spec.of) : pagePath;
+	const names = spec.record ? buildWikilinkIndex(ctx.resolved.pages) : undefined;
 	if (spec.kind === 'backlinks') {
-		const target = spec.of ? resolveArgPath(pagePath, spec.of) : pagePath;
 		candidates = backlinksTo(ctx.resolved, target);
 	} else if (spec.kind === 'folders') {
 		candidates = folderCandidates(spec, pagePath, ctx);
@@ -203,14 +205,18 @@ async function resolveRows(spec: ViewSpec, pagePath: string, ctx: ViewContext): 
 			fields: fieldsByPath.get(c.path) ?? new Map<string, string[]>()
 		}))
 		.filter((r) => {
-			if (spec.record) {
+			if (names) {
 				const check = checkDateOf((key) => r.fields.get(key), 'history');
 				if (!check) return false;
 				if (check.key !== 'check_at') {
 					// A generic deadline on a mentioning page is not a prediction.
 					if (!r.fields.get('expected')?.some((v) => v.trim())) return false;
-					r.fields = new Map(r.fields).set('check_at', [check.date]);
 				}
+				const relationship = testsClaim(r.fields.get('tests'), names, target)
+					? 'Tests this claim'
+					: 'Linked only';
+				r.fields = new Map(r.fields).set('relationship', [relationship]);
+				if (check.key !== 'check_at') r.fields.set('check_at', [check.date]);
 			}
 			return matchesFilter(r.fields, spec, today);
 		});

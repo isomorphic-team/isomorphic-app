@@ -26,7 +26,7 @@ export const RECORD_VIEW = [
 	'record: expectations',
 	'filter: { check_at: ">= 2000-01-01" }',
 	'as: table',
-	'columns: [title, expected, check_at, outcome]',
+	'columns: [title, relationship, expected, check_at, outcome, lesson]',
 	'sort: check_at',
 	'order: desc',
 	'```'

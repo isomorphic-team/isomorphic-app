@@ -262,6 +262,10 @@ A decision or commitment is made, with a result that can be checked later.
 | Revisit     | A person defers judgment and the agent saves a question linked to the decision                                       | `wiki/open-questions.md`, Review, `validate`           |
 | Learn       | The claim's page shows the decisions that tested it                                                                  | `RECORD_VIEW` on the claim's page                      |
 
+Use `tests: "[[Claim title]]"` on the decision to identify what it tested. The record
+keeps ordinary backlinks visible as “Linked only”. Record the person's interpretation in
+`lesson` on the decision, separate from the observed `outcome`.
+
 Where the vision takes it:
 
 - **Level 2:** commitments are part of the organization view, across every brain, by the page

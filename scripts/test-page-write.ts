@@ -858,7 +858,7 @@ console.log('\nwrite_page: the commitment prompt (expectationNote)');
 	check(
 		'create: the note says the offer applies when this page links to the claim page',
 		[dec.done, dec.proposed].every((t) =>
-			t.includes('If this page links to the page whose claim it tests')
+			t.includes('If the tests field links to a claim page')
 		),
 		dec.done
 	);
@@ -1018,7 +1018,7 @@ console.log('\nwrite_page: the compare note (outcome set on a page with expected
 		[
 			'ONE question offering to revise that page',
 			'do not edit it in this reply',
-			'no claim page is linked and ask which page'
+			'If tests is missing, ask which page'
 		].every((t) => dec.expected && note(dec, { outcome: 'z' }).includes(t))
 	);
 	check(
