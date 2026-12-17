@@ -1444,7 +1444,7 @@ export function registerLibrarianTools(
 				const batches = role === 'viewer' ? [] : await draftSummary(owner);
 				if (!batches.length) return ok('No pending harvests for you in this brain.', { batches });
 				return ok(
-					'Your pending harvests (unapproved). Preview via sync_records with records: [] and the arguments below. Add review: true for per-item decisions.\n' +
+					'Your pending harvests (unapproved). Preview via sync_records with records: [] and the arguments below. Add review: true for per-item decisions or open the browser link from view_review.\n' +
 						batches
 							.map(
 								({ n, expires_at, first_day, last_day, ...args }) =>

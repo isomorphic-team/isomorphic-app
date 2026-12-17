@@ -123,6 +123,16 @@ async function callTool(name: string, args: Record<string, unknown>): Promise<Ca
 	return app.callServerTool({ name, arguments: args });
 }
 
+// Only the browser owns this form. Embedded hosts can hand off via the
+// brain-specific Review URL, without exposing an approval tool argument.
+export function reviewRequest(
+	args: Record<string, unknown>,
+	inputResponses?: Record<string, unknown>
+) {
+	if (!web) throw new Error('Open Review in the browser.');
+	return webCallTool('sync_records', args, { inputResponses });
+}
+
 // Open a URL outside the app. In Claude that is a host request (the iframe is
 // sandboxed and cannot navigate the top window); on the web it is an ordinary
 // new tab, with `noopener` so the opened page cannot reach back through

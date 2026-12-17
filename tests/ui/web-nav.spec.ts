@@ -347,3 +347,63 @@ test.describe('the app in a browser tab', () => {
 		expect(res.status()).toBe(403);
 	});
 });
+
+test('a client without forms can hand a staged batch to browser Review', async ({
+	page,
+	request
+}) => {
+	let id = 0;
+	const call = async (name: string, args: Record<string, unknown>) => {
+		const response = await request.post(BASE + '/mcp', {
+			headers: { accept: 'application/json, text/event-stream' },
+			data: {
+				jsonrpc: '2.0',
+				id: ++id,
+				method: 'tools/call',
+				params: { name, arguments: { brain: ACME, ...args } }
+			}
+		});
+		const { result } = await response.json();
+		expect(result?.isError, JSON.stringify(result)).toBeFalsy();
+		return result.content[0].text as string;
+	};
+	const table = 'wiki/records/updates.md';
+	await call('write_page', {
+		path: table,
+		type: 'Record Table',
+		content:
+			'# Schema\n\n```okf-table\nfield: occurred_at (date, required)\nfield: gist (text, required)\n```'
+	});
+	await call('sync_records', {
+		table,
+		source: 'mail',
+		stage: true,
+		records: ['Signed pilot', 'Private reply'].map((gist, i) => ({
+			key: 'mail-' + i,
+			fields: { occurred_at: '2026-05-01', gist }
+		}))
+	});
+	await page.goto(BASE + '/b/' + ACME + '?view=review');
+	const open = page.getByRole('button', { name: 'Review 2 drafts' });
+	await open.click({ timeout: 8000 });
+	await expect(page.getByText('Signed pilot', { exact: false }).first()).toBeVisible();
+	await expect(page.getByRole('combobox').first()).toHaveValue('Skip');
+	await expect(page.getByRole('button', { name: 'Apply decisions' })).toBeDisabled();
+	await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+	await open.click();
+	await page.getByRole('combobox').nth(0).selectOption('Save');
+	// A real edit between the prompt and the response must invalidate the form.
+	await call('write_page', { path: 'wiki/harvest-edit.md', content: 'Concurrent change' });
+	await page.getByRole('button', { name: 'Apply decisions' }).click();
+	await expect(page.getByText(/proposals or brain changed/)).toBeVisible();
+	await open.click();
+	await expect(page.getByRole('combobox').first()).toHaveValue('Skip');
+	await page.getByRole('combobox').nth(0).selectOption('Save');
+	await page.getByRole('combobox').nth(1).selectOption('Exclude');
+	await page.getByRole('button', { name: 'Apply decisions' }).click();
+	await expect(page.getByRole('heading', { name: 'Pending harvests' })).toHaveCount(0);
+	await expect.poll(() => call('validate', { focus: 'pending' })).toContain('No pending');
+	const week = await call('validate', { focus: 'week', weekEnding: '2026-05-02' });
+	expect(week).toContain('Signed pilot');
+	expect(week).not.toContain('Private reply');
+});

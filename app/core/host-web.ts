@@ -28,7 +28,8 @@ let nextId = 1;
 // first. Verified against the real handlers; see `docs/references.md`.
 export async function webCallTool(
 	name: string,
-	args: Record<string, unknown>
+	args: Record<string, unknown>,
+	form?: { inputResponses?: Record<string, unknown> }
 ): Promise<CallToolResult> {
 	const res = await fetch('/mcp', {
 		method: 'POST',
@@ -41,13 +42,29 @@ export async function webCallTool(
 			// `enableJsonResponse: true` means the answer is always JSON and no
 			// stream is ever opened.
 			accept: 'application/json, text/event-stream',
-			'content-type': 'application/json'
+			'content-type': 'application/json',
+			...(form
+				? { 'mcp-method': 'tools/call', 'mcp-name': name, 'mcp-protocol-version': '2026-07-28' }
+				: {})
 		},
 		body: JSON.stringify({
 			jsonrpc: '2.0',
 			id: nextId++,
 			method: 'tools/call',
-			params: { name, arguments: args }
+			params: {
+				name,
+				arguments: args,
+				...(form
+					? {
+							inputResponses: form.inputResponses,
+							_meta: {
+								'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+								'io.modelcontextprotocol/clientInfo': { name: 'isomorphic-review', version: '1' },
+								'io.modelcontextprotocol/clientCapabilities': { elicitation: { form: {} } }
+							}
+						}
+					: {})
+			}
 		})
 	});
 

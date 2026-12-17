@@ -2,7 +2,10 @@ import { answerEdit } from '../../src/lib/review-edits.ts';
 import { createContext } from 'preact';
 import { useContext, useState } from 'preact/hooks';
 import type { OpenListWire, OpenRowWire, ReviewPolicy, ReviewPolicyPage } from '../core/types.ts';
-import { navigateTo, runBaselineScan, saveReviewEdit } from '../core/actions.ts';
+import type { HarvestBatch } from '../../src/lib/tool-payloads.ts';
+import { isWeb, openLink } from '../core/host.ts';
+import { currentView, webLinkFor } from '../core/store.ts';
+import { loadHarvest, navigateTo, runBaselineScan, saveReviewEdit } from '../core/actions.ts';
 import { defineView } from '../core/view-registry.ts';
 import { DETECTION_LABELS, type DetectionKind } from '../../src/lib/policy-detectors.ts';
 import { Button, Input, submitOnEnter, List, ListRow, listRowTitle } from '../ui/index.ts';
@@ -280,9 +283,118 @@ function PolicyBlock({ policy }: { policy: ReviewPolicy }) {
 	);
 }
 
-function ReviewView({ open, policy }: { open: OpenListWire; policy?: ReviewPolicy }) {
+function HarvestReview({ batches }: { batches: HarvestBatch[] }) {
+	const [form, setForm] = useState<Awaited<ReturnType<typeof loadHarvest>> | null>(null);
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState('');
+	const [choices, setChoices] = useState<Record<string, string>>({});
+	async function run(batch?: HarvestBatch) {
+		if (busy) return;
+		setBusy(true);
+		setError('');
+		try {
+			if (batch) {
+				const prompt = await loadHarvest(batch);
+				setChoices(Object.fromEntries(prompt.items.map((item) => [item.name, 'Skip'])));
+				setForm(prompt);
+			} else await form?.submit(choices);
+		} catch (e) {
+			setError(String(e));
+			setForm(null);
+		} finally {
+			setBusy(false);
+		}
+	}
+	const url = webLinkFor(currentView);
+	return (
+		<section class="mb-6 space-y-3">
+			<h2 class={viewTitle}>Pending harvests</h2>
+			{!isWeb() ? (
+				<div class="text-sm text-muted">
+					{batches.length} pending {batches.length === 1 ? 'batch' : 'batches'}.{' '}
+					{url ? (
+						<Button variant="link" onClick={() => openLink(url)}>
+							Review in browser
+						</Button>
+					) : (
+						'Use an MCP client with forms to decide.'
+					)}
+				</div>
+			) : form ? (
+				<div class="space-y-3">
+					<p class="text-sm text-muted">{form.message}</p>
+					{form.items.map((item) => (
+						<label key={item.name} class="block space-y-1 border-t border-border pt-3">
+							<span class="block break-words text-sm font-medium">{item.title}</span>
+							<span class="block break-words text-sm text-muted">{item.description}</span>
+							<select
+								class="w-full rounded-md border border-border bg-bg p-2 text-sm text-fg"
+								disabled={busy}
+								value={choices[item.name]}
+								onChange={(e) => setChoices({ ...choices, [item.name]: e.currentTarget.value })}
+							>
+								{item.options.map((option) => (
+									<option key={option} value={option}>
+										{option}
+									</option>
+								))}
+							</select>
+						</label>
+					))}
+					<div class="flex gap-2">
+						<Button
+							variant="primary"
+							disabled={busy || Object.values(choices).every((x) => x === 'Skip')}
+							onClick={() => run()}
+						>
+							{busy ? 'Saving…' : 'Apply decisions'}
+						</Button>
+						<Button variant="ghost" disabled={busy} onClick={() => setForm(null)}>
+							Cancel
+						</Button>
+					</div>
+				</div>
+			) : (
+				<List>
+					{batches.map((batch) => (
+						<ListRow key={batch.pending_batch}>
+							<div class="min-w-0 flex-1 break-words text-sm">
+								<div class="font-medium">
+									{batch.source} · {batch.first_day}
+									{batch.last_day !== batch.first_day ? ' – ' + batch.last_day : ''}
+								</div>
+								<div class="text-muted">{batch.table}</div>
+							</div>
+							<Button variant="link" disabled={busy} onClick={() => run(batch)}>
+								Review {batch.n} {batch.n === 1 ? 'draft' : 'drafts'}
+							</Button>
+						</ListRow>
+					))}
+				</List>
+			)}
+			{error && (
+				<p role="alert" class="text-sm text-fg">
+					{error}
+				</p>
+			)}
+		</section>
+	);
+}
+
+function ReviewView({
+	open,
+	policy,
+	batches
+}: {
+	batches?: HarvestBatch[];
+	open: OpenListWire;
+	policy?: ReviewPolicy;
+}) {
 	return (
 		<div>
+			{batches?.length ? (
+				<HarvestReview key={batches.map((b) => b.pending_batch + b.n).join()} batches={batches} />
+			) : null}
 			<OpenList open={open} />
 			{policy ? <PolicyBlock policy={policy} /> : null}
 		</div>
@@ -293,8 +405,10 @@ export { ReviewView };
 
 declare module '../core/view-registry.ts' {
 	interface ViewProps {
-		review: { open: OpenListWire; policy?: ReviewPolicy };
+		review: { batches?: HarvestBatch[]; open: OpenListWire; policy?: ReviewPolicy };
 	}
 }
 
-export default defineView('review', (v) => <ReviewView open={v.open} policy={v.policy} />);
+export default defineView('review', (v) => (
+	<ReviewView batches={v.batches} open={v.open} policy={v.policy} />
+));

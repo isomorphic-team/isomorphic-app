@@ -807,7 +807,14 @@ for (const backend of BACKENDS) {
 		const s = fsBrainStore({ dir: d });
 		const before = await s.branchRevision(repo, 'main');
 		mkdirSync(join(d, '.isomorphic'), { recursive: true });
-		for (const f of ['index.sqlite', 'index.sqlite-wal', 'index.sqlite-shm'])
+		for (const f of [
+			'index.sqlite',
+			'index.sqlite-wal',
+			'index.sqlite-shm',
+			'content-index.sqlite',
+			'content-index.sqlite-wal',
+			'content-index.sqlite-journal'
+		])
 			writeFileSync(join(d, '.isomorphic', f), 'x');
 		check(
 			'fs: the local index database is not part of the revision',
