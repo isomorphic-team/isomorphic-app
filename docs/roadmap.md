@@ -575,6 +575,10 @@ per-item approval through MCP forms. [Client-led harvesting](harvesting.md) chec
 IDs before extraction and offers a starter table when there is a single clear
 destination. Authorized unattended runs can stage drafts for later per-item review through MCP. The client owns connector access, scheduling and extraction.
 
+For ad hoc questions, `search_pages` accepts a [record query](harvesting.md#ask-about-records)
+for a single table and inclusive date range. Counts, grouped results and supporting
+rows use the dedicated index. Saved aggregation in `okf-view` remains open.
+
 Four capabilities: the tables themselves; aggregation in `okf-view` (`kind: records`,
 group-by a link column, and date-window predicates, which is the one genuinely new
 expression the engine needs); a propose-and-admit ledger so an agent can draft rows from an

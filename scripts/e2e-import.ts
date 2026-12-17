@@ -613,6 +613,60 @@ try {
 			) && report.text.includes('[[Acme Health]]'),
 			report.text
 		);
+		const window = { table: starter.path, from: '2026-05-01', through: '2026-05-01' };
+		const countOnly = await call('search_pages', { records: { ...window, count_only: true } });
+		check(
+			'a count requires no individual evidence payloads',
+			countOnly.sc.total === 4 &&
+				!('rows' in countOnly.sc) &&
+				!countOnly.text.includes('Pilot scoped'),
+			countOnly.text
+		);
+		const grouped = await call('search_pages', { records: { ...window, group_by: 'unit' } });
+		check(
+			'record counts group by project with no page query',
+			!grouped.isError &&
+				grouped.sc.total === 4 &&
+				grouped.text.includes('[[Acme Health]]') &&
+				!grouped.text.includes('Scope published'),
+			grouped.text
+		);
+		const drill = await call('search_pages', {
+			records: { ...window, where: { unit: '[[Acme Health]]', kind: 'document' } }
+		});
+		check(
+			'drill into filtered records with source keys and provenance',
+			drill.sc.total === 1 &&
+				drill.text.includes('harvest:doc:abc:v2') &&
+				drill.text.includes('ref-doc:abc:v2') &&
+				!drill.text.includes('Sponsor replied'),
+			drill.text
+		);
+		const partial = await call('search_pages', { records: { ...window, limit: 2 } });
+		const rest = await call('search_pages', { records: { ...window, limit: 2, offset: 2 } });
+		check(
+			'row pages retain total and are disjoint',
+			partial.sc.total === 4 &&
+				partial.sc.next_offset === 2 &&
+				rest.sc.next_offset === undefined &&
+				harvest.records.every(
+					(r) => partial.text.includes(r.fields.gist) !== rest.text.includes(r.fields.gist)
+				),
+			partial.text
+		);
+		for (const args of [
+			{ records: { ...window, group_by: 'unit', count_only: true } },
+			{ records: window, scope: 'all' },
+			{ records: window, query: 'Pilot' },
+			{ records: { ...window, where: { bogus: 'x' } } },
+			{ records: { ...window, group_by: 'kind; DROP' } },
+			{ records: { ...window, from: '2026-05-02' } },
+			{ records: { ...window, table: 'wiki/people/ada.md' } },
+			{ records: { ...window, filters: { unknown: 1 } } }
+		]) {
+			const invalid = await call('search_pages', args);
+			check('refuse ambiguous or invalid record searches', invalid.isError, invalid.text);
+		}
 		const again = await call('sync_records', {
 			...harvest,
 			records: [],
@@ -663,6 +717,14 @@ try {
 			replay.text
 		);
 		const inbox = await call('validate', { focus: 'pending' });
+		const onlyAdmitted = await call('search_pages', {
+			records: { table, from: '2026-04-01', through: '2026-04-04' }
+		});
+		check(
+			'pending drafts never enter record query results',
+			onlyAdmitted.sc.total === 1 && !onlyAdmitted.text.includes('scheduled:'),
+			onlyAdmitted.text
+		);
 		const queuedWeek = await call('validate', { focus: 'week', weekEnding: '2026-04-04' });
 		check(
 			'pending work discoverable separately from weekly evidence',

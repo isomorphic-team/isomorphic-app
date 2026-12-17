@@ -1282,6 +1282,34 @@ console.log('\nDerived state keyed by brain_id: the 0011 re-key');
 	await replaceShard(db, 'other', path, 'b', row('same'));
 	await replaceShard(db, brainId, table + '/2026-07.md', 'c', row('same', '2026-07-01'));
 	const conflict = await week();
+	const filter = { table: table + '.md', from: '2026-08-05', through: '2026-08-05' };
+	const query = d1Index(db)(brainId).queryRecords;
+	const multi = new Set(['subject']);
+	const grouped = await query({ ...filter, group_by: 'subject' }, multi);
+	check(
+		'one count per participant, exclusive of conflicts and other brains',
+		grouped.total === 2 &&
+			grouped.invalid === 1 &&
+			grouped.conflicts === 1 &&
+			'groups' in grouped &&
+			grouped.groups.length === 2 &&
+			grouped.groups.every((g) => g.count === 2 && g.latest === '2026-08-05')
+	);
+	const drilled = await query({ ...filter, where: { subject: '[[Jay]]', gist: 'Met' } }, multi);
+	check(
+		'drilldown matches the second participant and preserves source keys',
+		drilled.total === 2 &&
+			'rows' in drilled &&
+			drilled.rows.every((r) => r.key !== 'same' && r.path === path)
+	);
+	const missing = await query({ ...filter, group_by: 'unit', where: { unit: null } }, multi);
+	check(
+		'a missing group value can be inspected',
+		'groups' in missing && missing.groups[0]?.value === null && missing.groups[0]?.count === 2
+	);
+	const exact = await query({ ...filter, where: { gist: "Met' OR 1=1 --" } }, multi);
+	check('filter values are data', exact.total === 0);
+
 	check(
 		'a conflicting key outside the week is withheld within its brain and table',
 		conflict.total === 2 && conflict.skipped === 2 && !conflict.rows.some((r) => r.key === 'same')
@@ -1315,6 +1343,15 @@ console.log('\nDerived state keyed by brain_id: the 0011 re-key');
 		Array.from({ length: 2000 }, (_, i) => row('event-' + i)).join('')
 	);
 	const large = await week();
+	const all = await query({ ...filter, group_by: 'subject', limit: 1 }, multi);
+	check(
+		'aggregate over all rows before limiting groups',
+		all.total === 2000 &&
+			'groups' in all &&
+			all.groups.length === 1 &&
+			all.groups[0].count === 2000 &&
+			all.next_offset === 1
+	);
 	check(
 		'thousands of linked rows in one shard use no page slots and return a bounded sample',
 		large.total === 2000 &&

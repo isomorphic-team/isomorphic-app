@@ -25,7 +25,7 @@ import {
 	MAX_SCAN_PAGES
 } from './brain-repo.ts';
 import { partitionRecords, refreshRecords } from './record-refresh.ts';
-import { recordIdentities, recordWindow } from './record-index.ts';
+import { recordIdentities, recordWindow, queryRecords, type RecordQuery } from './record-index.ts';
 import { testsClaim } from './claim-record.ts';
 import { classifyMdLink } from './links.ts';
 import { BRAIN_INDEX_TABLES } from './brain-forget.ts';
@@ -1114,6 +1114,7 @@ export interface BrainIndex {
 	hasPages(): Promise<boolean>;
 	// Indexed pages only. Includes undeclared files to avoid adopting an existing folder.
 	recordPaths(): Promise<string[]>;
+	queryRecords(query: RecordQuery, multi: ReadonlySet<string>): ReturnType<typeof queryRecords>;
 	recordIdentities(table: string, keys: string[]): ReturnType<typeof recordIdentities>;
 	recordWindow(start: string, end: string, limit: number): ReturnType<typeof recordWindow>;
 	listPages(): Promise<{ path: string; title: string }[]>;
@@ -1179,6 +1180,7 @@ export const d1Index =
 				.all<{ path: string }>();
 			return found.results.map((row) => row.path);
 		},
+		queryRecords: (query, multi) => queryRecords(db, brainId, query, multi),
 		recordIdentities: (table, keys) => recordIdentities(db, brainId, table, keys),
 		recordWindow: (start, end, limit) => recordWindow(db, brainId, start, end, limit),
 		listPages: () => listIndexedPages(db, brainId),
