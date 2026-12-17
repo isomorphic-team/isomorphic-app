@@ -35,6 +35,8 @@ export function activityStarter(config: BrainConfig, paths: string[]) {
 			'',
 			'Use the event date and a short factual gist. Link existing pages where possible. Keep provenance to a safe source reference. Never copy a transcript, document or thread into a row.',
 			'',
+			'Only when the event bears directly on a claim, propose its full [[path without .md]], stance and provenance. Keep gist factual. Save approves the interpretation for this observation only. Leave claim and stance out for routine activity.',
+			'',
 			'# Schema',
 			'```okf-table',
 			'key: id (string)',
@@ -44,6 +46,8 @@ export function activityStarter(config: BrainConfig, paths: string[]) {
 			'field: provenance (text)',
 			'link: unit (page)',
 			'link: subject (page[])',
+			'link: claim (page)',
+			'field: stance (enum: supports|challenges|qualifies)',
 			'```',
 			''
 		].join('\n')

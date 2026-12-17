@@ -578,6 +578,12 @@ try {
 			tables.text.includes(String(starter.path)) && tables.text.includes('provenance'),
 			tables.text
 		);
+		await humanWrite(
+			'wiki/pilot-thesis.md',
+			'---\ntitle: Pilot thesis\n---\nPilots require a sponsor.',
+			'Add a working claim'
+		);
+		await replicationLag();
 		const harvest = {
 			table: starter.path,
 			source: 'harvest',
@@ -593,10 +599,28 @@ try {
 					occurred_at: '2026-05-01',
 					gist,
 					unit: '[[Acme Health]]',
+					...(kind === 'meeting' ? { claim: '[[wiki/pilot-thesis]]', stance: 'qualifies' } : {}),
 					provenance: 'ref-' + key
 				}
 			}))
 		};
+		for (const extra of [
+			{ stance: 'supports' },
+			{ claim: '[[Acme Health]]', stance: 'supports' },
+			{ claim: '[[wiki/pilot-thesis]]' },
+			{ claim: '[[wiki/pilot-thesis]]', stance: 'supports', provenance: ' ' }
+		]) {
+			const invalid = await call('sync_records', {
+				...harvest,
+				records: [{ key: 'mail:bad', fields: { ...harvest.records[1].fields, ...extra } }],
+				stage: true
+			});
+			check(
+				'incomplete or ambiguous evidence never reaches staging',
+				invalid.isError && invalid.text.includes('evidence'),
+				invalid.text
+			);
+		}
 		next = 'harvest';
 		const admission = await review({ ...harvest, review: true });
 		check(
@@ -614,6 +638,16 @@ try {
 			report.text
 		);
 		const window = { table: starter.path, from: '2026-05-01', through: '2026-05-01' };
+		const evidence = await call('search_pages', {
+			records: { ...window, where: { claim: '[[wiki/pilot-thesis]]' } }
+		});
+		check(
+			'only explicit evidence matches and retains stance and source',
+			evidence.sc.total === 1 &&
+				evidence.text.includes('qualifies') &&
+				evidence.text.includes('ref-meeting:abc'),
+			evidence.text
+		);
 		const countOnly = await call('search_pages', { records: { ...window, count_only: true } });
 		check(
 			'a count requires no individual evidence payloads',
