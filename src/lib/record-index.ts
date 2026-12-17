@@ -90,7 +90,8 @@ ON CONFLICT (brain_id,path,ordinal,kind,raw_target) DO UPDATE SET cnt=cnt+exclud
 
 // Check identity across all months, but only for keys inside the date window.
 // Rank before loading payloads so one busy source cannot monopolize the preview.
-const eligible = `FROM brain_records r WHERE r.brain_id=?1 AND r.occurred_at BETWEEN ?2 AND ?3`;
+const dateRange = 'r.brain_id=?1 AND r.occurred_at BETWEEN ?2 AND ?3';
+const eligible = 'FROM brain_records r WHERE ' + dateRange;
 const conflict = `EXISTS (SELECT 1 FROM brain_records other WHERE other.brain_id=r.brain_id
 AND other.table_path=r.table_path AND other.record_key=r.record_key AND other.rowid<>r.rowid)`;
 
@@ -162,5 +163,120 @@ export async function recordIdentities(
 	return {
 		versions: new Map(manifest.results.map((r) => [String(r.path), String(r.blob_sha)])),
 		found: found.results.map((r) => ({ path: String(r.path), key: String(r.record_key) }))
+	};
+}
+
+// An indexed query is deliberately independent of MCP and the page search
+// planner. Fields and values are parameters, including JSON paths.
+export interface RecordQuery {
+	table: string;
+	from: string;
+	through: string;
+	where?: Record<string, string | null>;
+	group_by?: string;
+	count_only?: boolean;
+	limit?: number;
+	offset?: number;
+}
+
+// The shard writer serializes page[] as "[[A]], [[B]]". Split only between
+// complete links so a comma inside a page title stays in that title.
+// json_array escapes quotes and preserves a missing field as one null bucket.
+function valuesFor(field: string, multiple: boolean) {
+	return multiple
+		? `replace(replace(json_array(${field}),']], [[',']]","[['),']],[[',']]","[[')`
+		: `json_array(${field})`;
+}
+
+export async function queryRecords(
+	db: D1Database,
+	brain: string,
+	query: RecordQuery,
+	multi: ReadonlySet<string>
+) {
+	const { from, through, group_by, offset = 0, limit = 10 } = query;
+	const table = query.table.slice(0, -3);
+	const args: (string | number | null)[] = [brain, from, through, table];
+	function param(value: string | number | null) {
+		args.push(value);
+		return '?' + args.length;
+	}
+	function field(name: string) {
+		return `json_extract(r.fields,${param('$."' + name + '"')})`;
+	}
+	const filters = Object.entries(query.where ?? {}).map(([name, value]) => {
+		const column = field(name);
+		if (multi.has(name))
+			return `EXISTS(SELECT 1 FROM json_each(${valuesFor(column, true)}) member WHERE member.value IS ${param(value)})`;
+		return `${column} IS ${param(value)}`;
+	});
+	const base = dateRange + ' AND r.table_path=?4' + filters.map((f) => ' AND ' + f).join('');
+	// Diagnostics apply to malformed rows in these months and conflicting
+	// matches in the window. Never choose one side of a duplicate identity.
+	const stats = db
+		.prepare(
+			`SELECT count(*) AS matched,coalesce(sum(${conflict}),0) AS conflicts,
+ (SELECT coalesce(sum(invalid),0) FROM brain_record_shards WHERE brain_id=?1
+ AND path>=?4||'/' AND path<?4||'0' AND period BETWEEN substr(?2,1,7) AND substr(?3,1,7)) AS invalid
+ FROM brain_records r WHERE ${base}`
+		)
+		.bind(...args);
+	const valid = base + ' AND NOT ' + conflict;
+	const sql = group_by
+		? `SELECT bucket.value AS value,count(DISTINCT r.rowid) AS n,max(r.occurred_at) AS latest
+ FROM brain_records r JOIN json_each(${valuesFor(field(group_by), multi.has(group_by))}) bucket
+ WHERE ${valid}
+ GROUP BY bucket.value ORDER BY n DESC,bucket.value`
+		: `SELECT r.path,r.record_key AS key,r.occurred_at AS date,
+ CASE WHEN length(r.fields)<=4096 THEN r.fields END AS fields,substr(r.prose,1,320) AS excerpt
+ FROM brain_records r WHERE ${valid} ORDER BY r.occurred_at DESC,r.record_key`;
+	const page = db.prepare(sql + ` LIMIT ${param(limit + 1)} OFFSET ${param(offset)}`).bind(...args);
+	const [counts, items] = await db.batch(query.count_only ? [stats] : [stats, page]);
+	const { matched, conflicts, invalid } = counts.results[0] as {
+		matched: number;
+		conflicts: number;
+		invalid: number;
+	};
+	const more = !query.count_only && items.results.length > limit;
+	const common = {
+		table: query.table,
+		from,
+		through,
+		total: matched - conflicts,
+		conflicts,
+		invalid,
+		...(more ? { next_offset: offset + limit } : {})
+	};
+	if (query.count_only) return { ...common, count_only: true };
+	const results = items.results.slice(0, limit);
+	if (group_by)
+		return {
+			...common,
+			group_by,
+			groups: results.map((item) => {
+				const row = item as { value: string | null; n: number; latest: string };
+				return { value: row.value, count: row.n, latest: row.latest };
+			})
+		};
+	return {
+		...common,
+		rows: results.map((item) => {
+			const row = item as {
+				path: string;
+				key: string;
+				date: string;
+				fields: string | null;
+				excerpt: string;
+			};
+			return {
+				path: row.path,
+				key: row.key,
+				date: row.date,
+				...(row.fields
+					? { fields: JSON.parse(row.fields) as Record<string, string> }
+					: { fields_omitted: true }),
+				...(row.excerpt ? { excerpt: row.excerpt } : {})
+			};
+		})
 	};
 }

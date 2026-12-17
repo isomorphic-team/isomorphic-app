@@ -62,6 +62,7 @@ import {
 } from '../lib/brain-index.ts';
 import { isMediaPath, mediaTypeOf } from '../lib/media.ts';
 import { draftCount, draftSummary } from '../lib/pending-records.ts';
+import { recordSearch, searchRecords } from './record-search.ts';
 import { weeklyReview } from '../lib/weekly-review.ts';
 import { relatedResults } from '../lib/claim-record.ts';
 import { tryRenderViews, type ViewDeps } from '../lib/views.ts';
@@ -1714,10 +1715,15 @@ export function registerLibrarianTools(
 			// It also states that a question works, since a model tends to arrive
 			// assuming search takes keywords only.
 			description:
-				'search_pages: full-text search across a brain\'s wiki pages, case-insensitive. Takes a phrase, a question, or a single term: the query is split into words and pages are ranked by how many of them they carry, so "who owns the referral program" works as well as "referral". Returns the best matching lines, best page first, each with its page path and line number. By default it searches the brain you are in. Pass scope: "all" to search every brain you can reach in one call, which is how to find something when you are not sure which brain holds it; every result then names the brain it came from. Results from other brains are served from the search index and can lag a very recent edit there; read_page on any hit always returns the authoritative page.',
+				'search_pages: for counts, groups or evidence from dated records use records with table, from and through. Omit query. Discover tables via list_pages with tables: true. For pages use full-text search across a brain\'s wiki pages, case-insensitive. Takes a phrase, a question, or a single term: the query is split into words and pages are ranked by how many of them they carry, so "who owns the referral program" works as well as "referral". Returns the best matching lines, best page first, each with its page path and line number. By default it searches the brain you are in. Pass scope: "all" to search every brain you can reach in one call, which is how to find something when you are not sure which brain holds it; every result then names the brain it came from. Results from other brains are served from the search index and can lag a very recent edit there; read_page on any hit always returns the authoritative page.',
 			inputSchema: z.object({
 				brain: brainArg,
-				query: z.string().min(2).describe('Text to search for.'),
+				records: recordSearch
+					.optional()
+					.describe(
+						'Query one record table instead of pages. Use inclusive dates, exact field filters and optional grouping.'
+					),
+				query: z.string().min(2).optional().describe('Required for page search. Omit for records.'),
 				prefix: z
 					.string()
 					.optional()
@@ -1738,8 +1744,14 @@ export function registerLibrarianTools(
 					)
 			})
 		},
-		async ({ query, prefix, brain, scope, expect }) => {
+		async ({ query, prefix, brain, scope, expect, records }) => {
 			const ctx = await getContext({ brain });
+			if (records) {
+				if (query !== undefined || prefix !== undefined || scope === 'all' || expect !== undefined)
+					return fail('For records omit query, prefix, expect and cross-brain scope.');
+				return searchRecords(ctx, records);
+			}
+			if (!query) return fail('Supply query for pages or records for dated occurrences.');
 			const { store, locator, config, brainId, index } = ctx;
 			// FRESHNESS IS PER BRAIN, and only the brain you are in keeps it. ensureFresh
 			// costs one branchRevision per brain, plus a full reindex for any whose HEAD

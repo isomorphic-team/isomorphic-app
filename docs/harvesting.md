@@ -124,3 +124,49 @@ its queue. Anyone sharing a single local or static identity shares its drafts.
 Run `validate` with `focus: "week"` and `weekEnding: "2026-05-05"` to check
 the example after the write lands. On a protected brain, wait for the pull
 request to merge before expecting rows in the default branch's weekly review.
+
+## Ask about records
+
+> Which projects had meetings in May? Show me the counts, the most recent
+> meeting for each project, and the evidence behind the busiest one.
+
+Discover the table with `list_pages` using `tables: true`. Pass `records` to
+`search_pages` in place of the usual page query. The dates are inclusive.
+The following example uses the Activity starter.
+
+```json
+{
+	"brain": "team",
+	"records": {
+		"table": "wiki/records/activity.md",
+		"from": "2026-05-01",
+		"through": "2026-05-31",
+		"where": { "kind": "meeting" },
+		"group_by": "unit"
+	}
+}
+```
+
+The total counts matching occurrences across the entire date range. Groups
+include a count and the latest matching date. Grouping by a list of people
+counts each person once per occurrence, so group counts can add up to more
+than the total. A missing field is a separate null group. Links match the
+stored wikilink exactly. Alternate spellings stay separate.
+
+To inspect a group, remove `group_by` and add its value to `where`, for example
+`{"kind":"meeting","unit":"[[Pilot]]"}`. All filters must match. For a list
+of people, supply one wikilink to find records that include that participant.
+Each row carries its key and monthly file path. Check the original for omitted
+fields or prose beyond the 320-character excerpt.
+
+Use `count_only: true` without grouping or pagination when only the total matters.
+Otherwise the first 10 groups or rows come back by default. Set `limit` up to
+25 and pass `next_offset` back as `offset` with the same query. Restart if the
+brain changes between pages.
+
+Results cover indexed occurrences in one table in one brain. Pending drafts
+are absent. Conflicting identities are excluded even if the duplicate is in
+a different month. Malformed row counts cover the selected months, since an
+invalid date cannot reliably be placed within the exact range. A project
+with no matching events has no group. Compare against the project list
+before drawing conclusions about inactivity.
