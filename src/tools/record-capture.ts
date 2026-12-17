@@ -140,7 +140,7 @@ export async function captureRecords(
 						'\nFields: ' +
 						JSON.stringify(columns) +
 						(evidenceTable(schema)
-							? '\nFor direct evidence only, read the claim first. Include its full [[path without .md]], stance and provenance. Keep gist factual. Ordinary mentions need no stance.'
+							? '\nFor a substantive new observation, reuse known context or search_pages once per shared topic in this brain. Follow tests links on decisions. Use read_page with evidence: true on a likely claim and compare with prior observations. Only propose direct evidence. Include its full [[path without .md]], stance and provenance. Keep gist factual. Ordinary mentions need no stance.'
 							: '') +
 						'\nKeep the same source and keys. Preview up to ten rows per call without check_keys. Omit raw source content.'
 				: 'No changes. No keys need extraction.',

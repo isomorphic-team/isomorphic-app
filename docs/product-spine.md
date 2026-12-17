@@ -275,6 +275,11 @@ in `structuredContent.claimTests`. Recorded results come first, newest check dat
 within each group. Read the source decision for the full text. The page Markdown stays
 editable. An absent summary is inconclusive because the index may be unavailable or stale.
 
+For claims linked from [harvested observations](harvesting.md), the same read can
+return up to three recent excerpts in `structuredContent.claimObservations`.
+Use `evidence: true` to refresh even on a first lookup. The stance records how one
+event bears on a claim. It leaves the claim itself unchanged.
+
 After the person agrees to change a claim, use the version from `read_page` in one
 `write_page` call. Edit the claim and append a dated note with its previous wording,
 the reason for the change and supporting links. Completed tests in the structured

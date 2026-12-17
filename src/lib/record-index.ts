@@ -95,6 +95,31 @@ const eligible = 'FROM brain_records r WHERE ' + dateRange;
 const conflict = `EXISTS (SELECT 1 FROM brain_records other WHERE other.brain_id=r.brain_id
 AND other.table_path=r.table_path AND other.record_key=r.record_key AND other.rowid<>r.rowid)`;
 
+// Start from the exact target index. Ordinary wikilinks in gist or other
+// fields never establish a stance. Bound payloads even for hand-edited shards.
+const observationTarget = `FROM brain_record_links l JOIN brain_records r
+        ON r.brain_id=l.brain_id AND r.path=l.path AND r.ordinal=l.ordinal
+        WHERE l.brain_id=?1 AND l.kind='wiki' AND l.raw_target=?2
+        AND json_extract(r.fields,'$.claim')='[[' || ?2 || ']]'`;
+
+export async function hasObservation(db: D1Database, brain: string, target: string) {
+	return !!(await db.prepare(`SELECT 1 ${observationTarget} LIMIT 1`).bind(brain, target).first());
+}
+
+export async function observationRows(db: D1Database, brain: string, target: string) {
+	const rows = await db
+		.prepare(
+			`SELECT r.table_path || '.md' AS tablePath, r.path, r.record_key AS recordKey,
+        r.occurred_at AS date, r.fields
+        ${observationTarget}
+        AND length(r.fields)<=4096 AND length(r.record_key)<=512 AND NOT ${conflict}
+        ORDER BY r.occurred_at DESC, r.table_path, r.record_key LIMIT 12`
+		)
+		.bind(brain, target)
+		.all<{ tablePath: string; path: string; recordKey: string; date: string; fields: string }>();
+	return rows.results;
+}
+
 export async function recordWindow(
 	db: D1Database,
 	brain: string,

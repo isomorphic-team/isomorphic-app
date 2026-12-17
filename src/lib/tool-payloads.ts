@@ -231,6 +231,15 @@ export interface ListPagesWire extends InBrain {
 }
 
 export interface ReadPageWire {
+	claimObservations?: {
+		table: string;
+		path: string;
+		key: string;
+		date: string;
+		gist: string;
+		stance: string;
+		provenance: string;
+	}[];
 	claimTests?: {
 		total: number;
 		recent: {

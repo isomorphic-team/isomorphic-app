@@ -39,6 +39,7 @@ const { store, locator, brainId, name, headSha } = brain;
 
 const server = new McpServer({ name: 'import-e2e', version: '0.0.0' });
 let actorUserId = 'editor-one';
+const refs = indexRefs(d1Index(localD1(':memory:', INDEX_MIGRATIONS_DIR).db), brainId);
 const getContext = async () => ({
 	actorUserId,
 	store,
@@ -49,7 +50,7 @@ const getContext = async () => ({
 	author: undefined,
 	db,
 	brainId,
-	...indexRefs(d1Index(localD1(':memory:', INDEX_MIGRATIONS_DIR).db), brainId),
+	...refs,
 	activeBrain: { id: brainId, label: name }
 });
 registerCoreTools(server, getContext);
@@ -621,6 +622,30 @@ try {
 				invalid.text
 			);
 		}
+		const probeClaim = await call('sync_records', {
+			...harvest,
+			records: [],
+			check_keys: ['meeting:abc']
+		});
+		check(
+			'preflight guides discovery before proposing evidence',
+			probeClaim.text.includes('search_pages') && probeClaim.text.includes('evidence: true'),
+			probeClaim.text
+		);
+		const queued = await call('sync_records', {
+			...harvest,
+			stage: true,
+			records: [{ ...harvest.records[0], key: 'meeting:private' }]
+		});
+		const beforeDecision = await call('read_page', {
+			path: 'wiki/pilot-thesis.md',
+			evidence: true
+		});
+		check(
+			'pending interpretations are absent from the claim',
+			!!queued.sc.pending_batch && !beforeDecision.isError && !beforeDecision.sc.claimObservations,
+			queued.text
+		);
 		next = 'harvest';
 		const admission = await review({ ...harvest, review: true });
 		check(
@@ -629,6 +654,14 @@ try {
 			JSON.stringify(admission).slice(0, 300)
 		);
 		await replicationLag();
+		next = 'discard';
+		await review({ ...harvest, records: [], pending_batch: queued.sc.pending_batch, review: true });
+		const fresh = await call('read_page', { path: 'wiki/pilot-thesis.md', evidence: true });
+		check(
+			'requesting evidence refreshes a newly saved observation',
+			Array.isArray(fresh.sc.claimObservations) && fresh.sc.claimObservations.length === 1,
+			JSON.stringify(fresh.sc)
+		);
 		const report = await call('validate', { focus: 'week', weekEnding: '2026-05-05' });
 		check(
 			'weekly review keeps each source reference and project',
@@ -647,6 +680,26 @@ try {
 				evidence.text.includes('qualifies') &&
 				evidence.text.includes('ref-meeting:abc'),
 			evidence.text
+		);
+		const claimRead = await call('read_page', { path: 'wiki/pilot-thesis.md' });
+		const observations = claimRead.sc.claimObservations as Record<string, unknown>[] | undefined;
+		check(
+			'ordinary claim read carries cited observations separately from the claim',
+			observations?.length === 1 &&
+				observations[0].stance === 'qualifies' &&
+				observations[0].gist === 'Pilot scoped' &&
+				observations[0].key === 'harvest:meeting:abc' &&
+				observations[0].provenance === 'ref-meeting:abc' &&
+				observations[0].table === starter.path &&
+				observations[0].date === '2026-05-01' &&
+				!claimRead.text.includes('Pilot scoped'),
+			JSON.stringify(claimRead.sc)
+		);
+		const mentioned = await call('read_page', { path: acme.path });
+		check(
+			'routine mentions do not establish evidence',
+			!mentioned.isError && !mentioned.sc.claimObservations,
+			mentioned.text
 		);
 		const countOnly = await call('search_pages', { records: { ...window, count_only: true } });
 		check(
@@ -711,6 +764,20 @@ try {
 			JSON.stringify(again.sc.needed) === '[]',
 			again.text
 		);
+		const copy = 'wiki/records/activity/2026-06.md';
+		await humanWrite(
+			copy,
+			'## harvest:meeting:abc\n- occurred_at: 2026-06-01\n- gist: Conflicting key\n',
+			'Duplicate an identity'
+		);
+		await replicationLag();
+		const stale = await call('read_page', { path: 'wiki/pilot-thesis.md' });
+		check(
+			'a new identity conflict invalidates cached observations',
+			!stale.isError && !stale.sc.claimObservations,
+			JSON.stringify(stale.sc)
+		);
+		await humanDelete(copy, 'Remove conflict');
 	}
 	// A scheduled, form-less client can hand off to another connection.
 	const beforeStage = await headSha();

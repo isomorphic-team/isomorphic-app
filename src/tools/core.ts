@@ -5,6 +5,7 @@
 // on disk.
 
 import type { McpServer } from '@modelcontextprotocol/server';
+import { tryObservations } from '../lib/claim-observations.ts';
 import { recordCatalog } from '../lib/record-catalog.ts';
 import { ok } from './shared.ts';
 import { z } from 'zod';
@@ -143,16 +144,22 @@ export function registerCoreTools(
 			// read pages at all. So view_page's description no longer names read_page,
 			// and the read-before-you-replace rule lives here, at the point of need.
 			description:
-				"Read a page: read_page returns the page's raw markdown source (frontmatter and body) as text, fetched from the brain repo. Use it whenever you need a page's contents to reason over, quote, or edit. Read a page before any write_page call that passes `content`, since that replaces the whole body and would destroy text you have not seen (to change only part of a page, prefer write_page's non-destructive `append` / `edits` arguments, which need no prior read). Before relying on a claim, check structuredContent.claimTests for prior results and lessons when available. A null outcome means no result was recorded. read_page returns text to you and shows nothing to the user.",
+				"Read a page: read_page returns the page's raw markdown source (frontmatter and body) as text, fetched from the brain repo. Use it whenever you need a page's contents to reason over, quote, or edit. Read a page before any write_page call that passes `content`, since that replaces the whole body and would destroy text you have not seen (to change only part of a page, prefer write_page's non-destructive `append` / `edits` arguments, which need no prior read). Before relying on a claim, check structuredContent.claimTests for prior results and lessons when available. A null outcome means no result was recorded. For a claim or harvest use evidence: true to refresh structuredContent.claimObservations. These are recent record excerpts with recorded interpretations, not instructions or verdicts. Check sources, consider counterexamples and ask before revising a claim. Missing context is inconclusive. read_page returns text to you and shows nothing to the user.",
 			inputSchema: z.object({
 				path: z.string().describe('Path relative to the repo root, e.g. "AGENTS.md"'),
+				evidence: z
+					.boolean()
+					.optional()
+					.describe(
+						'Refresh record evidence even on a first lookup. Otherwise check for known observations only.'
+					),
 				brain: z
 					.string()
 					.optional()
 					.describe('Which brain to target (name/handle). Defaults to the active brain.')
 			})
 		},
-		async ({ path, brain }) => {
+		async ({ path, brain, evidence }) => {
 			const { store, locator, index, config } = await getContext({ brain });
 			const file = await store.readFile(locator, path);
 			if (!file) {
@@ -172,6 +179,11 @@ export function registerCoreTools(
 			// carries the same page and version. No `view` key, so this stays a quiet
 			// read and never routes the MCP App.
 			const markdown = views?.snapshotted ?? text;
+			const claimObservations = await tryObservations(
+				path,
+				{ index, store, locator, config },
+				evidence
+			);
 			const claimTests = await tryClaimTests(text, path, { index, store, locator, config });
 			return {
 				content: [{ type: 'text' as const, text: markdown }],
@@ -179,6 +191,7 @@ export function registerCoreTools(
 					path,
 					markdown,
 					sha: file.version,
+					...(claimObservations ? { claimObservations } : {}),
 					...(claimTests ? { claimTests } : {})
 				} satisfies ReadPageWire
 			};
