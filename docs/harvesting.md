@@ -104,8 +104,10 @@ never reserves a row. Preview text may remain in client history.
    count across all dates. Drafts are excluded from weekly evidence and totals.
 3. Pass the returned `table`, `source` and `pending_batch` to `sync_records` with
    `records: []`. This previews the stored fields without fetching sources again.
-   Add `review: true` on a client supporting MCP forms to decide. A client without
-   forms can stage and preview but cannot admit records.
+   Add `review: true` on a client supporting MCP forms to decide. If your client cannot display forms, ask it to open `view_review` and follow
+   the browser link. Sign in with the same account, choose a batch and apply
+   your decisions there. All items start on Skip. Deployments without a web
+   app still need a form-capable client.
 4. Skip leaves the item pending. Discard draft removes it and allows fresh extraction.
    Saved or suppressed items leave the queue when the write lands or a pull request
    is opened. Cancellation keeps the whole batch. If a link or field no longer

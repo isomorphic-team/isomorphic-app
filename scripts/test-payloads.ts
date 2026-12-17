@@ -34,6 +34,7 @@ import {
 	parseActivity,
 	parseBaselineStep,
 	parseReview,
+	parseHarvestForm,
 	parseGraph,
 	parseMembers,
 	parseBrainAccess,
@@ -245,6 +246,30 @@ check(
 	parseActivity({}).scopePath === undefined && parseActivity({}).entries.length === 0
 );
 {
+	check('a malformed batch is hidden', !parseReview({ batches: [{ n: 2 }] }).batches);
+	let refused = false;
+	try {
+		parseHarvestForm({
+			resultType: 'input_required',
+			inputRequests: {
+				['a'.repeat(64)]: {
+					method: 'elicitation/create',
+					params: {
+						requestedSchema: {
+							type: 'object',
+							required: ['item1'],
+							properties: {
+								item1: { title: 'X', description: 'Y', type: 'string', enum: ['Save', 'Skip'] }
+							}
+						}
+					}
+				}
+			}
+		});
+	} catch {
+		refused = true;
+	}
+	check('unexpected approval defaults are rejected', refused);
 	const r = parseReview({
 		view: 'review',
 		policy: {

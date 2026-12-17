@@ -27,6 +27,7 @@ import {
 	parseActivity,
 	parseBaselineStep,
 	parseReview,
+	parseHarvestForm,
 	parseGraph,
 	parseMembers,
 	parseBrainAccess,
@@ -35,10 +36,11 @@ import {
 	parseIdentity,
 	parseBrains,
 	derivedOrgTargets,
+	type HarvestBatch,
 	type Payload
 } from '../../src/lib/tool-payloads.ts';
 import type { View, Hit, BrainRow, OrgTarget, BrowseData } from './types.ts';
-import { openLink, callTool } from './host.ts';
+import { openLink, callTool, reviewRequest } from './host.ts';
 import { analyticsDays, type WebTarget } from './host-web.ts';
 import { isFolderNoteName, refreshOutcome } from './util.ts';
 import {
@@ -809,6 +811,39 @@ export async function saveReviewEdit(
 			: firstText(result) || 'Refresh Review to check the change.'
 	);
 	await openReview(false);
+}
+
+// Keep the exact request, including the brain, bound to this Review screen.
+// Never silently retry a second form after the write base changed.
+export async function loadHarvest(batch: HarvestBatch) {
+	const before = currentView;
+	const { brain } = brainArgs();
+	if (before.kind !== 'review' || !brain) throw new Error('Reopen Review.');
+	const args = {
+		brain,
+		table: batch.table,
+		source: batch.source,
+		pending_batch: batch.pending_batch,
+		records: [],
+		review: true
+	};
+	const result = await reviewRequest(args);
+	if (result.isError) throw new Error(firstText(result));
+	const { id, items, message } = parseHarvestForm(result);
+	return {
+		items,
+		message,
+		submit: async (choices: Record<string, string>) => {
+			if (before !== currentView || brainArgs().brain !== brain)
+				throw new Error('Reopen Review before applying decisions.');
+			const saved = await reviewRequest(args, { [id]: { action: 'accept', content: choices } });
+			if (saved.isError || !firstText(saved))
+				throw new Error(firstText(saved) || 'Check pending drafts before retrying.');
+			if (before !== currentView) return;
+			toast(firstText(saved));
+			await openReview(false);
+		}
+	};
 }
 
 // Walk the baseline scan to its end, a budgeted step per call, then reload the Review

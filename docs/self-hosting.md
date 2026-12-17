@@ -85,8 +85,8 @@ Path 0 has no second person. There is no org model, so members, roles, invitatio
 brain sharing are not registered, and there is no authentication, which is why it binds
 to `127.0.0.1`. For anyone else to reach it, use path 2 or 3.
 
-The content index is kept at `.isomorphic/index.sqlite` inside the brain and gitignored
-for you. It is derived data and can be deleted at any time.
+The local state and content index live in `.isomorphic/index.sqlite` and `.isomorphic/content-index.sqlite` inside the brain. Both are gitignored
+for you. Only the content index can be rebuilt from the brain. Deleting the state database also deletes pending harvests.
 
 ---
 

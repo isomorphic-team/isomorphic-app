@@ -301,9 +301,19 @@ export interface OpenListWire {
 	offer: OpenRowWire | null;
 }
 
+export interface HarvestBatch {
+	table: string;
+	source: string;
+	pending_batch: string;
+	n: number;
+	first_day: string;
+	last_day: string;
+}
+
 /** The Review screen (view_review in src/tools/apps.ts): what is open for any reader, plus the data-policy block for brain admins. */
 export interface ReviewViewWire extends InBrain {
 	view: 'review';
+	batches?: HarvestBatch[];
 	webUrl?: string;
 	open: OpenListWire;
 	policy?: {
@@ -697,7 +707,50 @@ function parseQuestions(v: unknown): OpenQuestions | undefined {
 }
 
 /** The open list and, for brain admins, the policy block. A result without `open` (an older server) reads as nothing open. */
-export function parseReview(sc: Payload): { open: OpenListWire; policy?: ReviewPolicy } {
+// The only elicitation rendered by browser Review is the per-row decision
+// schema issued by sync_records. Reject incomplete or unfamiliar prompts.
+export function parseHarvestForm(value: unknown) {
+	const error = new Error('Could not load the harvest form. Refresh Review.');
+	const result = obj(value);
+	const requests = Object.entries(obj(result.inputRequests));
+	if (result.resultType !== 'input_required' || requests.length !== 1) throw error;
+	const [id, raw] = requests[0];
+	const request = obj(raw);
+	const params = obj(request.params);
+	const schema = obj(params.requestedSchema);
+	const names = list<string>(schema.required);
+	if (
+		!/^[a-f0-9]{64}$/.test(id) ||
+		request.method !== 'elicitation/create' ||
+		schema.type !== 'object' ||
+		!names.length ||
+		names.length > 10
+	)
+		throw error;
+	const items = names.map((name, i) => {
+		if (name !== 'item' + (i + 1)) throw error;
+		const field = obj(obj(schema.properties)[name]);
+		const options = list<string>(field.enum);
+		if (
+			field.type !== 'string' ||
+			options[0] !== 'Skip' ||
+			options.some(
+				(x) => !['Skip', 'Save', 'Not a record', 'Exclude', 'Discard draft'].includes(x)
+			) ||
+			!str(field.title) ||
+			!str(field.description)
+		)
+			throw error;
+		return { name, title: String(field.title), description: String(field.description), options };
+	});
+	return { id, items, message: str(params.message) ?? '' };
+}
+
+export function parseReview(sc: Payload): {
+	batches?: HarvestBatch[];
+	open: OpenListWire;
+	policy?: ReviewPolicy;
+} {
 	const w = wire<ReviewViewWire>(sc);
 	const o = obj(w.open);
 	const open: OpenListWire = w.open
@@ -710,12 +763,23 @@ export function parseReview(sc: Payload): { open: OpenListWire; policy?: ReviewP
 				offer: parseRows(o.offer ? [o.offer] : [])[0] ?? null
 			}
 		: EMPTY_OPEN;
-	if (!w.policy) return { open };
+	const batches = list<HarvestBatch>(w.batches).filter(
+		(b) =>
+			typeof b?.pending_batch === 'string' &&
+			typeof b.table === 'string' &&
+			typeof b.source === 'string' &&
+			typeof b.first_day === 'string' &&
+			typeof b.last_day === 'string' &&
+			Number.isInteger(b.n) &&
+			b.n > 0
+	);
+	const basic = batches.length ? { open, batches } : { open };
+	if (!w.policy) return basic;
 	const p = obj(w.policy);
 	const pages = list<ReviewPolicyPage>(p.pages).filter((x) => typeof x?.path === 'string');
 	const cov = obj(p.coverage);
 	return {
-		open,
+		...basic,
 		policy: {
 			mode: p.mode === 'off' ? 'off' : 'shadow',
 			total: typeof p.total === 'number' ? p.total : 0,

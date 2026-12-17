@@ -40,8 +40,9 @@ const SKIP_DIRS = new Set(['.git', 'node_modules', '.next', 'dist', 'build', '.v
 // The local content index (and its -wal, -shm and -journal files) is derived from the brain.
 // Counted in the revision, every index write would make the index stale against the very
 // revision it was just built for.
+const localDatabases = ['.isomorphic/index.sqlite', '.isomorphic/content-index.sqlite'];
 const isIndexFile = (rel: string): boolean =>
-	rel.split(sep).join('/').startsWith('.isomorphic/index.sqlite');
+	localDatabases.some((db) => rel.split(sep).join('/').startsWith(db));
 
 export class LocalGitError extends Error {}
 
@@ -124,16 +125,17 @@ export interface FsStoreOptions {
 // data that must not be committed. Ignore the database files specifically rather than
 // the whole `.isomorphic/` directory: the importer's ledger at
 // `.isomorphic/imports/<source>.json` does belong in the repo.
-const IGNORE_LINE = '.isomorphic/index.sqlite*';
 
 async function ensureIndexIgnored(dir: string): Promise<void> {
 	const path = join(dir, '.gitignore');
 	const current = existsSync(path) ? await readFile(path, 'utf8') : '';
-	if (current.split('\n').some((l) => l.trim() === IGNORE_LINE)) return;
+	const lines = new Set(current.split('\n').map((l) => l.trim()));
+	const missing = localDatabases.map((db) => db + '*').filter((pattern) => !lines.has(pattern));
+	if (!missing.length) return;
 	const prefix = current === '' || current.endsWith('\n') ? current : current + '\n';
 	await writeFile(
 		path,
-		`${prefix}\n# Isomorphic's local content index (derived, do not commit)\n${IGNORE_LINE}\n`,
+		`${prefix}\n# Isomorphic local databases (do not commit)\n${missing.join('\n')}\n`,
 		'utf8'
 	);
 }

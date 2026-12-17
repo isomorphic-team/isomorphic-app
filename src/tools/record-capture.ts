@@ -134,7 +134,7 @@ export async function captureRecords(
 			needed.length
 				? (request.forms
 						? 'No changes. Per-item review available. '
-						: 'No changes. Preview only for immediate review. Use stage: true for authorized unattended harvests. Admission requires MCP forms. ') +
+						: 'No changes. Preview only for immediate review. Use stage: true for authorized unattended harvests. For a browser form, open the link from view_review. ') +
 						'Extract only these keys on the client: ' +
 						JSON.stringify(needed) +
 						'\nFields: ' +
@@ -192,8 +192,8 @@ export async function captureRecords(
 		return ok(
 			preview +
 				(request.batch
-					? '\nStill pending. Open in a client with MCP form support to decide.'
-					: '\nSaving needs a client with MCP form support. Nothing was saved. For an authorized unattended harvest, repeat with stage: true and omit review.')
+					? '\nStill pending. Call view_review and open its browser link to decide, or use a client with MCP form support.'
+					: '\nNothing saved. For review without MCP forms, stage with permission (stage: true, omit review), then open the browser link from view_review.')
 		);
 	if (!request.review)
 		return ok(preview + '\nTo ask the person about each item, repeat with review: true.');

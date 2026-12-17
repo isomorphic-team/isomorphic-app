@@ -48,6 +48,7 @@ import { roleAtLeast, type TenantOpts } from '../lib/orgs.ts';
 import { groupDetections, reviewSummary } from '../lib/policy-guard.ts';
 import { readCoverage } from '../lib/policy-store.ts';
 import { policyCounts, readReconciledFindings } from '../lib/review-queue.ts';
+import { draftSummary } from '../lib/pending-records.ts';
 import { openFindings, openListRows, openListSummary } from '../lib/open-findings.ts';
 import { brainArgFor, fail } from './shared.ts';
 import type {
@@ -421,7 +422,7 @@ export function registerBrainApp(
 		{
 			...toolAnnotations('Open the review screen', 'read'),
 			description:
-				'view_review: show the person what is open in the brain: unanswered questions from wiki/open-questions.md, what is due, what needs attention (findings validate would list, pending import decisions, undated commitments), other dates, and a feature the brain does not use. Use when the person asked to see or review what is open. Brain admins also get what the data-policy guard recorded: which pages hold sensitive data (API tokens, connection strings, private keys, card numbers, Social Security numbers, medical record numbers, dates of birth) and how many of each kind, from writes and from the latest baseline scan of existing content, leaving out what has been fixed or dismissed, and what the checks have and have not covered. Values are never shown or stored.',
+				'view_review: show the person what is open in the brain, including your pending harvests. If MCP forms are unavailable, open its browser link to decide on drafts. Includes unanswered questions from wiki/open-questions.md, what is due, what needs attention (findings validate would list, pending import decisions, undated commitments), other dates, and a feature the brain does not use. Use when the person asked to see or review what is open. Brain admins also get what the data-policy guard recorded: which pages hold sensitive data (API tokens, connection strings, private keys, card numbers, Social Security numbers, medical record numbers, dates of birth) and how many of each kind, from writes and from the latest baseline scan of existing content, leaving out what has been fixed or dismissed, and what the checks have and have not covered. Values are never shown or stored.',
 			inputSchema: { brain: brainArg },
 			_meta: { ui: { resourceUri: BRAIN_APP_URI } }
 		},
@@ -458,6 +459,13 @@ export function registerBrainApp(
 			const isAdmin = roleAtLeast(role, 'admin');
 			let policy: ReviewViewWire['policy'];
 			let text = openListSummary(list);
+			const batches = roleAtLeast(role, 'editor') ? await draftSummary(ctx) : [];
+			if (batches.length)
+				text =
+					'You have ' +
+					batches.reduce((n, b) => n + b.n, 0) +
+					' pending harvest drafts. Review these in the browser or use validate with focus pending.\n\n' +
+					text;
 			if (isAdmin) {
 				const rows = await readReconciledFindings({
 					db,
@@ -488,6 +496,7 @@ export function registerBrainApp(
 					view: 'review',
 					...webUrl('view_review', activeBrain.id),
 					open: list,
+					...(batches.length ? { batches } : {}),
 					...(policy ? { policy } : {}),
 					config: editPolicy(config),
 					activeBrain
