@@ -61,6 +61,17 @@ export function parseTable(markdown: string): Schema {
 	return { columns };
 }
 
+// The complete convention opts a table in. A column named claim alone has no special meaning.
+export function evidenceTable(schema: Schema) {
+	const cols = schema.columns;
+	return (
+		cols?.get('claim')?.type === 'page' &&
+		cols.get('stance')?.choices?.join('|') === 'supports|challenges|qualifies' &&
+		cols.get('gist')?.type === 'text' &&
+		cols.get('provenance')?.type === 'text'
+	);
+}
+
 export function validateRecord(
 	schema: Schema,
 	fields: RecordFields,
@@ -69,6 +80,19 @@ export function validateRecord(
 ) {
 	if (schema.error !== undefined) return [schema.error];
 	const errors: string[] = [];
+	if (evidenceTable(schema) && (fields.claim !== undefined || fields.stance !== undefined)) {
+		const target = typeof fields.claim === 'string' && /^\[\[([^\[\]|#]+)\]\]$/.exec(fields.claim);
+		if (
+			!target ||
+			resolveWikilink(names, target[1]) !== target[1] + '.md' ||
+			!['stance', 'gist', 'provenance'].every(
+				(k) => typeof fields[k] === 'string' && fields[k].trim()
+			)
+		)
+			errors.push(
+				'For evidence supply claim as the full [[path without .md]], stance, factual gist and provenance. Otherwise omit claim and stance.'
+			);
+	}
 	const root = table.slice(0, table.lastIndexOf('records/'));
 	for (const name of Object.keys(fields))
 		if (!schema.columns.has(name)) errors.push(name + ' is undeclared');

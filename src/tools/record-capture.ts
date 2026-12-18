@@ -1,6 +1,6 @@
 // Table capture and page upserts share an MCP verb, never a write planner.
 import { clearDrafts, draftKeys, readBatch, stageBatch } from '../lib/pending-records.ts';
-import { parseTable, tablePath, validateRecord } from '../lib/record-schema.ts';
+import { evidenceTable, parseTable, tablePath, validateRecord } from '../lib/record-schema.ts';
 import { writeRefusal } from '../lib/write-target.ts';
 import { base64ToUtf8, buildWikilinkIndex } from '../lib/wiki.ts';
 import type { BrainContext } from './librarian.ts';
@@ -139,6 +139,9 @@ export async function captureRecords(
 						JSON.stringify(needed) +
 						'\nFields: ' +
 						JSON.stringify(columns) +
+						(evidenceTable(schema)
+							? '\nFor direct evidence only, read the claim first. Include its full [[path without .md]], stance and provenance. Keep gist factual. Ordinary mentions need no stance.'
+							: '') +
 						'\nKeep the same source and keys. Preview up to ten rows per call without check_keys. Omit raw source content.'
 				: 'No changes. No keys need extraction.',
 			{ needed, columns, canReview: request.forms }
@@ -217,6 +220,9 @@ export async function captureRecords(
 						: decision.options.slice(0, 4),
 				title: [fields.occurred_at, fields.gist ?? fields.kind ?? key].join(' · '),
 				description:
+					(evidenceTable(schema) && fields.claim
+						? 'Save also approves this interpretation. The claim stays unchanged. '
+						: '') +
 					(blocked.has(key) ? blocked.get(key) + ' — ' : '') +
 					key +
 					' — ' +

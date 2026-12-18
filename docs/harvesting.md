@@ -89,6 +89,37 @@ rechecks the keys and schema. Save records the event, Skip leaves it eligible,
 and Not a record or Exclude remembers a fingerprint and decision. A key check
 never reserves a row. Preview text may remain in client history.
 
+## Relate an observation to a claim
+
+When an event bears directly on an existing claim, search for and read that page
+in the same brain first. For example, a pilot starting without a sponsor might
+challenge a claim that every pilot needs one. Keep the observation separate from
+the interpretation. Add these fields to the proposed activity row.
+
+```json
+{
+	"gist": "The pilot started before a sponsor was appointed.",
+	"provenance": "meeting:pilot-start",
+	"claim": "[[wiki/pilot-thesis]]",
+	"stance": "challenges"
+}
+```
+
+Use the exact page path without its final `.md`. Save approves both the event
+and this interpretation. To keep just the event, skip it (discard if staged)
+and propose it again without claim or stance. Never change the claim implicitly.
+Use at most one claim per event and omit both fields for ordinary mentions.
+
+The Activity starter includes this convention. Existing tables can opt in by
+declaring all four columns in their schema, with the enum in this order.
+
+```text
+field: gist (text, required)
+field: provenance (text)
+link: claim (page)
+field: stance (enum: supports|challenges|qualifies)
+```
+
 ## Review an unattended harvest
 
 > Show me my pending harvests in the team brain. Start with the oldest batch,
