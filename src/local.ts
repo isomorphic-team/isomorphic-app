@@ -147,8 +147,9 @@ function resolveBrain(handle?: string): LocalBrain {
 
 // One user, full rights. Both roles report owner, as the Worker's single-tenant path
 // does. `opts.brain` is honoured, as it is in the Worker.
-async function getContext(opts?: { brain?: string }): Promise<BrainContext> {
-	const b = resolveBrain(opts?.brain);
+async function getContext(opts?: { brain?: string; exact?: boolean }): Promise<BrainContext> {
+	const b = opts?.exact ? brains.get(opts.brain ?? '') : resolveBrain(opts?.brain);
+	if (!b) throw new Error('Page reference unavailable. Check the local brain folder name.');
 	const config = await loadBrainConfig(b.store, b.locator);
 	return {
 		store: guardStore(b.store, {

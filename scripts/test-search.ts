@@ -23,6 +23,11 @@ import {
 } from '../src/lib/search.ts';
 import { d1Index, indexFor, searchBrains } from '../src/lib/brain-index.ts';
 import { reachableBrains, searchTargets, type BrainContext } from '../src/tools/librarian.ts';
+import { McpServer } from '@modelcontextprotocol/server';
+import { connect } from './e2e-harness.ts';
+import { registerCoreTools } from '../src/tools/core.ts';
+import { registerLibrarianTools } from '../src/tools/librarian.ts';
+import { chooseBrain, type TenantOpts } from '../src/lib/orgs.ts';
 import type { AccessibleBrain } from '../src/lib/orgs.ts';
 import { INDEX_MIGRATIONS_DIR, localD1 } from '../src/local/d1-sqlite.ts';
 import { searchIndexFts } from '../src/lib/search-fts-index.ts';
@@ -299,6 +304,67 @@ function ctxFor(id: string, label: string): BrainContext {
 function brain(id: string, name: string): AccessibleBrain {
 	const [repo_owner, repo_name] = id.split('/');
 	return { id, brain_id: keyOf(id), repo_owner, repo_name, name } as AccessibleBrain;
+}
+
+{
+	const first = { ...brain('org/first', 'Same'), id: 'same-111111', handle: '111111' };
+	const second = { ...brain('org/second', 'Same'), id: 'same-222222', handle: '222222' };
+	let allowed = [first, second];
+	const path = 'wiki/plan.md';
+	const reads: string[] = [];
+	const openIndex = (brainId: string) => ({
+		brainId,
+		ensureFresh: async () => ({ truncated: false }),
+		search: async () => result([path]),
+		hasObservation: async () => false,
+		currentTestPaths: async () => []
+	});
+	const context = async (opts?: TenantOpts) => {
+		const selected = chooseBrain(allowed, { brain: opts?.brain, exact: opts?.exact });
+		return {
+			brainId: selected.brain_id,
+			activeBrain: { id: selected.id, label: 'Same' },
+			index: openIndex(selected.brain_id),
+			openIndex,
+			store: {
+				readFile: async () => {
+					reads.push(selected.id);
+					return { content: 'Live ' + selected.id, version: 'v1' };
+				}
+			}
+		} as unknown as BrainContext;
+	};
+	const server = new McpServer({ name: 'reference-test', version: '1' });
+	registerCoreTools(server, context);
+	registerLibrarianTools(server, context, { listBrains: async () => allowed });
+	const { call, close } = await connect(server);
+	const found = await call('search_pages', { query: 'plan', scope: 'all' });
+	const refs = found.sc.references as { brain: string; path: string; exact: boolean }[] | undefined;
+	const ref = refs?.find((r) => r.brain === second.id);
+	check(
+		'same labels and paths yield distinct read arguments in wide search',
+		refs?.length === 2 && ref?.path === path && ref.exact && found.text.includes(second.id),
+		found.text
+	);
+	if (ref) {
+		const renamed = { ...second, id: 'renamed-222222' };
+		allowed = [first, renamed];
+		const live = await call('read_page', ref);
+		check(
+			'reference survives rename and returns the current source',
+			live.text === 'Live ' + renamed.id && (live.sc.reference as typeof ref)?.brain === renamed.id,
+			live.text
+		);
+		allowed = [{ ...first, repo_name: second.id }];
+		const denied = await call('read_page', ref);
+		const unnamed = await call('read_page', { path, exact: true });
+		check(
+			'revoked or incomplete references never fall through to active or same-name storage',
+			denied.isError && unnamed.isError && reads.length === 1,
+			JSON.stringify(reads)
+		);
+	}
+	await close();
 }
 
 {

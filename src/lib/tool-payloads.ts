@@ -230,6 +230,7 @@ export interface ListPagesWire extends InBrain {
 	needsConfig: boolean;
 }
 
+export type PageReference = { brain: string; path: string; exact: true };
 export interface ReadPageWire {
 	claimJudgments?: { at: string; why: string; references: string[] }[];
 	testingPages?: string[];
@@ -256,6 +257,7 @@ export interface ReadPageWire {
 	path: string;
 	markdown: string;
 	sha: string;
+	reference?: PageReference;
 }
 
 export interface PageViewWire extends InBrain, ReadPageWire {
@@ -460,6 +462,7 @@ export interface AnalyticsWire {
 }
 
 export interface SearchWire {
+	references?: PageReference[];
 	hits: Hit[];
 	terms: string[];
 	pagesMatched: number;
