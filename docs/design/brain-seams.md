@@ -350,30 +350,30 @@ that make this safe today and are worth not breaking:
 - **Ambiguity is refused, not guessed.** `matchBrain` returns candidates on a multi-hit and the
   resolver throws with the list.
 
-So "while working in the client brain, add a to-do to my personal brain" works now. So does
-reading one brain from a conversation rooted in another. **What does not exist is a single call
-that spans brains**, and that is the whole of the gap.
+### Exact page references over MCP
 
-### The three real gaps
+Use `search_pages` with `scope: "all"` to discover pages across accessible brains.
+Only the selected brain refreshes during search. Other hits may lag. The text
+names the brain and gives its slug in brackets. The structured reply includes
+one `references` entry per distinct brain and path in the displayed hits.
+Pass one entry unchanged to `read_page` for the live source.
 
-1. **Fan-out.** Every call resolves exactly one brain. At the storage layer this is nearly
-   nothing: one D1 holds every brain's index and the queries are `WHERE brain_id = ?1`. The cost
-   is freshness, not SQL. `ensureFresh` is one `branchCommitSha` per brain per read, so fanning
-   out over N brains spends N subrequests before answering. That forces a decision, and the right
-   one is: **the freshness guarantee is per brain, and only the brain you are in keeps it.**
-   Fan-out search serves the others from whatever is indexed and labels the result as such;
-   a `read_page` on any hit resolves the authoritative blob anyway. Slightly stale discovery
-   followed by a fresh read is correct behavior for a search.
-2. **Discoverability.** The capability is invisible rather than absent. `SERVER_INSTRUCTIONS` is
-   emitted only in the `initialize` result and is therefore fixed for the life of a connection, so
-   it cannot enumerate a caller's brains; `brains` returns them but is only called when something
-   prompts it. This is the `read_page` / `view_page` description failure in another costume: a
-   capability an agent does not find by name does not exist.
-   (Since 2026-11-09 the handshake appends the caller's brains to the instructions as a dated
-   snapshot, `composeInstructions`; it still cannot follow a `switch_brain`.)
-3. **Attribution in results.** A fan-out result set that does not say which brain each hit came
-   from will get one client's material quoted into another client's conversation. Every row must
-   name its brain.
+```json
+{ "brain": "delivery-3fa9c2", "path": "wiki/plan.md", "exact": true }
+```
+
+The server checks the caller's current access on every read. A hosted brain's
+random handle survives renames. Repository names, substring matches and the
+active brain cannot substitute for a missing target. Local reads require the
+exact configured folder name. The reply carries the current `reference`
+alongside the page version. Add `evidence: true` for claim context in the
+target brain.
+
+References belong to this deployment. They name a path, so they do not follow
+page moves, preserve an old version or identify a replacement at the same
+path. Search again if a reference fails. Keep references with client-side
+citations. Writing a reference into a shared page can itself disclose the
+source brain and page name. A reference grants no access.
 
 ### The risk here is conversational, not mechanical
 
@@ -385,7 +385,7 @@ that reply somewhere. Nothing was published; the leak went through the human.
 
 Mitigations, in order of value:
 
-- **Every result names its brain** (gap 3 above). Cheap, and it is the one that matters.
+- **Every result names its brain** in a cross-brain search. Cheap, and it is the one that matters.
 - **A per-brain opt-out from fan-out** in `.isomorphic.json`. A client brain almost certainly
   wants it; a personal brain probably does.
 - **Fan-out is opt-in per call, never ambient.** The default stays the active brain, so an
@@ -452,10 +452,6 @@ page broken for one reader and fine for another.
 - **Is publishing the actual want, or is it cross-brain read?** §3 splits the motivating flows and
   two of the three fall on the read side, where §11 finds the mechanism already shipped. If that
   holds, this document describes the smaller half and should be built second.
-- **Should fan-out search be a `brain: "*"` value or its own tool?** The argument already exists on
-  every read tool, so widening its accepted values is nearly free and keeps one vocabulary. A
-  separate tool is more discoverable (§11, gap 2) at the cost of a slot on a surface that was
-  deliberately shrunk from 42 tools to 30.
 - **Where does the key come from on first publication?** Stamping a generated id into the sending
   page's frontmatter is durable and survives moves on both sides, but it means publishing writes to
   the sending brain, which is a side effect on a read-shaped act. The alternative, deriving the key

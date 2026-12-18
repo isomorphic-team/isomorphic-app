@@ -196,6 +196,8 @@ export interface TenantOpts {
 	// a brain they created. Gating org actions on the brain role would let a brain
 	// admin manage the whole org roster.
 	requiresOrg?: Role;
+	// A replayed page reference must never fall through to fuzzy routing.
+	exact?: boolean;
 	brain?: string;
 }
 
@@ -1629,8 +1631,17 @@ export function chooseOrg(
 // provision, not fail), but throwing is still the right answer if one does not.
 export function chooseBrain<B extends BrainRef>(
 	brains: B[],
-	opts: { brain?: string; activeBrainId?: string } = {}
+	opts: { brain?: string; activeBrainId?: string; exact?: boolean } = {}
 ): B {
+	if (opts.exact) {
+		// Only public IDs from the accessible list. A rename keeps its random
+		// handle. Never match a repo name or offer a closed brain as a hint.
+		const id = opts.brain;
+		const handle = id && /^[a-z0-9-]+$/.test(id) ? handleOfSlug(id) : undefined;
+		const matches = brains.filter((b) => b.id === id || (handle && b.handle === handle));
+		if (matches.length === 1) return matches[0];
+		throw new Error('Page reference unavailable. Search the brains you can access again.');
+	}
 	if (brains.length === 0) throw new Error('You do not have access to any brain yet.');
 	if (opts.brain) {
 		const m = matchBrain(brains, opts.brain);

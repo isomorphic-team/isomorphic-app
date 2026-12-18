@@ -1118,6 +1118,16 @@ console.log('\nBrain handles: how a brain is named to tools and URLs');
 		/^[0-9a-f]{6}$/.test(b.handle) && b.id === brainSlug(brainLabel(b), b.handle),
 		b.id
 	);
+	check(
+		'exact references use the accessible handle even after a rename',
+		chooseBrain(aliceBrains, { exact: true, brain: 'previous-' + b.handle }).brain_id === b.brain_id
+	);
+	check(
+		'exact references cannot use repository names, fuzzy matches or the active brain',
+		[b.repo_name, b.repo_owner + '/' + b.repo_name, b.id.slice(0, -1), undefined].every((brain) =>
+			throws(() => chooseBrain(aliceBrains, { exact: true, brain, activeBrainId: b.brain_id }))
+		)
+	);
 	check('its full slug names it', matchBrain(aliceBrains, b.id).brain?.brain_id === b.brain_id);
 	check(
 		'so does the old owner/repo handle, which every earlier link and pointer used',

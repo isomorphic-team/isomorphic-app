@@ -1727,7 +1727,7 @@ export function registerLibrarianTools(
 			// It also states that a question works, since a model tends to arrive
 			// assuming search takes keywords only.
 			description:
-				'search_pages: for counts, groups or evidence from dated records use records with table, from and through. Omit query. Discover tables via list_pages with tables: true. For pages use full-text search across a brain\'s wiki pages, case-insensitive. Takes a phrase, a question, or a single term: the query is split into words and pages are ranked by how many of them they carry, so "who owns the referral program" works as well as "referral". Returns the best matching lines, best page first, each with its page path and line number. By default it searches the brain you are in. Pass scope: "all" to search every brain you can reach in one call, which is how to find something when you are not sure which brain holds it; every result then names the brain it came from. Results from other brains are served from the search index and can lag a very recent edit there; read_page on any hit always returns the authoritative page.',
+				'search_pages: for counts, groups or evidence from dated records use records with table, from and through. Omit query. Discover tables via list_pages with tables: true. For pages use full-text search across a brain\'s wiki pages, case-insensitive. Takes a phrase, a question, or a single term: the query is split into words and pages are ranked by how many of them they carry, so "who owns the referral program" works as well as "referral". Returns the best matching lines, best page first, each with its page path and line number. By default it searches the brain you are in. Pass scope: "all" to search every brain you can reach in one call, which is how to find something when you are not sure which brain holds it; every result then names the brain it came from. Pass a structuredContent.references entry unchanged to read_page for an exact, access-checked read. Results from other brains are served from the search index and can lag a very recent edit there; read_page on any hit always returns the authoritative page.',
 			inputSchema: z.object({
 				brain: brainArg,
 				records: recordSearch
@@ -1831,6 +1831,7 @@ export function registerLibrarianTools(
 					),
 					structuredContent: {
 						hits: [],
+						...(scope === 'all' ? { references: [] } : {}),
 						terms,
 						pagesMatched: 0,
 						probe,
@@ -1839,17 +1840,28 @@ export function registerLibrarianTools(
 				};
 			}
 			const capped = found.budgetHit ? ` (the top ${opts.max})` : '';
-			// The brain is named on every line for a fan-out and never for a single-brain
-			// search: the confusion this guards against is crossing brains, and repeating
-			// the brain you are already in on all fifty lines is noise.
+			// Keep attribution on every all-brain hit, including when only one brain is available.
 			const lines = hits
-				.map((h) => (wide ? `${h.brainLabel} · ` : '') + `${h.path}:${h.line}: ${h.text}`)
+				.map(
+					(h) =>
+						(scope === 'all' ? `${h.brainLabel} [${h.brain}] · ` : '') +
+						`${h.path}:${h.line}: ${h.text}`
+				)
 				.join('\n');
-			const pagesShown = wide
-				? new Set(hits.map((h) => `${h.brain}\0${h.path}`)).size
-				: (here?.pagesShown ?? 0);
+			const references =
+				scope === 'all'
+					? [
+							...new Map(
+								hits.map(({ brain, path }) => [
+									brain + '\0' + path,
+									{ brain, path, exact: true as const }
+								])
+							).values()
+						]
+					: undefined;
+			const pagesShown = references?.length ?? here?.pagesShown ?? 0;
 			const elision = wide
-				? `\nOther brains are searched from the index; read_page returns the live page.`
+				? `\nOther brains are searched from the index. Use read_page with the bracketed brain, path and exact: true for the live source.`
 				: here
 					? elisionNote(here, opts)
 					: '';
@@ -1860,6 +1872,7 @@ export function registerLibrarianTools(
 				),
 				structuredContent: {
 					hits,
+					...(references ? { references } : {}),
 					terms,
 					pagesMatched: found.pagesMatched,
 					probe,

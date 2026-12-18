@@ -868,7 +868,12 @@ class McpSession {
 		if (!userId) {
 			throw new Error('No signed-in identity on this connection: sign in again and retry.');
 		}
-		const ctx = await this.resolveProductContext(userId, this.props?.email ?? '', opts?.brain);
+		const ctx = await this.resolveProductContext(
+			userId,
+			this.props?.email ?? '',
+			opts?.brain,
+			opts?.exact
+		);
 		assertRole(ctx.role, opts?.requires);
 		assertRole(ctx.orgRole, opts?.requiresOrg);
 		return ctx;
@@ -884,13 +889,17 @@ class McpSession {
 	private async resolveProductContext(
 		userId: string,
 		email: string,
-		brainArg?: string
+		brainArg?: string,
+		exact = false
 	): Promise<TenantContext> {
 		const env = this.env;
 		const brains = await listAccessibleBrains(env.PLATFORM_DB, await this.personUserIds(userId));
 
 		let target: AccessibleBrain;
-		if (brains.length === 0 && env.AUTH_MODE === 'static') {
+		if (exact) {
+			// No first-touch provisioning or steward discovery on a reference.
+			target = chooseBrain(brains, { brain: brainArg, exact: true });
+		} else if (brains.length === 0 && env.AUTH_MODE === 'static') {
 			// ensureStaticTenant wrote the brain this caller reaches, so an empty list
 			// is a broken row set, not a first-touch person to provision.
 			throw new NoBrainError();
