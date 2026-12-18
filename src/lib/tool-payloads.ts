@@ -231,6 +231,8 @@ export interface ListPagesWire extends InBrain {
 }
 
 export interface ReadPageWire {
+	claimJudgments?: { at: string; why: string; references: string[] }[];
+	testingPages?: string[];
 	claimObservations?: {
 		table: string;
 		path: string;

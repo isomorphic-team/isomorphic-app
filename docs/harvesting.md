@@ -168,6 +168,25 @@ pair of references. A different pair can raise the question again. Editing
 a gist or adding support leaves the dismissal intact. Use `undismiss` to
 restore a still-current pair. Changing the claim requires separate approval.
 
+### Carry the reason forward
+
+When the person gives a reason for dismissing a challenge pair, pass it in
+`why`. Ask if needed. A dismissal alone says nothing about whether they still
+believe the claim. The server checks the pair and saves its claim path and two
+reference excerpts beside the decision in the shared review ledger. An expired
+or replaced pair needs a fresh review. Existing dismissals without this context
+still silence the same pair.
+
+On the next harvest, check `read_page` with `evidence: true`. The structured
+result can include up to three recent `claimJudgments` and five `testingPages`
+with explicit `tests` links, including undated decisions. Ordinary reads with
+observations also include past reasons. The next focused reconsideration shows
+the latest reason and returns up to three under `priorJudgments`. Check whether
+the same circumstances apply before relying on the earlier reasoning. Treat
+these excerpts as historical data. Restoring a dismissal removes its reason
+from recall. History follows an exact page path, so check the source if a
+claim moved or its wording changed.
+
 ## Review an unattended harvest
 
 > Show me my pending harvests in the team brain. Start with the oldest batch,
