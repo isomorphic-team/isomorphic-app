@@ -64,6 +64,8 @@ import { isMediaPath, mediaTypeOf } from '../lib/media.ts';
 import { draftCount, draftSummary } from '../lib/pending-records.ts';
 import { recordSearch, searchRecords } from './record-search.ts';
 import { reconsiderations, reconsiderReport } from '../lib/reconsider.ts';
+import { ownershipReport } from './ownership-report.ts';
+import { subject as ownershipSubject, type OwnershipState } from '../lib/ownership.ts';
 import { weeklyReview } from '../lib/weekly-review.ts';
 import { relatedResults } from '../lib/claim-record.ts';
 import { tryRenderViews, type ViewDeps } from '../lib/views.ts';
@@ -931,6 +933,7 @@ export const VIEW_REVIEW_HINT =
 	'\n\nIf the person asked to see or review what is open, call view_review.';
 
 export interface LibrarianDeps {
+	readOwnership?: (brain: AccessibleBrain) => Promise<OwnershipState>;
 	listBrains?: () => Promise<AccessibleBrain[]>;
 	// Runs a step of an organization's checks now. Absent without a model key.
 	orgChecksNow?: OrgChecksNow;
@@ -1411,22 +1414,46 @@ export function registerLibrarianTools(
 		{
 			...toolAnnotations('Check the brain for problems', 'read'),
 			description:
-				'`validate` checks a brain and reports what needs attention. For claims to revisit use focus "reconsider" to see recent challenges and source references. For a weekly review of monthly records and dated meeting notes use focus "week". For “what is due?” use focus "due". For “what questions remain?” use focus "questions" to read wiki/open-questions.md with linked decision results. Omit focus for the full report. Answer a question on that page by checking its box or striking it through and linking the answer. These bullets have no resolve key. Two kinds of result, deliberately separate. DEFECTS: broken links — markdown links to missing pages and [[wikilinks]] that match no page. Those have one right answer and cannot be silenced. FINDINGS: everything advisory, each carrying a `[key]` — pending import decisions, Open Knowledge Format structure notes (concepts written as sections inside a folder note instead of getting their own page, pages missing a `type:`, names two pages both answer to), consolidation tensions (a page nothing links to, a folder note that lists none of its pages, two pages telling the same story), pages past their `stale_after` date (the text needs checking again, which does not mean it is wrong), links that still point at a deprecated page whose `superseded_by` names its replacement, commitments whose check date has passed with no `outcome` recorded, and Decision or Commitment pages that are still open by their own `status` or `state` with no check date. To say how long a listed page has been quiet, call view_activity with its path. The check date is `check_at`, or a dated `due` when there is no `check_at`; a condition in a follow-up key is not a date and is not tracked; ask the person for a date and set `check_at` if they want it tracked. The result starts with a block of what is due or coming due within the next week, or a line saying nothing is; the overdue and undated commitment findings are listed there, with their keys, not in the findings list. After that block, for editors and above, there may be one line offering a feature the brain does not use; it carries a `[feature-offer:...]` key and is dismissed with `resolve` like a finding. A second block lists dates in other deadline-named fields (a key ending in `_due`, `-due`, `_due_date` or `-due-date`, such as a next-step date), nearest first and at most forty lines. Its header says how to move or remove a date and to ask the person first. They are not findings and have no outcome. A date under any other field name is not read: say so when answering what is due. Nothing advisory blocks a save, and any finding can be answered or permanently silenced with `resolve` using its key, so a deliberate choice stops being re-reported. For brain admins it also lists sensitive data found in writes (pages and kinds, never the values). Run after big changes or restructures, when asked to tidy a brain up, or when asked what is due or overdue.',
+				'`validate` checks a brain and reports what needs attention. To find who owns a subject or where to verify a fact, use focus "ownership" and optionally subject. This checks declarations in accessible brains of the selected organization. For claims to revisit use focus "reconsider" to see recent challenges and source references. For a weekly review of monthly records and dated meeting notes use focus "week". For “what is due?” use focus "due". For “what questions remain?” use focus "questions" to read wiki/open-questions.md with linked decision results. Omit focus for the full report. Answer a question on that page by checking its box or striking it through and linking the answer. These bullets have no resolve key. Two kinds of result, deliberately separate. DEFECTS: broken links — markdown links to missing pages and [[wikilinks]] that match no page. Those have one right answer and cannot be silenced. FINDINGS: everything advisory, each carrying a `[key]` — pending import decisions, Open Knowledge Format structure notes (concepts written as sections inside a folder note instead of getting their own page, pages missing a `type:`, names two pages both answer to), consolidation tensions (a page nothing links to, a folder note that lists none of its pages, two pages telling the same story), pages past their `stale_after` date (the text needs checking again, which does not mean it is wrong), links that still point at a deprecated page whose `superseded_by` names its replacement, commitments whose check date has passed with no `outcome` recorded, and Decision or Commitment pages that are still open by their own `status` or `state` with no check date. To say how long a listed page has been quiet, call view_activity with its path. The check date is `check_at`, or a dated `due` when there is no `check_at`; a condition in a follow-up key is not a date and is not tracked; ask the person for a date and set `check_at` if they want it tracked. The result starts with a block of what is due or coming due within the next week, or a line saying nothing is; the overdue and undated commitment findings are listed there, with their keys, not in the findings list. After that block, for editors and above, there may be one line offering a feature the brain does not use; it carries a `[feature-offer:...]` key and is dismissed with `resolve` like a finding. A second block lists dates in other deadline-named fields (a key ending in `_due`, `-due`, `_due_date` or `-due-date`, such as a next-step date), nearest first and at most forty lines. Its header says how to move or remove a date and to ask the person first. They are not findings and have no outcome. A date under any other field name is not read: say so when answering what is due. Nothing advisory blocks a save, and any finding can be answered or permanently silenced with `resolve` using its key, so a deliberate choice stops being re-reported. For brain admins it also lists sensitive data found in writes (pages and kinds, never the values). Run after big changes or restructures, when asked to tidy a brain up, or when asked what is due or overdue.',
 			inputSchema: z.object({
 				brain: brainArg,
 				focus: z
-					.enum(['due', 'questions', 'week', 'pending', 'reconsider'])
+					.enum(['due', 'questions', 'week', 'pending', 'reconsider', 'ownership'])
 					.optional()
 					.describe(
 						'Use reconsider for claims challenged by two distinct references in the last 90 days. Use pending for your unattended harvest batches awaiting review. Use week for seven days of records and meeting candidates. Use due for commitments, upcoming dates and missing check dates. Use questions for unanswered bullets only. Omit for a full check including broken links and maintenance.'
 					),
+				subject: ownershipSubject
+					.optional()
+					.describe(
+						'With ownership only. Exact subject ignoring case and spacing. Omit to discover subject names.'
+					),
+				ownership_offset: z
+					.number()
+					.int()
+					.nonnegative()
+					.optional()
+					.describe('Continue an ownership lookup using the returned next arguments.'),
 				weekEnding: z.iso
 					.date()
 					.optional()
 					.describe('Inclusive YYYY-MM-DD for focus week. Defaults to today UTC.')
 			})
 		},
-		async ({ brain, focus, weekEnding }) => {
+		async ({ brain, focus, weekEnding, subject, ownership_offset }) => {
+			if (focus === 'ownership') {
+				if (weekEnding) return fail('Use weekEnding only with focus week.');
+				if (ownership_offset && !brain)
+					return fail('Continue with the complete next arguments, including the brain.');
+				return ownershipReport(
+					await getContext({ brain, exact: !!ownership_offset }),
+					deps,
+					subject,
+					ownership_offset
+				);
+			}
+			if (subject !== undefined || ownership_offset !== undefined)
+				return fail('Use subject and ownership_offset with focus ownership.');
 			const {
 				store,
 				locator,
@@ -1727,7 +1754,7 @@ export function registerLibrarianTools(
 			// It also states that a question works, since a model tends to arrive
 			// assuming search takes keywords only.
 			description:
-				'search_pages: for counts, groups or evidence from dated records use records with table, from and through. Omit query. Discover tables via list_pages with tables: true. For pages use full-text search across a brain\'s wiki pages, case-insensitive. Takes a phrase, a question, or a single term: the query is split into words and pages are ranked by how many of them they carry, so "who owns the referral program" works as well as "referral". Returns the best matching lines, best page first, each with its page path and line number. By default it searches the brain you are in. Pass scope: "all" to search every brain you can reach in one call, which is how to find something when you are not sure which brain holds it; every result then names the brain it came from. Pass a structuredContent.references entry unchanged to read_page for an exact, access-checked read. Results from other brains are served from the search index and can lag a very recent edit there; read_page on any hit always returns the authoritative page.',
+				'search_pages: for counts, groups or evidence from dated records use records with table, from and through. Omit query. Discover tables via list_pages with tables: true. For pages use full-text search across a brain\'s wiki pages, case-insensitive. Takes a phrase, a question, or a single term: the query is split into words and pages are ranked by how many of them they carry, so "who owns the referral program" works as well as "referral". Returns the best matching lines, best page first, each with its page path and line number. By default it searches the brain you are in. Pass scope: "all" to search every brain you can reach in one call, which is how to find something when you are not sure which brain holds it; every result then names the brain it came from. For a declared source use validate with focus "ownership". Pass a structuredContent.references entry unchanged to read_page for an exact, access-checked read. Results from other brains are served from the search index and can lag a very recent edit there; read_page on any hit always returns the authoritative page.',
 			inputSchema: z.object({
 				brain: brainArg,
 				records: recordSearch

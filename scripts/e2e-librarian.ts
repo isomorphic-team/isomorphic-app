@@ -60,7 +60,7 @@ import { registerMediaTools } from '../src/tools/media.ts';
 import { registerCoreTools } from '../src/tools/core.ts';
 import { registerBrainApp } from '../src/tools/apps.ts';
 import { loadCustomToolDefs, registerCustomTools } from '../src/tools/custom.ts';
-import { loadBrainConfig } from '../src/lib/brain-config.ts';
+import { loadBrainConfig, loadOwnership } from '../src/lib/brain-config.ts';
 import type { BrainStore } from '../src/lib/brain-repo.ts';
 import { brainIdFor } from '../src/lib/orgs.ts';
 import { INDEX_MIGRATIONS_DIR, localD1 } from '../src/local/d1-sqlite.ts';
@@ -3310,6 +3310,22 @@ try {
 				saved.charter?.owns?.[0].path === path &&
 				saved.charter.watches.length === 0,
 			cleared.text
+		);
+		await settledHead();
+		const declaration = await loadOwnership(store, locator);
+		const result = await call('validate', { focus: 'ownership', subject: 'executed agreements' });
+		const sources = result.sc.subjects as { owners: Record<string, unknown>[] }[] | undefined;
+		const reference = sources?.[0]?.owners[0];
+		const source = reference ? await call('read_page', reference) : undefined;
+		check(
+			'the stored role routes an MCP lookup to a live page that confirms ownership',
+			'owns' in declaration &&
+				declaration.owns[0]?.path === path &&
+				reference?.exact === true &&
+				reference?.brain === name &&
+				source?.sc.path === path &&
+				JSON.stringify(source?.sc.ownedSubjects) === '["Executed agreements"]',
+			result.text
 		);
 	}
 

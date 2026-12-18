@@ -132,7 +132,7 @@ import { dayKey, countedCall } from './lib/usage.ts';
 import type { FailureReason } from './lib/failure-reason.ts';
 import { loadCustomToolDefs, registerCustomTools, type CustomToolLoad } from './tools/custom.ts';
 import { resolveInstallationOrg, connectCustomerOrg } from './lib/org-connect.ts';
-import { loadBrainConfig, type BrainConfig } from './lib/brain-config.ts';
+import { loadBrainConfig, loadOwnership, type BrainConfig } from './lib/brain-config.ts';
 import { FEATURES, hasFeature, listEntitledOrgs } from './lib/entitlements.ts';
 import { countOrgChecks } from './lib/org-pass.ts';
 import {
@@ -1273,6 +1273,10 @@ class McpSession {
 		const orgChecks = orgPassDeps(this.env);
 		registerLibrarianTools(server, (opts) => this.tenantContext(opts), {
 			listBrains: () => this.listAccessibleBrainsForCaller(),
+			readOwnership: async (target) => {
+				const { store } = await openStorage(this.env, target);
+				return loadOwnership(store, { owner: target.repo_owner, repo: target.repo_name });
+			},
 			orgChecksNow: orgChecks && ((orgId) => runOrgChecksNow(orgChecks, orgId))
 		});
 
