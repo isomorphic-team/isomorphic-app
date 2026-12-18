@@ -22,6 +22,8 @@ import {
 	linkedAnswers,
 	readFindings
 } from '../lib/review-queue.ts';
+import { reconsiderations } from '../lib/reconsider.ts';
+import type { JudgmentContext } from '../lib/findings.ts';
 import { z } from 'zod';
 import {
 	plan,
@@ -405,7 +407,7 @@ export function registerImportTools(
 								.string()
 								.optional()
 								.describe(
-									'For "dismiss": why this shape is deliberate. Recorded in the brain so the next reader knows it was a decision rather than an oversight.'
+									'For "dismiss": give the person’s reason. For challenged claims this is recalled on later reads. Never infer a reason. Recorded in the brain so the next reader knows it was a decision rather than an oversight.'
 								),
 							seen_detections: z
 								.number()
@@ -499,7 +501,7 @@ export function registerImportTools(
 			if (reviewDecisions.length) {
 				const base = await store.writeBase(locator, config);
 				const raw = await store.readFile(locator, REVIEW_LEDGER_PATH, base.id);
-				let ledger;
+				let ledger: ReturnType<typeof parseReviewLedger>;
 				try {
 					ledger = parseReviewLedger(raw?.content ?? null);
 				} catch {
@@ -508,10 +510,36 @@ export function registerImportTools(
 					);
 				}
 				const at = todayIso();
+				// Reconstruct the association from the actual pair. Never accept
+				// an agent-supplied claim path or attach a reason to a newer pair.
+				const judgments = new Map<string, JudgmentContext>();
+				const pairs = reviewDecisions.filter(
+					(d) =>
+						d.action === 'dismiss' &&
+						d.finding.startsWith('reconsider:') &&
+						!ledger.dismissed.some((row) => row.key === d.finding)
+				);
+				if (pairs.length) {
+					const state = await index.ensureFresh(store, locator, config);
+					if (state.recordsPending)
+						return fail('Records are still indexing. Retry before recording this decision.');
+					const report = await reconsiderations(index, at);
+					for (const d of pairs) {
+						const item = report.items.find((i) => i.key === d.finding);
+						if (!item)
+							return fail(
+								'That challenge pair is no longer current. Run validate with focus "reconsider" and review the sources again.'
+							);
+						judgments.set(d.finding, {
+							claim: item.sourcePath,
+							references: item.evidence.map((e) => e.provenance)
+						});
+					}
+				}
 				for (const d of reviewDecisions) {
 					ledger =
 						d.action === 'dismiss'
-							? dismissFinding(ledger, d.finding, d.why?.trim() ?? '', at)
+							? dismissFinding(ledger, d.finding, d.why?.trim() ?? '', at, judgments.get(d.finding))
 							: undismissFinding(ledger, d.finding);
 				}
 				const dismissed = reviewDecisions.filter((d) => d.action === 'dismiss').length;

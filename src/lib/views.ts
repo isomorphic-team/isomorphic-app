@@ -412,14 +412,16 @@ export interface ViewDeps {
 export async function tryClaimTests(
 	content: string,
 	path: string,
-	{ index, store, locator, config }: ViewDeps
+	{ index, store, locator, config }: ViewDeps,
+	includeLinks = false
 ) {
 	try {
-		if (
+		const ownRecord =
 			hasViews(content) &&
-			segmentViews(content).some((s) => s.type === 'view' && s.view.spec?.record && !s.view.spec.of)
-		)
-			return;
+			segmentViews(content).some(
+				(s) => s.type === 'view' && s.view.spec?.record && !s.view.spec.of
+			);
+		if (ownRecord && !includeLinks) return;
 		const paths = await index.currentTestPaths(
 			store,
 			locator,
@@ -428,14 +430,19 @@ export async function tryClaimTests(
 			pageTitle(path, content)
 		);
 		if (!paths.length) return;
+		const links = includeLinks ? { testingPages: paths.slice().sort().slice(0, 5) } : {};
+		if (ownRecord) return links;
 		const summary = recentTests(await index.fieldsFor(paths));
-		if (!summary) return;
+		if (!summary) return links;
 		return {
-			...summary,
-			recent: summary.recent.map((row) => ({
-				...row,
-				citation: row.outcome ? `[evidence](${relativeHref(path, row.path)})` : undefined
-			}))
+			...links,
+			claimTests: {
+				...summary,
+				recent: summary.recent.map((row) => ({
+					...row,
+					citation: row.outcome ? `[evidence](${relativeHref(path, row.path)})` : undefined
+				}))
+			}
 		};
 	} catch (err) {
 		console.warn('[claim tests] failed to compute context', err);
