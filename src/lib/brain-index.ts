@@ -26,6 +26,7 @@ import {
 } from './brain-repo.ts';
 import { partitionRecords, refreshRecords } from './record-refresh.ts';
 import {
+	challengeRows,
 	hasObservation,
 	observationRows,
 	recordIdentities,
@@ -1121,6 +1122,7 @@ export interface BrainIndex {
 	hasPages(): Promise<boolean>;
 	// Indexed pages only. Includes undeclared files to avoid adopting an existing folder.
 	recordPaths(): Promise<string[]>;
+	challengeRows(start: string, end: string): ReturnType<typeof challengeRows>;
 	hasObservation(target: string): Promise<boolean>;
 	observationRows(target: string): ReturnType<typeof observationRows>;
 	queryRecords(query: RecordQuery, multi: ReadonlySet<string>): ReturnType<typeof queryRecords>;
@@ -1189,6 +1191,7 @@ export const d1Index =
 				.all<{ path: string }>();
 			return found.results.map((row) => row.path);
 		},
+		challengeRows: (start, end) => challengeRows(db, brainId, start, end),
 		hasObservation: (target) => hasObservation(db, brainId, target),
 		observationRows: (target) => observationRows(db, brainId, target),
 		queryRecords: (query, multi) => queryRecords(db, brainId, query, multi),

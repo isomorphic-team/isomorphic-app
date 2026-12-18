@@ -429,13 +429,14 @@ export function registerBrainApp(
 		async ({ brain }) => {
 			const ctx = await getContext({ brain });
 			const { config, db, brainId, role, activeBrain, store, locator, policySecret, index } = ctx;
-			await index.ensureFresh(store, locator, config);
+			const { recordsPending } = await index.ensureFresh(store, locator, config);
 			const resolved = await index.graph(config);
 			let list;
 			try {
 				const reviewVersions = roleAtLeast(role, 'editor') ? await index.pageShas() : undefined;
 				list = openListRows(
 					await openFindings({
+						recordsPending,
 						reviewVersions,
 						store,
 						locator,

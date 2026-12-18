@@ -120,6 +120,26 @@ export async function observationRows(db: D1Database, brain: string, target: str
 	return rows.results;
 }
 
+// Bound the scan by the date index and the payload by candidate count. The
+// exact path join excludes deleted targets and links by title or alias.
+export async function challengeRows(db: D1Database, brain: string, start: string, end: string) {
+	const rows = await db
+		.prepare(
+			`SELECT p.path AS claim, r.table_path || '.md' AS tablePath,
+        r.record_key AS recordKey, r.occurred_at AS date, r.fields
+        FROM brain_records r JOIN brain_pages p ON p.brain_id=r.brain_id
+            AND p.path=substr(json_extract(r.fields,'$.claim'),3,length(json_extract(r.fields,'$.claim'))-4) || '.md'
+        WHERE ${dateRange}
+            AND json_extract(r.fields,'$.stance')='challenges'
+            AND json_extract(r.fields,'$.claim')='[[' || substr(p.path,1,length(p.path)-3) || ']]'
+            AND length(r.fields)<=4096 AND length(r.record_key)<=512 AND NOT ${conflict}
+        ORDER BY r.occurred_at DESC,r.path,r.ordinal DESC LIMIT 201`
+		)
+		.bind(brain, start, end)
+		.all<{ claim: string; tablePath: string; recordKey: string; date: string; fields: string }>();
+	return { rows: rows.results.slice(0, 200), partial: rows.results.length > 200 };
+}
+
 export async function recordWindow(
 	db: D1Database,
 	brain: string,
