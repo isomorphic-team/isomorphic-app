@@ -863,9 +863,35 @@ try {
 				'an edited gist and supporting evidence do not resurrect the same pair',
 				JSON.stringify((await revisit()).sc.items) === '[]'
 			);
+			const reason = 'These pilots were exceptions.';
+			const recalled = await call('read_page', { path: 'wiki/pilot-thesis.md' });
+			check(
+				'claim reads recall the prior judgment with its sources outside editable Markdown',
+				JSON.stringify(recalled.sc.claimJudgments ?? []).includes(reason) &&
+					JSON.stringify(recalled.sc.claimJudgments).includes('ref-one') &&
+					!recalled.text.includes(reason),
+				JSON.stringify(recalled.sc)
+			);
+			await humanWrite(
+				'wiki/pilot-plan.md',
+				'---\ntitle: Pilot plan\ntype: Decision\ntests: "[[Pilot thesis]]"\n---\nRequire a sponsor.',
+				'Decision explicitly testing the thesis'
+			);
+			await replicationLag();
+			const affected = await call('read_page', { path: 'wiki/pilot-thesis.md', evidence: true });
+			check(
+				'evidence read identifies undated decisions testing a claim',
+				JSON.stringify(affected.sc.testingPages ?? []).includes('wiki/pilot-plan.md'),
+				JSON.stringify(affected.sc)
+			);
 			await humanWrite(path, pair + challenge('zzz', 'ref-three'), 'Record another challenge');
 			await replicationLag();
 			const newer = await revisit();
+			check(
+				'a new pair brings the earlier reason into the conversation',
+				newer.text.includes(reason) && JSON.stringify(newer.sc.items).includes(reason),
+				newer.text
+			);
 			check(
 				'new evidence reopens without erasing the earlier decision',
 				newer.text.includes('ref-three') &&
@@ -874,6 +900,22 @@ try {
 						'These pilots were exceptions.'
 					),
 				newer.text
+			);
+			await call('resolve', { decisions: [{ finding: key, action: 'undismiss' }] });
+			await replicationLag();
+			const restored = await call('read_page', { path: 'wiki/pilot-thesis.md', evidence: true });
+			check(
+				'restoring a dismissal retires its reason',
+				!restored.isError && !restored.sc.claimJudgments,
+				JSON.stringify(restored.sc)
+			);
+			const staleReason = await call('resolve', {
+				decisions: [{ finding: key, action: 'dismiss', why: 'Superseded pair' }]
+			});
+			check(
+				'an obsolete pair cannot attach a reason to the current claim',
+				staleReason.isError && staleReason.text.includes('no longer current'),
+				staleReason.text
 			);
 		}
 	}

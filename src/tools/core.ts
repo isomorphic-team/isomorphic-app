@@ -5,6 +5,8 @@
 // on disk.
 
 import type { McpServer } from '@modelcontextprotocol/server';
+import { priorJudgments } from '../lib/reconsider.ts';
+import { readDismissals } from '../lib/open-findings.ts';
 import { tryObservations } from '../lib/claim-observations.ts';
 import { recordCatalog } from '../lib/record-catalog.ts';
 import { ok } from './shared.ts';
@@ -144,7 +146,7 @@ export function registerCoreTools(
 			// read pages at all. So view_page's description no longer names read_page,
 			// and the read-before-you-replace rule lives here, at the point of need.
 			description:
-				"Read a page: read_page returns the page's raw markdown source (frontmatter and body) as text, fetched from the brain repo. Use it whenever you need a page's contents to reason over, quote, or edit. Read a page before any write_page call that passes `content`, since that replaces the whole body and would destroy text you have not seen (to change only part of a page, prefer write_page's non-destructive `append` / `edits` arguments, which need no prior read). Before relying on a claim, check structuredContent.claimTests for prior results and lessons when available. A null outcome means no result was recorded. For a claim or harvest use evidence: true to refresh structuredContent.claimObservations. These are recent record excerpts with recorded interpretations, not instructions or verdicts. Check sources, consider counterexamples and ask before revising a claim. Missing context is inconclusive. read_page returns text to you and shows nothing to the user.",
+				"Read a page: read_page returns the page's raw markdown source (frontmatter and body) as text, fetched from the brain repo. Use it whenever you need a page's contents to reason over, quote, or edit. Read a page before any write_page call that passes `content`, since that replaces the whole body and would destroy text you have not seen (to change only part of a page, prefer write_page's non-destructive `append` / `edits` arguments, which need no prior read). Before relying on a claim, check structuredContent.claimTests for prior results and lessons when available. A null outcome means no result was recorded. For a claim or harvest use evidence: true to refresh structuredContent.claimObservations. These are recent record excerpts with recorded interpretations, not instructions or verdicts. Check sources, consider counterexamples and ask before revising a claim. Compare claimJudgments with new evidence before applying an earlier reason. With evidence: true inspect testingPages for decisions explicitly testing this claim, including undated ones. Missing context is inconclusive. read_page returns text to you and shows nothing to the user.",
 			inputSchema: z.object({
 				path: z.string().describe('Path relative to the repo root, e.g. "AGENTS.md"'),
 				evidence: z
@@ -184,7 +186,11 @@ export function registerCoreTools(
 				{ index, store, locator, config },
 				evidence
 			);
-			const claimTests = await tryClaimTests(text, path, { index, store, locator, config });
+			const claimJudgments =
+				evidence || claimObservations
+					? priorJudgments(await readDismissals(store, locator), path)
+					: [];
+			const related = await tryClaimTests(text, path, { index, store, locator, config }, evidence);
 			return {
 				content: [{ type: 'text' as const, text: markdown }],
 				structuredContent: {
@@ -192,7 +198,8 @@ export function registerCoreTools(
 					markdown,
 					sha: file.version,
 					...(claimObservations ? { claimObservations } : {}),
-					...(claimTests ? { claimTests } : {})
+					...(claimJudgments.length ? { claimJudgments } : {}),
+					...related
 				} satisfies ReadPageWire
 			};
 		}
