@@ -21,6 +21,7 @@
 // repo on disk) and re-exports the policy for existing importers. Worker-safe (no
 // node:*).
 
+import { parseOwnership } from './ownership.ts';
 import type { BrainLocator, BrainStore } from './brain-repo.ts';
 import {
 	type BrainConfig,
@@ -88,7 +89,7 @@ interface ConfigFile extends LegacyConfigFile {
 	writes?: { mode?: unknown; autoMerge?: unknown };
 	index?: { fields?: unknown };
 	review?: { policy?: { mode?: unknown }; identityFields?: unknown };
-	charter?: { orgChecks?: unknown };
+	charter?: { orgChecks?: unknown; owns?: unknown; watches?: unknown };
 }
 
 // Parse the path→role map from either file shape. New shape: a `paths` record
@@ -150,11 +151,14 @@ async function resolveWritePolicy(
 export async function loadBrainConfig(store: BrainStore, repo: BrainLocator): Promise<BrainConfig> {
 	const file = await store.readFile(repo, CONFIG_PATH);
 	let raw: ConfigFile = {};
+	let malformed = false;
 	if (file) {
 		try {
-			raw = JSON.parse(file.content) as ConfigFile;
+			const data = JSON.parse(file.content);
+			if (!data || typeof data !== 'object' || Array.isArray(data)) malformed = true;
+			else raw = data;
 		} catch {
-			raw = {};
+			malformed = true;
 		}
 	}
 	// New shape nests the write overrides under `writes`; legacy kept them top-level.
@@ -162,8 +166,12 @@ export async function loadBrainConfig(store: BrainStore, repo: BrainLocator): Pr
 	const rawAutoMerge = raw.writes?.autoMerge ?? raw.autoMerge;
 	const rawFields = raw.index?.fields ?? raw.indexedFields;
 	const { writeMode, defaultBranch, mergeMethod } = await resolveWritePolicy(store, repo, rawMode);
+	const paths = parsePaths(raw);
 	return {
-		paths: parsePaths(raw),
+		paths,
+		ownership: malformed
+			? { problem: 'Invalid .isomorphic.json.' }
+			: parseOwnership(raw.charter, { paths }),
 		writeMode,
 		defaultBranch,
 		autoMerge: typeof rawAutoMerge === 'boolean' ? rawAutoMerge : DEFAULT_BRAIN_CONFIG.autoMerge,

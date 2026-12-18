@@ -3253,6 +3253,66 @@ try {
 		);
 	}
 
+	// Ownership is an admin declaration, independent of scheduled checks.
+	{
+		const path = 'docs/terms.md';
+		await store.write(locator, {
+			message: 'Seed the source page',
+			writes: [{ path, content: '# Terms\n' }]
+		});
+		await settledHead();
+		const owns = [{ subject: 'Executed agreements', path }];
+		const ownership = { owns, watches: ['Billing procedure'] };
+		const before = await commitCount();
+		const set = await callBrain('configure_brain', { ownership });
+		check(
+			'an admin can declare an owned subject with a source and a watch',
+			!set.isError && set.sc.changed === true,
+			set.text
+		);
+		await assertOneCommit('ownership declaration', before);
+		const config = JSON.parse((await fileText('.isomorphic.json')) ?? '{}');
+		check(
+			'ownership preserves paths and scheduled check choice',
+			config.paths?.['docs/'] === 'content' &&
+				config.charter?.orgChecks === false &&
+				config.charter?.owns?.[0].path === path,
+			JSON.stringify(config)
+		);
+		const same = await callBrain('configure_brain', { ownership });
+		check(
+			'replaying the declaration is a no-op',
+			!same.isError && same.sc.changed === false,
+			same.text
+		);
+		const after = await commitCount();
+		for (const bad of [
+			{ ownership, name: 'rename' },
+			{ ownership, org_checks: true },
+			{ ownership: { owns: [{ subject: 'Terms', path: 'docs/missing.md' }] } },
+			{ ownership: { owns: [{ subject: 'Terms', path: 'docs/../system.md' }] } },
+			{ ownership: { owns: [...owns, { subject: 'executed agreements', path }] } },
+			{ ownership: { watches: ['Executed agreements'] } },
+			{ ownership: { own: owns } }
+		]) {
+			const refused = await callBrain('configure_brain', bad);
+			check(
+				'invalid or mixed ownership settings fail without a write',
+				refused.isError && (await commitCount()) === after,
+				refused.text
+			);
+		}
+		const cleared = await callBrain('configure_brain', { ownership: { watches: [] } });
+		const saved = JSON.parse((await fileText('.isomorphic.json')) ?? '{}');
+		check(
+			'clearing watches leaves ownership alone',
+			!cleared.isError &&
+				saved.charter?.owns?.[0].path === path &&
+				saved.charter.watches.length === 0,
+			cleared.text
+		);
+	}
+
 	// ---- --github: writes on a protected branch join one pull request ----------
 	// Runs last: protecting the default branch turns every later write into a pull
 	// request. One required approval keeps that pull request open (the App cannot

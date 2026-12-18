@@ -258,6 +258,7 @@ export interface ReadPageWire {
 	markdown: string;
 	sha: string;
 	reference?: PageReference;
+	ownedSubjects?: string[];
 }
 
 export interface PageViewWire extends InBrain, ReadPageWire {

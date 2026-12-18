@@ -1,8 +1,8 @@
 # Design: roles, the org view, and the world model
 
-Status: **proposed** (2026-11-15). Steps 3 and 7 of section 11 are built in a first form, and
-the first part of step 8 (the expectation and outcome fields and the item raised on the check
-date); nothing else in this document is. Amended 2026-11-21: the org view holds facts, and intentions
+Status: **proposed** (2026-11-15). Steps 2, 3 and 7 of section 11 are built in a first form.
+Step 2 currently covers subject declarations and their source pages. Step 8 includes
+expectations, dated outcomes and observations. Amended 2026-11-21: the org view holds facts, and intentions
 belong to a self declared outside brains and organizations
 ([`self-and-executive.md`](self-and-executive.md)). Sections 4.3, 5, 6, 10, 12 and 13 carry
 the amendments. It is a vision document: it names how pieces that are already built or already
@@ -134,12 +134,12 @@ inside its blanket. It acts within a person's access until a grant of its own is
 
 A role has four parts:
 
-| Part                                                               | Where it lives                                                     |
-| ------------------------------------------------------------------ | ------------------------------------------------------------------ |
-| Role declaration: what the brain owns, and which brains it watches | A new declaration in `.isomorphic.json`, summarized in `AGENTS.md` |
-| Standards: what correct means here                                 | The policy rulebook page the guard already reads                   |
-| Stance: the bias the brain is meant to have                        | Prose in `AGENTS.md`                                               |
-| Its own open items and history                                     | The review queue and the activity log                              |
+| Part                                                      | Where it lives                                      |
+| --------------------------------------------------------- | --------------------------------------------------- |
+| Role declaration for subjects this brain owns and watches | Subject lists under `charter` in `.isomorphic.json` |
+| Standards: what correct means here                        | The policy rulebook page the guard already reads    |
+| Stance: the bias the brain is meant to have               | Prose in `AGENTS.md`                                |
+| Its own open items and history                            | The review queue and the activity log               |
 
 Ownership is declared at the grain a person would say it: "executed agreements and their
 terms", "billing procedure", "client pages". It is not a registry of sentences. Its uses are
@@ -148,6 +148,34 @@ concrete:
 - When a conflict spans two brains, the owner's version stands and the other is the copy.
 - A proposed patch targets the copy, never the owner.
 - `validate` can report a subject two brains both claim, and one that none claims.
+
+### Declare a subject from MCP
+
+A brain admin can call `configure_brain` with `ownership: {}` to inspect the
+current lists. After agreeing on the subject names and source pages, send
+the complete list for each field being changed. For example,
+
+```json
+{
+	"brain": "contracts-3fa9c2",
+	"ownership": {
+		"owns": [{ "subject": "Executed agreements", "path": "wiki/agreements.md" }],
+		"watches": ["Billing procedure"]
+	}
+}
+```
+
+Each owned subject points to an existing content page in this brain. A watch
+names a subject whose source belongs elsewhere. No other brain needs to be
+named or granted access. Each list accepts up to 20 entries. An omitted list
+is preserved and an empty list clears it. Within a brain, subjects must be
+unique across both lists after normalizing case and whitespace. Apply the same
+shape under `charter` in `.isomorphic.json` when editing by hand. Preserve other
+settings including `orgChecks`. Ownership never enables scheduled checks.
+
+A live `read_page` returns `ownedSubjects` for the matching path. Declarations
+are local claims and can overlap. Review the declaration after moving a page.
+The config follows the brain's usual approval path.
 
 Ownership here is by subject. A self adds a second axis, the observer: expectations,
 calibration and models of counterparties belong to the self that holds them, whatever they are

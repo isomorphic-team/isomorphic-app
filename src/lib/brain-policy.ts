@@ -83,6 +83,7 @@ export interface BrainConfig extends PathPolicy {
 	// Whether this brain takes part in the checks its organization runs across its brains
 	// on a schedule, from `"charter": {"orgChecks": true}`. Off unless the brain says so.
 	orgChecks: boolean;
+	ownership?: import('./ownership.ts').OwnershipState;
 }
 
 // The per-repo config file, read from the repo root.

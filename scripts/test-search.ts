@@ -324,6 +324,15 @@ function brain(id: string, name: string): AccessibleBrain {
 		return {
 			brainId: selected.brain_id,
 			activeBrain: { id: selected.id, label: 'Same' },
+			config: {
+				ownership: {
+					owns: [
+						{ subject: 'Delivery plan', path },
+						{ subject: 'Other', path: 'wiki/other.md' }
+					],
+					watches: []
+				}
+			},
 			index: openIndex(selected.brain_id),
 			openIndex,
 			store: {
@@ -354,6 +363,11 @@ function brain(id: string, name: string): AccessibleBrain {
 			'reference survives rename and returns the current source',
 			live.text === 'Live ' + renamed.id && (live.sc.reference as typeof ref)?.brain === renamed.id,
 			live.text
+		);
+		check(
+			'live read names only subjects declared at that exact path',
+			JSON.stringify(live.sc.ownedSubjects) === '["Delivery plan"]',
+			JSON.stringify(live.sc)
 		);
 		allowed = [{ ...first, repo_name: second.id }];
 		const denied = await call('read_page', ref);

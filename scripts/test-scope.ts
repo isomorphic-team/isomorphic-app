@@ -1150,6 +1150,10 @@ console.log('\nconfigure_brain renames at BRAIN scope; connect_brain moves at OR
 		);
 
 	const rename = { name: 'Renamed' };
+	check(
+		'a brain viewer cannot declare authority',
+		await denies(lurker, 'configure_brain', { ownership: { owns: [] } })
+	);
 	check('a brain viewer cannot rename', await denies(lurker, 'configure_brain', rename));
 	check(
 		'an org OWNER holding only brain viewer cannot rename either: the name is the brain’s',
