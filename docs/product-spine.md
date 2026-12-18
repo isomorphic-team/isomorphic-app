@@ -280,6 +280,11 @@ return up to three recent excerpts in `structuredContent.claimObservations`.
 Use `evidence: true` to refresh even on a first lookup. The stance records how one
 event bears on a claim. It leaves the claim itself unchanged.
 
+Ask what is worth reconsidering through `validate` with `focus: "reconsider"`.
+Two distinct references challenging the same claim in the past 90 days can
+raise a [review question](harvesting.md#reconsider-a-claim). Review opens the
+claim. The person decides whether to keep, qualify or revise it.
+
 After the person agrees to change a claim, use the version from `read_page` in one
 `write_page` call. Edit the claim and append a dated note with its previous wording,
 the reason for the change and supporting links. Completed tests in the structured

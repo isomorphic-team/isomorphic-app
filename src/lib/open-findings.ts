@@ -61,6 +61,7 @@ import {
 import { isFolderNoteName } from './view-directives.ts';
 import { overdueLine } from './server-instructions.ts';
 import type { OpenListWire, OpenRowWire } from './tool-payloads.ts';
+import { reconsiderations } from './reconsider.ts';
 import { todayIso } from './wiki.ts';
 
 /** Pending import findings and the lines `validate` prints about them. */
@@ -70,6 +71,7 @@ export interface ImportLedgers {
 }
 
 export interface OpenFindingsInput {
+	recordsPending?: boolean;
 	/** Only editor Review requests need versioned actions. */
 	reviewVersions?: Map<string, string>;
 	store: BrainStore;
@@ -269,7 +271,7 @@ function datesFor(pages: ResolvedGraph['pages'], fields: Map<string, PageFields>
 	};
 }
 
-async function readDismissals(store: BrainStore, locator: BrainLocator) {
+export async function readDismissals(store: BrainStore, locator: BrainLocator) {
 	try {
 		const raw = await store.readFile(locator, REVIEW_LEDGER_PATH);
 		return parseReviewLedger(raw?.content ?? null);
@@ -367,7 +369,13 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 	}
 
 	const dates = datesFor(conceptPages, fieldsByPath, todayIso());
+	const challenges = input.recordsPending
+		? []
+		: await reconsiderations(index, todayIso())
+				.then((report) => report.items)
+				.catch(() => []);
 	const all: Finding[] = [
+		...challenges,
 		...imports.findings,
 		...queued.open,
 		...inlinedConceptSuggestions(

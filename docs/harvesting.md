@@ -142,6 +142,32 @@ inconclusive, including when the index is incomplete. A row written directly in
 the repository can match the convention too. This is no proof of how it entered
 the brain.
 
+## Reconsider a claim
+
+> Which of our assumptions have recent observations challenged? Show me what
+> supports them too. Check whether the sources describe the same event before
+> suggesting a change.
+
+Use `validate` with `focus: "reconsider"` in one brain. Full validation and
+Review share the same findings. A prompt takes the two newest distinct
+provenance strings marked `challenges` for an exact claim path over 90 UTC
+calendar days including today. An email and a transcript might describe the
+same conversation. Distinct references alone cannot establish independence.
+Staged drafts, conflicting row keys and missing claim pages do not count.
+
+The focused reply shows up to five open prompts. Each item's `searches` contains
+arguments for `search_pages` covering all stances in the cited tables. Check
+other relevant tables and prior tests on the claim too. The detector examines
+up to 200 recent candidate rows and 20 declarations (64 KiB each). Check
+`partial` before relying on coverage. Oversized hand-written rows with fields
+above 4,096 characters or keys above 512 characters are outside this preview.
+
+After the person decides, use `resolve` with the finding key, action `dismiss`
+and their reason. This records a shared decision about that claim path and
+pair of references. A different pair can raise the question again. Editing
+a gist or adding support leaves the dismissal intact. Use `undismiss` to
+restore a still-current pair. Changing the claim requires separate approval.
+
 ## Review an unattended harvest
 
 > Show me my pending harvests in the team brain. Start with the oldest batch,

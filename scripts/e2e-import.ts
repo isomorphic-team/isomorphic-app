@@ -23,6 +23,8 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import { serveMcp, serverOptions } from '../src/lib/mcp-serve.ts';
 import { McpServer } from '@modelcontextprotocol/server';
 import { d1Index, indexRefs } from '../src/lib/brain-index.ts';
+import { registerBrainApp } from '../src/tools/apps.ts';
+import { todayIso } from '../src/lib/wiki.ts';
 import { registerCoreTools } from '../src/tools/core.ts';
 import { registerImportTools } from '../src/tools/importer.ts';
 import { importKey } from '../src/lib/findings.ts';
@@ -54,6 +56,7 @@ const getContext = async () => ({
 	activeBrain: { id: brainId, label: name }
 });
 registerCoreTools(server, getContext);
+registerBrainApp(server, getContext);
 registerImportTools(server, getContext);
 registerLibrarianTools(server, getContext); // for validate (pending-decision surfacing)
 const { call } = await connect(server);
@@ -778,6 +781,101 @@ try {
 			JSON.stringify(stale.sc)
 		);
 		await humanDelete(copy, 'Remove conflict');
+		const today = todayIso();
+		const path = 'wiki/records/activity/' + today.slice(0, 7) + '.md';
+		await replicationLag();
+		const prior = (await readPage(path))?.content ?? '';
+		const challenge = (id: string, ref: string, stance = 'challenges') =>
+			'\n\n## harvest:' +
+			id +
+			'\n- occurred_at: ' +
+			today +
+			'\n- kind: meeting\n- gist: Pilot ' +
+			id +
+			' launched without a sponsor\n- provenance: ' +
+			ref +
+			'\n- claim: [[wiki/pilot-thesis]]\n- stance: ' +
+			stance +
+			'\n';
+		const first =
+			prior +
+			challenge('one', 'ref-one') +
+			challenge('mirror', 'ref-one') +
+			challenge('context', 'ref-context', 'qualifies');
+		const revisit = () => call('validate', { focus: 'reconsider' });
+		await humanWrite(path, first, 'Record a challenge and a mirror');
+		await replicationLag();
+		const single = await revisit();
+		check(
+			'mirrors and qualifications do not trigger reconsideration',
+			!single.isError && JSON.stringify(single.sc.items) === '[]',
+			single.text
+		);
+		const pair = first + challenge('two', 'ref-two');
+		await humanWrite(path, pair, 'Record a second challenge');
+		await replicationLag();
+		const result = await revisit();
+		const key = (result.sc.items as { key: string }[] | undefined)?.[0]?.key;
+		check(
+			'two distinct challenges reach focused validation with source references',
+			!!key?.startsWith('reconsider:') &&
+				result.text.includes('ref-one') &&
+				result.text.includes('ref-two') &&
+				result.text.includes('wiki/pilot-thesis.md'),
+			result.text
+		);
+		if (key) {
+			const search = (result.sc.items as { searches: Record<string, unknown>[] }[])[0].searches[0];
+			const context = await call('search_pages', search);
+			check(
+				'suggested search also finds qualifying context',
+				context.text.includes('ref-context') && context.text.includes('ref-two'),
+				context.text
+			);
+			const reviewList = async () => JSON.stringify((await call('view_review', {})).sc.open) ?? '';
+			const list = await reviewList();
+			check(
+				'Review and full validation share the finding and claim path',
+				list.includes(key) &&
+					list.includes('wiki/pilot-thesis.md') &&
+					(await call('validate', {})).text.includes(key),
+				list.slice(0, 400)
+			);
+			const resolved = await call('resolve', {
+				decisions: [{ finding: key, action: 'dismiss', why: 'These pilots were exceptions.' }]
+			});
+			await replicationLag();
+			check(
+				'a considered pair disappears from both surfaces',
+				!resolved.isError &&
+					JSON.stringify((await revisit()).sc.items) === '[]' &&
+					!(await reviewList()).includes(key),
+				resolved.text
+			);
+			await humanWrite(
+				path,
+				pair.replace('Pilot two launched', 'Second pilot launched') +
+					challenge('support', 'ref-support', 'supports'),
+				'Clarify wording and add support'
+			);
+			await replicationLag();
+			check(
+				'an edited gist and supporting evidence do not resurrect the same pair',
+				JSON.stringify((await revisit()).sc.items) === '[]'
+			);
+			await humanWrite(path, pair + challenge('zzz', 'ref-three'), 'Record another challenge');
+			await replicationLag();
+			const newer = await revisit();
+			check(
+				'new evidence reopens without erasing the earlier decision',
+				newer.text.includes('ref-three') &&
+					!newer.text.includes(key) &&
+					!!(await readPage('.isomorphic/review.json'))?.content.includes(
+						'These pilots were exceptions.'
+					),
+				newer.text
+			);
+		}
 	}
 	// A scheduled, form-less client can hand off to another connection.
 	const beforeStage = await headSha();

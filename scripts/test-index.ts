@@ -38,6 +38,7 @@ import { pageTitle } from '../src/lib/wiki.ts';
 import { checker } from './check.ts';
 import { checkFtsIndex, rebuildFtsIndex, searchIndexFts } from '../src/lib/search-fts-index.ts';
 import { weeklyReview } from '../src/lib/weekly-review.ts';
+import { reconsiderations } from '../src/lib/reconsider.ts';
 import { replaceShard, recordWindow } from '../src/lib/record-index.ts';
 import { BRAIN_INDEX_TABLES, LEGACY_INDEX_TABLES } from '../src/lib/brain-forget.ts';
 import { openFolderAsBrain } from './local-brain.ts';
@@ -1363,6 +1364,48 @@ console.log('\nDerived state keyed by brain_id: the 0011 re-key');
 		'reset removes record state for only this brain',
 		(await week()).total === 0 &&
 			(await recordWindow(db, 'other', '2026-08-01', '2026-08-07', 2)).total === 1
+	);
+}
+
+{
+	resetDb();
+	const api = d1Index(db)(brainId);
+	const table = 'wiki/records/signals';
+	const signal = (key: string, date: string) =>
+		'## test:' +
+		key +
+		'\n- occurred_at: ' +
+		date +
+		'\n- claim: [[wiki/p-0000]]\n- stance: challenges\n- gist: Observed\n- provenance: ref-' +
+		key +
+		'\n';
+	gh.pages = [
+		...makePages(1),
+		{
+			path: table + '.md',
+			sha: 'signals',
+			content:
+				'---\ntype: Record Table\n---\n# Schema\n```okf-table\nfield: occurred_at (date, required)\nlink: claim (page)\nfield: stance (enum: supports|challenges|qualifies)\nfield: gist (text)\nfield: provenance (text)\n```'
+		}
+	];
+	gh.head = 'signal-pages';
+	await api.ensureFresh(store, repo, config);
+	const row = async (brain: string, id: string, date: string) =>
+		replaceShard(db, brain, table + '/' + date.slice(0, 7) + '.md', id, signal(id, date));
+	await row(brainId, 'first', '2026-01-01');
+	await row('other', 'elsewhere', '2026-02-01');
+	await row(brainId, 'last', '2026-03-31');
+	const count = async (date: string) => (await reconsiderations(api, date)).items.length;
+	check(
+		'only the inclusive 90 UTC days in this brain contribute to reconsideration',
+		(await count('2026-03-30')) === 0 &&
+			(await count('2026-03-31')) === 1 &&
+			(await count('2026-04-01')) === 0
+	);
+	await row(brainId, 'first', '2025-12-15');
+	check(
+		'a conflicting identity outside the window disqualifies its challenge',
+		(await count('2026-03-31')) === 0
 	);
 }
 
