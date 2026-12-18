@@ -87,6 +87,10 @@ export async function ownershipReport(
 	if (failed || directoryFailed)
 		lines.push('Some declarations could not be checked. Retry before relying on this result.');
 	if (!subjects.length) lines.push('No declarations found in this batch.');
+	if (!partial && (!subjects.length || subjects.some((item) => item.status === 'unclaimed')))
+		lines.push(
+			'A brain admin can inspect the existing declarations with configure_brain using ownership: {} before proposing a change.'
+		);
 	for (const item of subjects) lines.push(JSON.stringify(item));
 	if (otherSubjects.length)
 		lines.push('Repeat with subject for details on ' + JSON.stringify(otherSubjects));
