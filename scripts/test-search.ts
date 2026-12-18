@@ -382,6 +382,119 @@ function brain(id: string, name: string): AccessibleBrain {
 }
 
 {
+	const local = { ...brain('org/home', 'Home'), org_id: 'one', id: 'home-111111' };
+	const owner = { ...brain('org/terms', 'Contracts'), org_id: 'one', id: 'contracts-222222' };
+	const rival = { ...brain('org/third', 'Third'), org_id: 'one', id: 'third-333333' };
+	const foreign = { ...brain('other/hidden', 'Hidden'), org_id: 'two', id: 'hidden-444444' };
+	const path = 'wiki/terms.md';
+	const subject = 'Executed agreements';
+	let visible = [local, owner, foreign];
+	let broken = false;
+	const reads: string[] = [];
+	const server = new McpServer({ name: 'ownership-test', version: '1' });
+	registerLibrarianTools(
+		server,
+		async () =>
+			({
+				brainId: local.brain_id,
+				orgId: 'one',
+				activeBrain: { id: local.id, label: 'Home' },
+				role: 'viewer',
+				config: { ownership: { owns: [], watches: [subject, 'Billing'] } }
+			}) as unknown as BrainContext,
+		{
+			listBrains: async () => visible,
+			readOwnership: async (b) => {
+				reads.push(b.id);
+				if (broken) throw new Error('private backend detail');
+				return { owns: [{ subject: 'EXECUTED   AGREEMENTS', path }], watches: [] };
+			}
+		}
+	);
+	const { call, close } = await connect(server);
+	const lookup = (args = {}) => call('validate', { focus: 'ownership', ...args });
+	const report = await lookup();
+	const subjects = report.sc.subjects as
+		{ subject: string; status: string; owners: unknown[]; watchers: string[] }[] | undefined;
+	const entry = subjects?.find((s) => s.subject === subject);
+	check(
+		'viewer finds exact source and a watch with no visible owner',
+		entry?.status === 'declared' &&
+			JSON.stringify(entry.owners) === JSON.stringify([{ brain: owner.id, path, exact: true }]) &&
+			entry.watchers.includes(local.id) &&
+			!!subjects?.some((s) => s.subject === 'Billing' && s.status === 'unclaimed'),
+		report.text
+	);
+	check(
+		'lookup reads only accessible siblings in the selected organization',
+		reads.join() === owner.id && !JSON.stringify(report).includes(foreign.id),
+		reads.join()
+	);
+	visible.push(rival);
+	const dispute = await lookup({ subject: 'executed agreements' });
+	check(
+		'two declarations never silently choose a winner',
+		dispute.text.includes('contested') &&
+			dispute.text.includes(owner.id) &&
+			dispute.text.includes(rival.id) &&
+			!dispute.text.includes('Billing'),
+		dispute.text
+	);
+	visible = [local, foreign];
+	const revoked = await lookup({ subject });
+	check(
+		'revocation removes both the handle and path',
+		!revoked.isError &&
+			!JSON.stringify(revoked).includes(owner.id) &&
+			!JSON.stringify(revoked).includes(path),
+		revoked.text
+	);
+	visible.push(owner);
+	broken = true;
+	const partial = await lookup({ subject });
+	check(
+		'a failed read gives incomplete coverage without leaking backend details',
+		partial.sc.partial === true &&
+			partial.text.includes('incomplete') &&
+			!JSON.stringify(partial).includes('private backend detail'),
+		partial.text
+	);
+	broken = false;
+	visible = [
+		local,
+		...Array.from({ length: 9 }, (_, i) => ({
+			...owner,
+			id: 'contracts-' + (100000 + i),
+			brain_id: 'source-' + i
+		}))
+	];
+	reads.length = 0;
+	const batch = await lookup({ subject });
+	const next = batch.sc.next as Record<string, unknown>;
+	check(
+		'large lookups bound the fan-out and pin the next call to the selected brain',
+		reads.length === 8 &&
+			batch.sc.partial === true &&
+			next?.brain === local.id &&
+			next?.subject === subject,
+		batch.text
+	);
+	if (next) {
+		const end = await call('validate', next);
+		check(
+			'the last batch alone cannot establish a single owner',
+			reads.length === 9 &&
+				end.sc.partial === true &&
+				!end.sc.next &&
+				end.text.includes('incomplete') &&
+				new Set(reads).size === 9,
+			end.text
+		);
+	}
+	await close();
+}
+
+{
 	const t = await searchTargets(ctxFor('acme/wiki', 'Acme'), undefined);
 	check('with no wiring, a search reaches exactly the brain you are in', t.length === 1);
 	check(

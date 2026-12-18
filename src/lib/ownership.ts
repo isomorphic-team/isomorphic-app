@@ -4,7 +4,7 @@ import { isContentPath, type PathPolicy } from './brain-policy.ts';
 // A subject is a shared name, never a free-text match or an instruction.
 export const subjectKey = (text: string) =>
 	text.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
-const subject = z
+export const subject = z
 	.string()
 	.trim()
 	.min(1)

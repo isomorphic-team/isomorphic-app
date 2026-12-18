@@ -144,11 +144,9 @@ async function resolveWritePolicy(
 	}
 }
 
-// Load a brain's config from its repo. Absent/malformed .isomorphic.json → the
-// wiki/+raw/ defaults (never break a brain over a bad config commit). The write
-// policy is always resolved from the live repo (protection detection), regardless
-// of whether a config file exists.
-export async function loadBrainConfig(store: BrainStore, repo: BrainLocator): Promise<BrainConfig> {
+// Cross-brain discovery only needs the config file. Never probe branch
+// protection or load any remote page bodies for an ownership lookup.
+async function readConfigFile(store: BrainStore, repo: BrainLocator) {
 	const file = await store.readFile(repo, CONFIG_PATH);
 	let raw: ConfigFile = {};
 	let malformed = false;
@@ -161,17 +159,31 @@ export async function loadBrainConfig(store: BrainStore, repo: BrainLocator): Pr
 			malformed = true;
 		}
 	}
+	const paths = parsePaths(raw);
+	const ownership = malformed
+		? { problem: 'Invalid .isomorphic.json.' }
+		: parseOwnership(raw.charter, { paths });
+	return { raw, paths, ownership };
+}
+
+export async function loadOwnership(store: BrainStore, repo: BrainLocator) {
+	return (await readConfigFile(store, repo)).ownership;
+}
+
+// Load a brain's config from its repo. Absent/malformed .isomorphic.json → the
+// wiki/+raw/ defaults (never break a brain over a bad config commit). The write
+// policy is always resolved from the live repo (protection detection), regardless
+// of whether a config file exists.
+export async function loadBrainConfig(store: BrainStore, repo: BrainLocator): Promise<BrainConfig> {
+	const { raw, paths, ownership } = await readConfigFile(store, repo);
 	// New shape nests the write overrides under `writes`; legacy kept them top-level.
 	const rawMode = raw.writes?.mode ?? raw.writeMode;
 	const rawAutoMerge = raw.writes?.autoMerge ?? raw.autoMerge;
 	const rawFields = raw.index?.fields ?? raw.indexedFields;
 	const { writeMode, defaultBranch, mergeMethod } = await resolveWritePolicy(store, repo, rawMode);
-	const paths = parsePaths(raw);
 	return {
 		paths,
-		ownership: malformed
-			? { problem: 'Invalid .isomorphic.json.' }
-			: parseOwnership(raw.charter, { paths }),
+		ownership,
 		writeMode,
 		defaultBranch,
 		autoMerge: typeof rawAutoMerge === 'boolean' ? rawAutoMerge : DEFAULT_BRAIN_CONFIG.autoMerge,

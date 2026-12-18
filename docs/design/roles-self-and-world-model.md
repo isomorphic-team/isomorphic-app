@@ -1,7 +1,7 @@
 # Design: roles, the org view, and the world model
 
 Status: **proposed** (2026-11-15). Steps 2, 3 and 7 of section 11 are built in a first form.
-Step 2 currently covers subject declarations and their source pages. Step 8 includes
+Step 2 covers subject declarations, source pages and permission-filtered discovery. Step 8 includes
 expectations, dated outcomes and observations. Amended 2026-11-21: the org view holds facts, and intentions
 belong to a self declared outside brains and organizations
 ([`self-and-executive.md`](self-and-executive.md)). Sections 4.3, 5, 6, 10, 12 and 13 carry
@@ -176,6 +176,35 @@ settings including `orgChecks`. Ownership never enables scheduled checks.
 A live `read_page` returns `ownedSubjects` for the matching path. Declarations
 are local claims and can overlap. Review the declaration after moving a page.
 The config follows the brain's usual approval path.
+
+### Find a source without switching brains
+
+Ask who owns a subject by calling `validate` with the brain that sets the
+organization scope. Omit `subject` to discover the names people use.
+
+```json
+{ "brain": "delivery-9da412", "focus": "ownership", "subject": "Executed agreements" }
+```
+
+The answer includes declarations from brains the caller can open in that
+organization. On a local runtime it covers the selected brain alone.
+A single visible declaration is `declared`. Pass an entry from `owners`
+directly to `read_page`. Verify its current `ownedSubjects` before relying
+on the page. A moved page can leave a stale declaration. A watch names an
+interest and grants no authority.
+
+Two visible owners are `contested`. Ask which declaration to correct.
+`unclaimed` means no visible owner. Neither result describes private brains
+outside the caller's access. No declaration edits another brain or resolves
+a contradiction by itself.
+
+Each call checks at most eight additional configurations. Follow `next`
+unchanged and combine results by subject across batches. Each batch is
+partial in that case, including the last. Retry if `unavailable` is true.
+Until coverage is complete a lone candidate or gap is `incomplete`. The
+first 20 subjects have details. For a name in `otherSubjects`, repeat the
+lookup with that subject. Only an explicit ownership lookup reads other
+brains' declarations.
 
 Ownership here is by subject. A self adds a second axis, the observer: expectations,
 calibration and models of counterparties belong to the self that holds them, whatever they are
