@@ -34,9 +34,14 @@ export interface Finding {
 	cluster?: string;
 }
 
+export interface JudgmentContext {
+	claim: string;
+	references: string[];
+}
+
 export interface ReviewLedger {
 	version: number;
-	dismissed: { key: string; why: string; at: string }[];
+	dismissed: { key: string; why: string; at: string; judgment?: JudgmentContext }[];
 }
 
 export const REVIEW_LEDGER_PATH = '.isomorphic/review.json';
@@ -153,7 +158,18 @@ export function parseReviewLedger(raw: string | null): ReviewLedger {
 		version: typeof obj.version === 'number' ? obj.version : LEDGER_VERSION,
 		dismissed: dismissed
 			.filter((d): d is ReviewLedger['dismissed'][number] => !!d && typeof d.key === 'string')
-			.map((d) => ({ key: d.key, why: String(d.why ?? ''), at: String(d.at ?? '') }))
+			.map((d) => ({
+				key: d.key,
+				why: String(d.why ?? ''),
+				at: String(d.at ?? ''),
+				...(d.key.startsWith('reconsider:') &&
+				typeof d.judgment?.claim === 'string' &&
+				Array.isArray(d.judgment.references) &&
+				d.judgment.references.length === 2 &&
+				d.judgment.references.every((ref) => typeof ref === 'string')
+					? { judgment: d.judgment }
+					: {})
+			}))
 	};
 }
 
@@ -170,10 +186,14 @@ export function dismissFinding(
 	ledger: ReviewLedger,
 	key: string,
 	why: string,
-	at: string
+	at: string,
+	judgment?: JudgmentContext
 ): ReviewLedger {
 	if (ledger.dismissed.some((d) => d.key === key)) return ledger;
-	return { ...ledger, dismissed: [...ledger.dismissed, { key, why, at }] };
+	return {
+		...ledger,
+		dismissed: [...ledger.dismissed, { key, why, at, ...(judgment ? { judgment } : {}) }]
+	};
 }
 
 /** Forget a decision, so the finding is raised again if it still holds. */
