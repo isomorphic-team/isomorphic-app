@@ -81,9 +81,16 @@ import {
 } from '../lib/brain-move.ts';
 import { GITHUB_CAPABILITIES, githubStore } from '../lib/brain-store-github.ts';
 import { detectNeedsConfig, type OpenIndex } from '../lib/brain-index.ts';
-import { CONFIG_PATH, DEFAULT_BRAIN_CONFIG, withOrgChecks } from '../lib/brain-config.ts';
+import {
+	CONFIG_PATH,
+	DEFAULT_BRAIN_CONFIG,
+	withOrgChecks,
+	parsePaths
+} from '../lib/brain-config.ts';
 import { orgChecksStatusText, type OrgChecksStatus } from '../lib/org-pass.ts';
-import { fail } from './shared.ts';
+import { fail, ok } from './shared.ts';
+import { ownershipPatch, parseOwnership } from '../lib/ownership.ts';
+import { commitOpts } from '../lib/change-record.ts';
 import type { BrainsWire } from '../lib/tool-payloads.ts';
 import { toolAnnotations } from '../lib/tool-annotations.ts';
 
@@ -942,7 +949,7 @@ export function registerBrainTools(
 				'destructive'
 			),
 			description:
-				"A brain's own settings. RENAME: pass `name` alone to change what the brain is called; nothing in its repository changes. STORAGE: pass `storage: \"isomorphic\"` to move a brain out of its GitHub repository into storage Isomorphic holds itself, or `storage: \"github\"` to move such a brain back into a GitHub repository; the reply is a preview until `confirm: true`, a large brain takes several calls with the same arguments, and it also needs admin in the brain's organization. CONTENT LAYOUT: set up an adopted repo so its pages appear, by writing a .isomorphic.json describing where its content lives; use when a connected brain shows no pages because its markdown isn't under the default 'wiki/' layout. Defaults to indexing the whole repo. If the repo already has a .isomorphic.json, this refuses and shows the current one; pass `overwrite: true` to replace it deliberately. ORGANIZATION CHECKS: pass `org_checks: true` alone to have the brain take part in the checks its organization runs across its brains on a schedule, or `false` to leave them; only that setting in .isomorphic.json changes. Needs admin on the brain. configure_brain never moves a brain between organizations.",
+				"A brain's own settings. Use ownership to declare which subjects this brain owns or watches. RENAME: pass `name` alone to change what the brain is called; nothing in its repository changes. STORAGE: pass `storage: \"isomorphic\"` to move a brain out of its GitHub repository into storage Isomorphic holds itself, or `storage: \"github\"` to move such a brain back into a GitHub repository; the reply is a preview until `confirm: true`, a large brain takes several calls with the same arguments, and it also needs admin in the brain's organization. CONTENT LAYOUT: set up an adopted repo so its pages appear, by writing a .isomorphic.json describing where its content lives; use when a connected brain shows no pages because its markdown isn't under the default 'wiki/' layout. Defaults to indexing the whole repo. If the repo already has a .isomorphic.json, this refuses and shows the current one; pass `overwrite: true` to replace it deliberately. ORGANIZATION CHECKS: pass `org_checks: true` alone to have the brain take part in the checks its organization runs across its brains on a schedule, or `false` to leave them; only that setting in .isomorphic.json changes. Needs admin on the brain. configure_brain never moves a brain between organizations.",
 			inputSchema: z.object({
 				brain: z
 					.string()
@@ -972,6 +979,11 @@ export function registerBrainTools(
 					.boolean()
 					.optional()
 					.describe('With `storage`: carry out the move. Without it the reply only describes it.'),
+				ownership: ownershipPatch
+					.optional()
+					.describe(
+						'Declare subjects this brain owns with existing page paths, or watches by name. Use a separate call. Each supplied list replaces that list. Pass [] to clear it or {} to inspect both. Does not grant access or enable checks.'
+					),
 				org_checks: z
 					.boolean()
 					.optional()
@@ -992,6 +1004,7 @@ export function registerBrainTools(
 			overwrite,
 			storage,
 			confirm,
+			ownership,
 			org_checks,
 			baseline_scan,
 			consolidate
@@ -1003,6 +1016,72 @@ export function registerBrainTools(
 				brain
 			});
 
+			if (ownership !== undefined) {
+				if (
+					[
+						name,
+						content_roots,
+						overwrite,
+						storage,
+						confirm,
+						org_checks,
+						baseline_scan,
+						consolidate
+					].some((x) => x !== undefined)
+				)
+					return fail('Set ownership in a call of its own. Nothing was changed.');
+				const { store, locator, config } = ctx;
+				const base = await store.getRevision(locator, config.defaultBranch);
+				const file = await store.readFile(locator, CONFIG_PATH, base.id);
+				let raw;
+				try {
+					raw = file ? JSON.parse(file.content) : {};
+				} catch {
+					return fail('Repair .isomorphic.json before declaring ownership.');
+				}
+				if (
+					!raw ||
+					typeof raw !== 'object' ||
+					Array.isArray(raw) ||
+					(raw.charter !== undefined &&
+						(!raw.charter || typeof raw.charter !== 'object' || Array.isArray(raw.charter)))
+				)
+					return fail(
+						'Expected a configuration object with an optional charter object. Nothing was changed.'
+					);
+				const charter = { ...raw.charter, ...ownership };
+				const next = parseOwnership(charter, { paths: parsePaths(raw) });
+				if ('problem' in next) return fail(next.problem);
+				const summary = JSON.stringify(next);
+				if (JSON.stringify(raw.charter ?? {}) === JSON.stringify(charter))
+					return ok('Current ownership. ' + summary, { ownership: next, changed: false });
+				if (ownership.owns?.length) {
+					const pages = new Set((await store.listTree(locator, base)).map((e) => e.path));
+					const missing = ownership.owns.find((o) => !pages.has(o.path));
+					if (missing) return fail('No such source page in this brain: ' + missing.path);
+				}
+				const open = await store.findOpenConfigPr(locator);
+				if (open) return fail('Review the pending config change first: ' + open);
+				const outcome = await store.commitOrPR(locator, {
+					...commitOpts(config, ctx.author),
+					base,
+					message: 'Update subject ownership',
+					branchPrefix: 'isomorphic/configure',
+					prTitle: 'Update subject ownership',
+					prBody: 'Update ownership declarations in .isomorphic.json.',
+					writes: [
+						{ path: CONFIG_PATH, content: JSON.stringify({ ...raw, charter }, null, 2) + '\n' }
+					]
+				});
+				if (outcome.prUrl && !outcome.merged)
+					return ok('Ownership proposed. Effective after merge: ' + outcome.prUrl, {
+						prUrl: outcome.prUrl,
+						changed: false,
+						proposed: next
+					});
+				invalidateConfig(locator.owner, locator.repo);
+				return ok('Updated ownership. ' + summary, { ownership: next, changed: true });
+			}
 			if (storage !== undefined) {
 				if (
 					name !== undefined ||

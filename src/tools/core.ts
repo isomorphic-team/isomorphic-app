@@ -151,7 +151,7 @@ export function registerCoreTools(
 					.boolean()
 					.optional()
 					.describe(
-						'Use true with the brain and path from a page reference. Rechecks access and refuses fuzzy matches. Keep the returned reference for later reads in this deployment.'
+						'Use true with the brain and path from a page reference. Rechecks access and refuses fuzzy matches. Keep the returned reference for later reads in this deployment. ownedSubjects lists the subjects this brain declares at this path. Other brains may also claim them.'
 					),
 				evidence: z
 					.boolean()
@@ -177,6 +177,11 @@ export function registerCoreTools(
 				};
 			}
 			const text = file.content;
+			const role = config.ownership;
+			const ownedSubjects =
+				role && 'owns' in role
+					? role.owns.filter((item) => item.path === path).map((item) => item.subject)
+					: [];
 			// Derived views: agents get the okf-view fence PLUS a freshly computed
 			// rendering beneath it — the current data without losing sight of the
 			// directive (so they don't hand-edit derived content). Falls back to
@@ -200,6 +205,7 @@ export function registerCoreTools(
 					markdown,
 					sha: file.version,
 					reference: { brain: activeBrain.id, path, exact: true },
+					...(ownedSubjects.length ? { ownedSubjects } : {}),
 					...(claimObservations ? { claimObservations } : {}),
 					...(claimTests ? { claimTests } : {})
 				} satisfies ReadPageWire
