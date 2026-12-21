@@ -407,7 +407,11 @@ console.log('\nLink resolution — how a [[wikilink]] finds its page\n');
 	// Issue #316: a link that climbs above the brain root reaches nothing in any viewer,
 	// so it is broken, wherever it would land if the climb were clamped at the root.
 	const outside = classifyMdLink(src, '../../../other-brain/decisions/x.md', cfg, known);
-	check('a link that leaves the brain is broken', outside.kind === 'broken', JSON.stringify(outside));
+	check(
+		'a link that leaves the brain is broken',
+		outside.kind === 'broken',
+		JSON.stringify(outside)
+	);
 	check('and says it leaves the brain', outside.outside === true, JSON.stringify(outside));
 	check(
 		'climbing above the root from a top-level page is broken too',
