@@ -137,7 +137,13 @@ const TOOL_VERBS = [
 ];
 
 // Tool-shaped words that are not tools: a column, a notification, a table.
-export const NOT_TOOLS = new Set(['read_only', 'invite_id', 'write_attempts', 'list_changed']);
+export const NOT_TOOLS = new Set([
+	'read_only',
+	'invite_id',
+	'write_attempts',
+	'list_changed',
+	'search_content'
+]);
 
 // A name that is no longer a tool may still be named on a line that says so, which is
 // how a rule like "don't re-add update_brain" stays writable. Anywhere else it is a

@@ -1317,6 +1317,61 @@ try {
 			(r.text.slice(listAt).match(/^\s+\[[a-z-]+:/gm) ?? []).length >= 12,
 		r.text
 	);
+	// Text-only journey: walk past the full report cap without dismissing anything.
+	{
+		const overview = await call('validate', { focus: 'inbox' });
+		const rows = overview.sc.items as { key: string; kind: string }[] | undefined;
+		check(
+			'inbox: the first eight fit in a short reply with commitments ahead of maintenance and a next page',
+			rows?.length === 8 &&
+				!!overview.sc.next &&
+				rows[0].kind !== 'structure' &&
+				rows.some((row) => row.kind === 'due') &&
+				rows.every((row) => overview.text.includes('[' + row.key + ']')) &&
+				overview.text.length < r.text.length,
+			overview.text
+		);
+		const start = await call('validate', { focus: 'inbox', kind: 'structure', limit: 5 });
+		const keys = new Set<string>();
+		let seen = 0;
+		let page = start;
+		for (let n = 0; n < 30; n++) {
+			for (const m of page.text.matchAll(/^\[([^\n]+?)\] /gm)) {
+				keys.add(m[1]);
+				seen++;
+			}
+			const next = page.text.match(/^Next: (.+)$/m)?.[1];
+			if (!next) break;
+			const args = JSON.parse(next);
+			if (args.kind !== 'structure' || !args.brain || args.limit !== 5) break;
+			page = await call('validate', args);
+		}
+		check(
+			'inbox: every structure finding is reachable in text without repeats or resolving higher priorities',
+			!start.isError &&
+				keys.size === seen &&
+				keys.size > 12 &&
+				keys.size === start.sc.total &&
+				!start.text.includes('prediction-due:') &&
+				start.text.length < 1800,
+			start.text
+		);
+		const due = await call('validate', { focus: 'inbox', kind: 'due' });
+		check(
+			'inbox: commitments include overdue and undated without maintenance',
+			due.text.includes('[prediction-due:wiki/decisions/ship.md@') &&
+				due.text.includes('[undated-commitment:wiki/decisions/vendor-review.md]') &&
+				!due.text.includes('wiki/crowd') &&
+				!due.text.includes('resolve') &&
+				!due.text.includes('write_page'),
+			due.text
+		);
+		check(
+			'inbox: incompatible requests fail visibly',
+			(await call('validate', { focus: 'week', kind: 'due' })).isError &&
+				(await call('validate', { focus: 'inbox', finding: 'unknown', limit: 2 })).isError
+		);
+	}
 	await call('write_page', { path: 'wiki/decisions/ship.md', fields: { outcome: 'sent' } });
 	await call('write_page', {
 		path: 'wiki/decisions/vendor-review.md',
@@ -1559,6 +1614,34 @@ try {
 		`${withoutExpect.text.split('\n')[0]} vs ${r.text.split('\n')[0]}`
 	);
 
+	// Journey: a client changes while the saved directory still shows the old name.
+	{
+		const child = 'wiki/partners/quartz.md',
+			directory = 'wiki/partner-directory.md';
+		const rename = async (title: string) =>
+			call('write_page', { path: child, title, content: '# ' + title + '\n' });
+		await rename('Oldquartz');
+		const saved = await call('write_page', {
+			path: directory,
+			title: 'Partner directory',
+			content:
+				'# Partner directory\n\n```okf-view\nkind: pages\nunder: wiki/partners/\nas: table\ncolumns: [title]\n```\n'
+		});
+		await rename('Newquartz');
+		const stale = await call('search_pages', { query: 'Oldquartz' });
+		const current = await call('search_pages', { query: 'Newquartz' });
+		const live = await call('read_page', { path: directory });
+		check(
+			'MCP journey: find the current source and read the live directory without a stale search hit',
+			(await fileText(directory))?.includes('Oldquartz') === true &&
+				!stale.isError &&
+				!stale.text.includes(directory) &&
+				current.text.includes(child) &&
+				live.text.includes('Newquartz') &&
+				!live.text.includes('Oldquartz'),
+			[saved.text, stale.text, current.text, live.text].join('\n')
+		);
+	}
 	// ---- page version and web URLs ----
 	//
 	// A render carries the blob sha of the page it renders, so the viewer can tell a
@@ -2598,8 +2681,15 @@ try {
 			report.text.includes(`[${rateKey}]`) && report.text.includes(`[${dateKey}]`),
 			report.text
 		);
+		const rateDetail = await call('validate', { focus: 'inbox', finding: rateKey });
+		const selected = rateDetail.text.match(/^\[(.+?)\] /)?.[1];
+		check(
+			'inbox: text-only detail carries the key to resolve',
+			selected === rateKey && rateDetail.text.includes('$120'),
+			rateDetail.text
+		);
 		const dismissal = await call('resolve', {
-			decisions: [{ finding: rateKey, action: 'dismiss', why: 'different contracts' }]
+			decisions: [{ finding: selected, action: 'dismiss', why: 'different contracts' }]
 		});
 		check('resolve dismisses a queue finding by key', !dismissal.isError, dismissal.text);
 		{
@@ -2617,6 +2707,12 @@ try {
 			await upsertFindings(db as never, elsewhere, [
 				linked('conflict:far', 'conflict:near', brainId)
 			]);
+			const hidden = await call('validate', { focus: 'inbox', finding: 'conflict:near' });
+			check(
+				'inbox: a guessed key cannot expand a conflict with an inaccessible brain',
+				hidden.isError && !hidden.text.includes('May') && !hidden.text.includes('wiki/far.md'),
+				hidden.text
+			);
 			const copyOpen = async () => (await readFindings(db as never, elsewhere)).length === 1;
 			const answer = (action: string) =>
 				call('resolve', { decisions: [{ finding: 'conflict:near', action, why: 'settled' }] });
@@ -2673,11 +2769,41 @@ try {
 				report.text.includes(`[${m2.key}]`),
 			report.text
 		);
+		const scan = await call('validate', { focus: 'inbox', kind: 'conflict' });
+		const inspect = () => call('validate', { focus: 'inbox', finding: m1.key });
+		const detail = await inspect();
+		check(
+			'inbox: scan individual conflicts without quotes, then expand only one by its resolve key',
+			scan.text.includes('[' + m1.key + ']') &&
+				scan.text.includes('[' + m2.key + ']') &&
+				!scan.text.includes(m1.evidence[0]) &&
+				detail.text.includes(m1.evidence[0]) &&
+				!detail.text.includes(m2.key) &&
+				detail.sc.key === m1.key,
+			scan.text + '\n' + detail.text
+		);
 		const clusterDismissal = await call('resolve', {
 			decisions: [
 				{ finding: 'cluster:engagement length', action: 'dismiss', why: 'ranges differ by level' }
 			]
 		});
+		const expired = await call('validate', {
+			focus: 'inbox',
+			brain: scan.sc.brain,
+			kind: 'conflict',
+			after: m1.key
+		});
+		check(
+			'inbox: a vanished position asks for a restart',
+			expired.isError && expired.text.includes('Restart'),
+			expired.text
+		);
+		const gone = await inspect();
+		check(
+			'inbox: after resolution the old key no longer reveals evidence',
+			gone.isError && !gone.text.includes(m1.evidence[0]) && gone.text.includes('no longer'),
+			gone.text
+		);
 		check('resolve answers a cluster by its key', !clusterDismissal.isError, clusterDismissal.text);
 		report = await call('validate', {});
 		check(

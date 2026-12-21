@@ -24,6 +24,7 @@ import {
 	type BrainStore,
 	MAX_SCAN_PAGES
 } from './brain-repo.ts';
+import { withoutGeneratedRows } from './view-directives.ts';
 import { partitionRecords, refreshRecords } from './record-refresh.ts';
 import {
 	challengeRows,
@@ -75,7 +76,13 @@ import {
 // no longer does.
 // v6: reference-style link definitions, `<bracketed>` destinations and `superseded_by` are
 // link rows.
-export const INDEX_SCHEMA_VERSION = 6;
+// v7: FTS omits generated view rows. Only pages with snapshots need a second copy.
+export const INDEX_SCHEMA_VERSION = 7;
+
+function searchContent(content: string) {
+	const authored = withoutGeneratedRows(content);
+	return authored === content ? null : authored;
+}
 
 // ---------- shared helpers ----------
 
@@ -173,10 +180,10 @@ function pageUpsert(
 	const stmts: D1PreparedStatement[] = [
 		db
 			.prepare(
-				`INSERT OR REPLACE INTO brain_pages (brain_id, path, title, blob_sha, content)
-				 VALUES (?1, ?2, ?3, ?4, ?5)`
+				`INSERT OR REPLACE INTO brain_pages (brain_id, path, title, blob_sha, content, search_content)
+				 VALUES (?1, ?2, ?3, ?4, ?5, ?6)`
 			)
-			.bind(brainId, path, pageTitle(path, content), blobSha, content),
+			.bind(brainId, path, pageTitle(path, content), blobSha, content, searchContent(content)),
 		// This page's links + fields are fully replaced (the old ones are gone).
 		db.prepare(`DELETE FROM brain_links WHERE brain_id = ?1 AND source = ?2`).bind(brainId, path),
 		db
@@ -374,8 +381,10 @@ async function rebuildDerivedFromStore(
 	for (const r of rows.results) {
 		stmts.push(
 			db
-				.prepare(`UPDATE brain_pages SET title = ?3 WHERE brain_id = ?1 AND path = ?2`)
-				.bind(brainId, r.path, pageTitle(r.path, r.content)),
+				.prepare(
+					`UPDATE brain_pages SET title = ?3, search_content = ?4 WHERE brain_id = ?1 AND path = ?2`
+				)
+				.bind(brainId, r.path, pageTitle(r.path, r.content), searchContent(r.content)),
 			db
 				.prepare(`DELETE FROM brain_links WHERE brain_id = ?1 AND source = ?2`)
 				.bind(brainId, r.path),
@@ -555,8 +564,8 @@ export async function writeThroughIndex(
 		stmts.push(
 			db
 				.prepare(
-					`INSERT OR REPLACE INTO brain_pages (brain_id, path, title, blob_sha, content)
-					 SELECT ?1, ?2, ?3, ?4, ?5 WHERE EXISTS (
+					`INSERT OR REPLACE INTO brain_pages (brain_id, path, title, blob_sha, content, search_content)
+					 SELECT ?1, ?2, ?3, ?4, ?5, ?8 WHERE EXISTS (
 					   SELECT 1 FROM brain_index_meta
 					   WHERE brain_id = ?1 AND indexed_commit_sha = ?6
 					     AND schema_version = ?7 AND rebuild_cursor IS NULL
@@ -569,7 +578,8 @@ export async function writeThroughIndex(
 					versions[w.path],
 					w.content,
 					baseSha,
-					INDEX_SCHEMA_VERSION
+					INDEX_SCHEMA_VERSION,
+					searchContent(w.content)
 				),
 			db
 				.prepare(

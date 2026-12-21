@@ -20,6 +20,8 @@
 // every dismissal of it, and retitling a page must not either.
 
 export interface Finding {
+	/** Short label for a scan when the headline contains editing instructions. */
+	summary?: string;
 	/** Page to open in this brain when the item has a single source. */
 	sourcePath?: string;
 	/** Present only on a commitment whose check date has arrived. */
@@ -226,11 +228,9 @@ export function renderFindings(
 	const shown = ranked.slice(0, limit);
 	const hidden = ranked.length - shown.length;
 	const lines = shown.map((f) => `${f.headline}\n  [${f.key}]`);
-	// The caller cannot ask for more (validate takes no limit), so say what DOES bring
-	// the rest into view: an answered or dismissed finding drops out of the next report.
 	const more =
 		hidden > 0
-			? `\n\n…and ${hidden} more, lower priority. Fix or resolve the ones above and the next run shows the rest.`
+			? `\n\n…and ${hidden} more, lower priority. Use validate with focus "inbox" to page through all findings.`
 			: '';
 	return { text: `${lines.join('\n')}${more}`, shown: shown.length, hidden };
 }
