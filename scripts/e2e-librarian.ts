@@ -2899,6 +2899,15 @@ try {
 				'a recorded interpretation appears alongside the result',
 				(await call('read_page', { path: claim })).text.includes(lesson)
 			);
+			const evidenceRead = await call('read_page', { path: plain, evidence: true });
+			check(
+				'text-only journey: recall the result and lesson before relying on a claim',
+				evidenceRead.text.includes('Churn reached 8%') &&
+					evidenceRead.text.includes(lesson) &&
+					evidenceRead.text.includes(decision) &&
+					evidenceRead.sc.markdown === read.text,
+				evidenceRead.text
+			);
 			const tests = read.sc.claimTests as
 				| { recent: { path: string; lesson: string; outcome: string; citation?: string }[] }
 				| undefined;
