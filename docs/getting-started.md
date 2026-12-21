@@ -1,6 +1,10 @@
 # Getting started
 
-How to connect Claude to an Isomorphic server and get your first brain.
+How to connect Claude to an Isomorphic server, make your first brain and start using it.
+
+With Isomorphic, your team and its AI assistants work from the same pages. Your assistant writes
+down what you learn, finds it again when you ask and brings decisions back when it's time to
+check them. You decide what's true and what to do next.
 
 This is the guide for **using** Isomorphic. To run a server of your own, see
 [`self-hosting.md`](self-hosting.md). To work on the code, see
@@ -49,8 +53,9 @@ a stale one.
 
 ## Your first brain
 
-A brain is a GitHub repository full of markdown that holds your knowledge. You do not
-create it on GitHub, and you never have to open GitHub to use it.
+A brain is a set of markdown pages that holds what you or your team know, have decided and
+expect to happen. Its files live in the server's own storage, a GitHub repository or your
+Google Drive. You never have to open GitHub to use one.
 
 On the hosted service, signing in for the first time gives you your own organization
 automatically, with no invitation needed. You will not have a brain yet, so the first tool
@@ -60,12 +65,20 @@ call you make replies:
 > brain (e.g. "create a brain called Personal").
 
 Either works. Asking Claude to "create a brain called Personal" runs `create_brain`, which
-scaffolds a fresh repository, makes it your active brain, and opens it. From there:
+sets up its first pages, makes it your active brain, and opens it. From there:
 
 - **"Add a page about X"** writes a page.
 - **"Show me my brain"** opens the viewer, with a file tree, editor, and link graph, inside
   the conversation.
 - **"What do I know about X?"** searches it.
+- **"We're moving to weekly releases. I expect fewer bugs. Check in March."** records a
+  decision, the result you expect and the date to look.
+- **"What's due?"** lists the decisions whose date has come. Tell Claude what happened, and it
+  records the outcome beside what you expected.
+
+Isomorphic does not remind you outside a conversation, so ask what's due when you start work.
+
+To bring in events from your mail, meetings or documents, see [`harvesting.md`](harvesting.md).
 
 If you already have a GitHub repository of markdown you want to use, it has to be reached
 through the GitHub organization that holds it, since your personal organization cannot adopt
@@ -99,8 +112,8 @@ people sign into, use `oauth` and give everyone their own identity.
 ## Other MCP hosts
 
 The endpoint is ordinary MCP over Streamable HTTP with OAuth, so any compliant host works,
-and the server never calls a model itself: the host brings the model. What varies by host is
-the UI, not the tools.
+and the host brings the model. (The server calls one itself only for the enterprise
+contradictions check.) Every host gets the same tools; the UI varies.
 
 | Surface                                                            | Works with                                                                                                                                                                                                     |
 | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

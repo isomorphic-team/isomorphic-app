@@ -11,19 +11,26 @@ for the maintainer, not a documentation fix.
 
 ## What the product is for
 
-Helping people and AI achieve together what neither could alone. Isomorphic is the interface for
-that collective intelligence: the shared place where people and their agents keep what the group
-knows, decides and expects, and do their work against it.
+Isomorphic is an open-source experiment in collective intelligence: what can people and AI do
+together that neither can do alone?
 
-A team runs its business on what it knows, what it has decided and what it expects to happen.
-Most of that lives in people's heads, in mail and in meetings. Writing it down is a separate job
-from doing the work, which is why it does not get done, and knowledge nobody wrote down cannot
-be shared with a colleague or handed to an agent. So the group never knows more than its members
-remember, and its agents start every conversation from nothing.
+We're building an app to find out. People and their AI assistants work from the same pages. AI
+writes down what the team learns, points out where pages disagree and brings decisions back when
+it's time to check them. People decide what's true and what to do next.
 
-Isomorphic makes that knowledge something the team's agents keep for them, and then something
-the organization can reason with: notice where it disagrees with itself, say what it expects,
-and learn when the world answers.
+Most people use AI alone. You explain your work to an assistant, it helps, and your team never
+sees what either of you learned. The next person starts over. The rest of what a team knows sits
+in people's heads, in mail and in meetings, because writing it down is a separate job from doing
+the work.
+
+Isomorphic tries a different way of working. The team and its assistants read and write the same
+pages: what the team knows, what it has decided and what it expects to happen. A decision states
+the result the team expects and a date to check it. When the date comes, someone records what
+happened. If the team was wrong, it changes what it believes, and everyone's assistant works from
+the new version.
+
+The experiment is whether a team that works this way makes better decisions. Nothing here shows
+that yet, so no doc should claim it.
 
 ## Who does what
 
@@ -54,11 +61,11 @@ Each level widens the collective: a person and their agent, then a team of funct
 agree, then an organization that learns. Each level fixes a failure the one below it cannot see.
 Each is useful without the ones above it, and none replaces the one below.
 
-| Level                          | The team gets                                                                                       | The failure it fixes                                                                                                                          | State                                                                                                                       |
-| ------------------------------ | --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| 1. A brain kept true           | One brain its agent writes and keeps: one page per concept, links that survive moves, live listings | Knowledge never written down, and notes that rot once they are                                                                                | Built                                                                                                                       |
-| 2. Brains that agree           | Each function's brain owns its facts; the organization is one thing with one list of what is open   | A fact restated in two brains drifts, and each brain still validates clean. An organization is a set of brains plus permissions, nothing more | Built in part: contradictions and status drift between brains, ownership, the scheduled checks and one list of what is open |
-| 3. An organization that learns | A declared intent, expectations written down, and a loop that compares them with what happened      | Events nobody records, expectations spoken in meetings and never written, and no way to be surprised, so no way to learn                      | Proposed. Built: the expectation fields and the findings raised on their check dates                                        |
+| Level                          | The team gets                                                                                       | The failure it fixes                                                                                                                          | State                                                                                                                                                                                   |
+| ------------------------------ | --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. A brain kept true           | One brain its agent writes and keeps: one page per concept, links that survive moves, live listings | Knowledge never written down, and notes that rot once they are                                                                                | Built                                                                                                                                                                                   |
+| 2. Brains that agree           | Each function's brain owns its facts; the organization is one thing with one list of what is open   | A fact restated in two brains drifts, and each brain still validates clean. An organization is a set of brains plus permissions, nothing more | Built in part: contradictions and status drift between brains, ownership, the scheduled checks and one list of what is open                                                             |
+| 3. An organization that learns | A declared intent, expectations written down, and a loop that compares them with what happened      | Events nobody records, expectations spoken in meetings and never written, and no way to be surprised, so no way to learn                      | Built in part: expectations and the findings raised on their check dates, dated records a person approves, and the observations that support or challenge a claim. The self is proposed |
 
 ### Why roles across functions
 
@@ -157,21 +164,23 @@ These come from the designs and keep the three levels one product:
 
 A person says something worth keeping, in a conversation that is about something else.
 
-| Step               | Today                                                                                    | Surface                     |
-| ------------------ | ---------------------------------------------------------------------------------------- | --------------------------- |
-| Trigger            | The person states a fact, a decision, a person or a process                              | The conversation            |
-| Find where it goes | The agent reads a sibling page and matches its `type:` and keys                          | `search_pages`, `read_page` |
-| Write              | One concept per page, linked from its parent, frontmatter as fields                      | `write_page`                |
-| Scan the write     | The guard scans the write for sensitive data and records what it finds, without blocking | Every write                 |
-| Outside sources    | Records kept in step with a system the team already uses, by key                         | `sync_records`              |
+| Step               | Today                                                                                       | Surface                                                        |
+| ------------------ | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| Trigger            | The person states a fact, a decision, a person or a process                                 | The conversation                                               |
+| Find where it goes | The agent reads a sibling page and matches its `type:` and keys                             | `search_pages`, `read_page`                                    |
+| Write              | One concept per page, linked from its parent, frontmatter as fields                         | `write_page`                                                   |
+| Scan the write     | The guard scans the write for sensitive data and records what it finds, without blocking    | Every write                                                    |
+| Outside sources    | Pages kept in step with a system the team already uses, by key                              | `sync_records`                                                 |
+| Dated events       | The client reads mail, meetings and documents and proposes rows; a person approves each one | `sync_records` with `table` ([`harvesting.md`](harvesting.md)) |
 
 Where the vision takes it:
 
 - **Level 2:** a fact is written once, in the brain whose role owns it, and other brains link to
   it. Links are built. Still needs a write to check who owns the subject, and publishing.
-- **Level 3:** the executive writes down what meetings and mail show, so nobody has to. Dated
-  occurrences become records, not pages, each with a source and a provenance, and an inferred
-  record waits for a person to admit it ([`design/records-tables-prd.md`](design/records-tables-prd.md)).
+- **Level 3:** the executive writes down what meetings and mail show, so nobody has to ask. The
+  record tables it needs are built: dated rows with a source, which wait for a person to admit
+  them ([`design/records-tables-prd.md`](design/records-tables-prd.md)). Today a person sets up
+  and runs the harvest in their own client.
 
 Open seams:
 
@@ -356,8 +365,8 @@ Open seams:
   still work, and removing a mapping leaves page content intact. Only declare
   dates that represent an open next step, since unrelated dates such as birthdays
   also look like valid dates.
-- Commitments spoken in meetings are not recorded unless a person asks, because nothing senses
-  them.
+- Commitments spoken in meetings are not recorded unless a person asks or runs a
+  [harvest](harvesting.md), because the platform reads no outside source.
 
 ### Weekly review
 

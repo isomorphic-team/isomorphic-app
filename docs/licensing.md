@@ -50,7 +50,7 @@ ordinary GPL:
 - **Modifying it triggers the duty only when other people use the modified version.** A patch
   on your laptop is yours. A patched Worker your colleagues talk to means those colleagues can
   ask you for the patched source, which in practice is a link to an internal repository.
-- **It does not reach your knowledge.** A brain is markdown in your own git repository. It is
+- **It does not reach your knowledge.** A brain is markdown files that belong to you. It is
   data, not a derivative work of this software, and no part of the AGPL touches it.
 - **It does not reach MCP clients.** Talking to an Isomorphic server over a network protocol is
   not linking. Claude, your scripts, and anything else that speaks MCP are unaffected.

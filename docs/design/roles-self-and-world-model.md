@@ -36,8 +36,8 @@ This document proposes three ideas, in order of size:
    it expects and learn from what happened.
 
 Most of the machinery exists. Consolidation finds conflicts, the review queue holds findings,
-the guard checks every write, cross-brain search reads across brains, and publishing and
-records tables are designed. What is new is the declaration that ties them together and the
+the guard checks every write, cross-brain search reads across brains, records tables are partly
+built, and publishing is designed. What is new is the declaration that ties them together and the
 org-level view that reads it.
 
 ## 2. The problem
@@ -276,11 +276,11 @@ is no longer the position.
 
 The world model is not a new store. It is what the org's brains already say, in three layers:
 
-| Layer               | Holds                                                         | Primitive              | State                                                                   |
-| ------------------- | ------------------------------------------------------------- | ---------------------- | ----------------------------------------------------------------------- |
-| State               | What is: the entities and their current facts                 | Concept pages          | Built                                                                   |
-| Theory              | How the org thinks the world works: methods, rules, positions | Concept pages, by type | Built                                                                   |
-| Events and outcomes | What happened, and what happened next                         | Records                | Designed in [`records-tables-prd.md`](records-tables-prd.md), not built |
+| Layer               | Holds                                                         | Primitive              | State                                                            |
+| ------------------- | ------------------------------------------------------------- | ---------------------- | ---------------------------------------------------------------- |
+| State               | What is: the entities and their current facts                 | Concept pages          | Built                                                            |
+| Theory              | How the org thinks the world works: methods, rules, positions | Concept pages, by type | Built                                                            |
+| Events and outcomes | What happened, and what happened next                         | Records                | Built in part ([`records-tables-prd.md`](records-tables-prd.md)) |
 
 Records are what answer world-against-brain staleness. A page models a concept; a record is a
 dated occurrence that points at concepts through wikilinks, so backlinks and the graph cover
@@ -347,7 +347,7 @@ can contradict is a self-image: the loop only works if outcomes are written down
 | Cross-brain search          | [`brain-seams.md`](brain-seams.md)                                             | Built                  | Candidate pairs across brains                          |
 | Publishing                  | Same                                                                           | Not built              | Derivation across a disclosure boundary                |
 | Connections and attribution | [`multi-agent-surface.md`](multi-agent-surface.md)                             | Proposed               | Scoped actors                                          |
-| Records tables              | [`records-tables-prd.md`](records-tables-prd.md)                               | Draft                  | The events layer                                       |
+| Records tables              | [`records-tables-prd.md`](records-tables-prd.md)                               | Built in part          | The events layer                                       |
 
 ## 10. Where agents fit
 

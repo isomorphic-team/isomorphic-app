@@ -555,8 +555,10 @@ Follow-ups surfaced retrofitting an existing Obsidian vault to okf-view:
 
 Full PRD: [`design/records-tables-prd.md`](design/records-tables-prd.md).
 
-A brain has one content primitive, the page, which models a **concept**. There is no home
-for a **record**: a dated occurrence that points at concepts. Concepts are stable and few;
+Built: the tables, their index, approval item by item and record queries. Still to do: saved
+aggregation in `okf-view`, and attested counts.
+
+A page models a **concept**. A **record** is a dated occurrence that points at concepts. Concepts are stable and few;
 activity against them is dated and unbounded, and forcing the second into the first evicts
 concept data from the index. A page per event on a ~4,000-page brain crosses `MAX_SCAN_PAGES` (5000)
 within months, at which point the _concepts_ become unfindable.
@@ -580,7 +582,7 @@ For ad hoc questions, `search_pages` accepts a [record query](harvesting.md#ask-
 for a single table and inclusive date range. Counts, grouped results and supporting
 rows use the dedicated index. Saved aggregation in `okf-view` remains open.
 
-Four capabilities: the tables themselves; aggregation in `okf-view` (`kind: records`,
+The PRD asks for four capabilities: the tables themselves; aggregation in `okf-view` (`kind: records`,
 group-by a link column, and date-window predicates, which is the one genuinely new
 expression the engine needs); a propose-and-admit ledger so an agent can draft rows from an
 external signal and a human admits them per item with durable declines; and an optional
@@ -605,7 +607,7 @@ large brain work).
 
 [`design/self-and-executive.md`](design/self-and-executive.md). Proposed. Built so far: the
 `prediction-due` item, raised on the check date as a finding `validate` computes from
-frontmatter (`expected`, `check_at` or a dated `due`, `outcome`), a list of those due in the next week, the `undated-commitment` item for an open decision with no date, and a list of dates kept under other deadline-named keys (such as a next-step date); the records tables are not.
+frontmatter (`expected`, `check_at` or a dated `due`, `outcome`), a list of those due in the next week, the `undated-commitment` item for an open decision with no date, and a list of dates kept under other deadline-named keys (such as a next-step date).
 [`design/roles-self-and-world-model.md`](design/roles-self-and-world-model.md) gives each brain
 a role and computes an org view over facts. A computed view cannot hold goals, priorities or
 expectations, so this adds a **self**: a boundary declared over brains from any organization,
@@ -621,8 +623,8 @@ self off, every brain still reads, validates and renders, and still states expec
 asked what happened.
 
 In order, each useful alone: records with the expectation fields and an item raised on the
-check date, both core (the item is built as a computed finding; the records tables item above
-is still to do); links between brains, built as web addresses; the self
+check date, both core (the item is built as a computed finding, and records tables are built; expectations
+are still page fields); links between brains, built as web addresses; the self
 declaration and the charter; the compare pass and its item kinds; the ranking pass;
 calibration shown on theory pages.
 

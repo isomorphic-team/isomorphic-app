@@ -9,8 +9,8 @@ copyleft does not reach (your brain content, and any MCP client).
 
 **The one-line version:** for one person on one machine you need Node 24 and git, and nothing
 else (path 0). For anyone else to reach it you need a Cloudflare account (Workers, Durable
-Objects, D1, KV; the free tier is enough for a small team), a GitHub repository for the brain, and a GitHub token or
-GitHub App. There is no Docker image and no Postgres path.
+Objects, D1, KV; the free tier is enough for a small team), a GitHub token or
+GitHub App, and for path 2 a GitHub repository for the brain. There is no Docker image and no Postgres path.
 
 This guide has four paths. Pick the smallest one that does what you need.
 
@@ -43,11 +43,12 @@ Three programs from one `src/`:
 
 And one thing you own that is not code:
 
-- **A brain**, which is an ordinary git repository full of markdown, on GitHub or on your own
-  disk. Your knowledge lives there, in
+- **A brain**, which is a set of markdown files: a git repository on GitHub or on your own disk
+  (paths 0 and 2), or on path 3 also a Google Drive folder or the deployment's own storage. Your
+  knowledge lives there, in
   [Open Knowledge Format](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md),
   readable and editable without any of this software. If you stop using Isomorphic, you still
-  have a git repo full of markdown.
+  have the markdown.
 
 Cloudflare is the only supported deploy target for a SHARED instance. Workers, Durable Objects,
 D1, and KV are used directly rather than through an abstraction layer, so porting to another runtime is real
