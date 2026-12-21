@@ -1930,6 +1930,33 @@ console.log('\nconsolidation: one brain against another (12)');
 					allAgain.pairsUnchanged === all.pairsChecked + all.pairsUnchanged &&
 					!prompts.length
 			);
+			// Issue #312: an edit in one of the other brains reaches an incremental pass against all.
+			await third.store.write(third.locator, {
+				message: 'Edit the third brain',
+				writes: [
+					{ path: 'wiki/rates/acme.md', content: `# Acme engagement\n\nTHIRD-RATES ${HIGH}\n` }
+				]
+			});
+			prompts.length = 0;
+			const afterEdit = await advanceConsolidation(
+				{ ...base, against: everyone, newRunId: () => 'all3' },
+				NOW
+			);
+			check(
+				'against all, an edit in another brain sends its pairs back to the model, and only those',
+				afterEdit.pairsChecked > 0 &&
+					prompts.length === afterEdit.pairsChecked &&
+					prompts.every((p) => p.includes('THIRD-RATES')),
+				JSON.stringify({ afterEdit, prompts: prompts.map(marks) })
+			);
+			// Put the page back and let the pass remember it, for the scheduled checks below.
+			await third.store.write(third.locator, {
+				message: 'Restore the third brain',
+				writes: [
+					{ path: 'wiki/rates/acme.md', content: `# Acme engagement\n\nTHIRD-RATES ${LOW}\n` }
+				]
+			});
+			await advanceConsolidation({ ...base, against: everyone, newRunId: () => 'all4' }, NOW);
 
 			// The scheduled organization pass over the same three brains, and two it cannot
 			// use: one whose storage does not open, one that does not take part.

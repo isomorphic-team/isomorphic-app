@@ -200,9 +200,10 @@ are in the list, with keys.
   hosts approve per tool and `validate` is a free read they run unasked, while a pass takes
   minutes and, for `contradictions`, model credits. What may run and `validate`'s line about
   the contradictions pass (admins only, where it can run) are `src/lib/review-checks.ts`: the
-  line covers the brain's own pass and, when there is one, its pass against the
-  organization's other brains (`readContradictionPassAcross`), which the organization's
-  checks also advance.
+  line covers the brain's own pass and, when there is one, the latest pass between it and
+  other brains (`readContradictionPassAcross`): its own against all or one brain, or another
+  brain's against it. The organization's checks advance the pass against all. Each finished
+  pass counts the pairs it left unchanged as covered.
   `against` on `review_brain` compares the brain with another in the same organization
   (`againstRefusal`); the caller needs admin on the first and any access to the second.
   `against: "all"` compares it with every other brain of its organization the caller can open
