@@ -3,6 +3,7 @@
 // Pure — no D1, no GitHub. Run: pnpm test:import
 import { activityStarter } from '../src/lib/record-catalog.ts';
 import { DEFAULT_BRAIN_CONFIG } from '../src/lib/brain-policy.ts';
+import { correctRows } from '../src/lib/record-correction.ts';
 import { appendRows, suppressions } from '../src/lib/record-admission.ts';
 import {
 	plan,
@@ -459,6 +460,24 @@ function run() {
 			second.includes('[[Ada]], [[Jay]]') &&
 			second.includes('## feed:b')
 	);
+	if (first && second) {
+		const annotated = second.replace(first, first + '\nA handwritten note.\n');
+		const edit = { key: row.key, fields: { ...valid, outcome: 'no' } };
+		check(
+			'patch one field preserving adjacent prose, multiple links and the next row byte for byte',
+			correctRows(month, annotated, [edit]) === annotated.replace('outcome: yes', 'outcome: no')
+		);
+		check(
+			'never separate notes from their row on a month move',
+			correctRows(month, annotated, [
+				{ ...edit, fields: { ...valid, occurred_at: '2026-03-01' } }
+			]) === undefined
+		);
+		check(
+			'never guess between two matching headings',
+			correctRows(month, first + '\n' + first, [edit]) === undefined
+		);
+	}
 	check('reject unclosed markdown fences', !appendRows(month, '~~~', [row]));
 	check('reject malformed suppressions', !suppressions('bad entry'));
 	const config = DEFAULT_BRAIN_CONFIG;
