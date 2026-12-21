@@ -90,7 +90,7 @@ import {
 import { orgChecksStatusText, type OrgChecksStatus } from '../lib/org-pass.ts';
 import { fail, ok } from './shared.ts';
 import { followUpFields, parseFollowUps } from '../lib/follow-ups.ts';
-import { ownershipPatch, parseOwnership } from '../lib/ownership.ts';
+import { isFolderSource, ownershipPatch, parseOwnership } from '../lib/ownership.ts';
 import { commitOpts } from '../lib/change-record.ts';
 import type { BrainsWire } from '../lib/tool-payloads.ts';
 import { toolAnnotations } from '../lib/tool-annotations.ts';
@@ -990,7 +990,7 @@ export function registerBrainTools(
 				ownership: ownershipPatch
 					.optional()
 					.describe(
-						'Declare subjects this brain owns with existing page paths, or watches by name. Use a separate call. Each supplied list replaces that list. Pass [] to clear it or {} to inspect both. Does not grant access or enable checks.'
+						'Declare subjects this brain owns with an existing page path, or a folder path ending in a slash to cover every page under it, or watches by name. When a page here disagrees with one in another brain, validate says which side owns the subject. Use a separate call. Each supplied list replaces that list. Pass [] to clear it or {} to inspect both. Does not grant access or enable checks.'
 					),
 				org_checks: z
 					.boolean()
@@ -1091,8 +1091,13 @@ export function registerBrainTools(
 						return ok('Current ownership. ' + summary, { ownership: next, changed: false });
 					if (ownership?.owns?.length) {
 						const pages = new Set((await store.listTree(locator, base)).map((e) => e.path));
-						const missing = ownership.owns.find((o) => !pages.has(o.path));
-						if (missing) return fail('No such source page in this brain: ' + missing.path);
+						const missing = ownership.owns.find((o) =>
+							isFolderSource(o.path)
+								? ![...pages].some((p) => p.startsWith(o.path))
+								: !pages.has(o.path)
+						);
+						if (missing)
+							return fail('No such source page or folder in this brain: ' + missing.path);
 					}
 					updated = { ...raw, charter };
 				}

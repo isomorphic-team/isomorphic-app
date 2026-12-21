@@ -38,6 +38,7 @@
 // The content index runs on a real SQLite database via node:sqlite in both modes,
 // shimmed to the D1 surface, so ensureFresh / loadResolvedGraph / backlinksTo run for
 // real exactly like prod.
+import type { AccessibleBrain } from '../src/lib/orgs.ts';
 import { McpServer } from '@modelcontextprotocol/server';
 import { d1Index, indexRefs, readPageShas } from '../src/lib/brain-index.ts';
 import { registerImportTools } from '../src/tools/importer.ts';
@@ -74,7 +75,7 @@ import {
 	deleteFindings,
 	type QueueFinding
 } from '../src/lib/review-queue.ts';
-import { webUrlFor } from '../src/lib/web-app.ts';
+import { webPathFor, webUrlFor } from '../src/lib/web-app.ts';
 import { answerEdit } from '../src/lib/review-edits.ts';
 import { parseReview } from '../src/lib/tool-payloads.ts';
 import { RECORD_VIEW } from '../src/lib/view-directives.ts';
@@ -220,7 +221,7 @@ registerMediaTools(server, getContext);
 // The two READ tools the app renders a page from. Registered here for the version
 // contract below: only a real store hands out real blob shas, so a stub could not
 // tell whether the sha a render reports is the one that page actually has.
-registerCoreTools(server, getContext);
+registerCoreTools(server, getContext, { webBaseUrl: 'https://brain.example' });
 // With a web base, so the result-link contract below runs against the real
 // handlers rather than only against webUrlFor.
 const WEB_BASE = 'https://brain.example';
@@ -1697,7 +1698,58 @@ try {
 		// (pinned in test-web), so here they prove each handler passes its own tool,
 		// brain and argument.
 		checkWebUrl('view_page', viewed, `${WEB_BASE}/b/${name}/${path}`);
-		check('read_page carries none: nobody clicks in the reading channel', !('webUrl' in read.sc));
+		const named = await call('read_page', { path, brain: name });
+		check(
+			'read_page carries it only when a brain is named, for a link from another brain',
+			!('webUrl' in read.sc) && named.sc.webUrl === `${WEB_BASE}/b/${name}/${path}`,
+			String(named.sc.webUrl)
+		);
+
+		// Links between brains, through validate. How the other brain is stored is never asked.
+		const far = { brain_id: 'b-e2e-far', id: 'far-1a2b3c', handle: '1a2b3c', name: 'Far' };
+		const farPage = (p: string) => `${WEB_BASE}${webPathFor(far.id, p)}`;
+		const linking = path.replace(/[^/]+$/, 'links-between-brains.md');
+		await call('write_page', {
+			path: linking,
+			title: 'Links between brains',
+			content: `[ok](${farPage('wiki/there.md')}) [gone](${farPage('wiki/gone.md')}) [private](${WEB_BASE}/b/closed-ffffff/wiki/secret.md)`
+		});
+		const linkServer = new McpServer({ name: 'e2e-links', version: '0.0.0' });
+		registerLibrarianTools(
+			linkServer,
+			async () => {
+				const ctx = await getContext();
+				return {
+					...ctx,
+					openIndex: (id: string) =>
+						id === far.brain_id
+							? ({ pageShas: async () => new Map([['wiki/there.md', 's']]) } as never)
+							: ctx.openIndex(id)
+				};
+			},
+			{ listBrains: async () => [far as never] }
+		);
+		const linked = await connect(linkServer);
+		const report = await linked.call('validate', {});
+		check(
+			'validate reports a missing page in another brain, and not one that is there',
+			report.text.includes('no page at wiki/gone.md in "Far"') && !report.text.includes('there.md'),
+			report.text.slice(0, 600)
+		);
+		check(
+			'and counts a link to a brain the caller cannot open without naming it',
+			report.text.includes('1 link(s) to other brains could not be checked') &&
+				!/secret\.md|ffffff/.test(report.text),
+			report.text.slice(0, 600)
+		);
+		const inbox = await linked.call('validate', { focus: 'inbox' });
+		check(
+			'the inbox counts the same broken links',
+			inbox.sc.broken === Number(/(\d+) broken link\(s\)/.exec(report.text)?.[1]),
+			JSON.stringify(inbox.sc.broken)
+		);
+		await linked.close();
+		await call('delete_page', { path: linking });
 		checkWebUrl('browse_brain', await call('browse_brain', {}), `${WEB_BASE}/b/${name}`);
 		checkWebUrl(
 			'view_graph',
@@ -3516,6 +3568,9 @@ try {
 			{ ownership, org_checks: true },
 			{ ownership: { owns: [{ subject: 'Terms', path: 'docs/missing.md' }] } },
 			{ ownership: { owns: [{ subject: 'Terms', path: 'docs/../system.md' }] } },
+			{ ownership: { owns: [{ subject: 'Terms', path: 'docs/missing/' }] } },
+			{ ownership: { owns: [{ subject: 'Terms', path: '.isomorphic/' }] } },
+			{ ownership: { owns: [{ subject: 'Terms', path: '/' }] } },
 			{ ownership: { owns: [...owns, { subject: 'executed agreements', path }] } },
 			{ ownership: { watches: ['Executed agreements'] } },
 			{ ownership: { own: owns } }
@@ -3552,6 +3607,67 @@ try {
 				JSON.stringify(source?.sc.ownedSubjects) === '["Executed agreements"]',
 			result.text
 		);
+		const wide = await callBrain('configure_brain', {
+			ownership: { owns: [{ subject: 'Documents', path: 'docs/' }] }
+		});
+		await settledHead();
+		const child = await call('read_page', { path });
+		check(
+			'a folder can be declared, and a page under it reports the subject',
+			!wide.isError && JSON.stringify(child.sc.ownedSubjects) === '["Documents"]',
+			wide.text
+		);
+
+		// A disagreement already in the queue names the owner in both surfaces that list it.
+		const far = { brain_id: 'b-e2e-far', id: 'far-1a2b3c', name: 'Far' } as AccessibleBrain;
+		await call('validate', {});
+		const version = (await readPageShas(indexDb, brainId)).get(path) ?? '';
+		await upsertFindings(db as never, brainId, [
+			{
+				key: 'conflict:owned',
+				kind: 'conflict',
+				paths: [path],
+				headline: 'The notice period differs.',
+				evidence: [],
+				proposal: null,
+				scores: null,
+				pageShas: { [path]: version },
+				runId: 'r-owned',
+				clusterId: null,
+				authorUserId: null,
+				other: { brainId: far.brain_id, path: 'wiki/far.md', sha: 's' }
+			}
+		]);
+		const pairServer = new McpServer({ name: 'e2e-ownership', version: '0.0.0' });
+		const pairContext = async () => {
+			const ctx = await getContext();
+			return {
+				...ctx,
+				openIndex: (id: string) =>
+					id === far.brain_id
+						? ({ pageShas: async () => new Map([['wiki/far.md', 's']]) } as never)
+						: ctx.openIndex(id)
+			};
+		};
+		const deps = {
+			listBrains: async () => [far],
+			readOwnership: async () => ({ owns: [], watches: [] })
+		};
+		registerLibrarianTools(pairServer, pairContext, deps);
+		registerBrainApp(pairServer, pairContext, { webBaseUrl: WEB_BASE, deps });
+		const pair = await connect(pairServer);
+		const listed = await pair.call('validate', {});
+		const screen = await pair.call('view_review', {});
+		const verdict = 'the page to fix is wiki/far.md in';
+		check(
+			'validate and Review both say the owner’s version stands and which page to fix',
+			listed.text.includes('This brain declares it owns "Documents"') &&
+				listed.text.includes(verdict) &&
+				JSON.stringify(screen.sc.open).includes(verdict),
+			listed.text
+		);
+		await pair.close();
+		await deleteFindings(db as never, brainId, ['conflict:owned']);
 	}
 
 	// ---- --github: writes on a protected branch join one pull request ----------

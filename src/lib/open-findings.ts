@@ -384,7 +384,8 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 			rows,
 			input.reviewVersions ?? (await index.pageShas()),
 			{ role: input.role, userId: input.actorUserId },
-			await input.reachable(otherBrainIds(rows))
+			await input.reachable(otherBrainIds(rows)),
+			config.ownership
 		);
 	}
 

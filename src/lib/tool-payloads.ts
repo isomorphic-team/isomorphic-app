@@ -232,6 +232,8 @@ export interface ListPagesWire extends InBrain {
 
 export type PageReference = { brain: string; path: string; exact: true };
 export interface ReadPageWire {
+	/** read_page: only when the call named a brain, for a link from another one. */
+	webUrl?: string;
 	claimJudgments?: { at: string; why: string; references: string[] }[];
 	testingPages?: string[];
 	claimObservations?: {
@@ -263,7 +265,6 @@ export interface ReadPageWire {
 
 export interface PageViewWire extends InBrain, ReadPageWire {
 	view: 'page';
-	webUrl?: string;
 }
 
 export interface EditViewWire extends InBrain, ReadPageWire {
@@ -468,7 +469,7 @@ export interface SearchWire {
 	terms: string[];
 	pagesMatched: number;
 	probe: unknown;
-	scope: 'all' | 'brain';
+	scope: 'all' | 'org' | 'brain';
 }
 
 export interface ReadMediaWire {

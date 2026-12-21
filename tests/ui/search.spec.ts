@@ -92,3 +92,40 @@ test('opening a foreign hit switches brain before it loads the page', async ({ p
 	// prevent; this is the same invariant reached from the search side.
 	await expect(app.getByRole('button', { name: 'Northwind' }).first()).toBeVisible();
 });
+
+// Links between brains. The anchor is added to the rendered page because the fixture pages
+// are shared with the visual baselines; the click runs through the app's own handler.
+async function clickLink(app: App, href: string) {
+	await app.locator('.prose').evaluate((el, to) => {
+		const a = document.createElement('a');
+		a.href = to;
+		a.textContent = 'Across';
+		el.prepend(a);
+	}, href);
+	await app.getByRole('link', { name: 'Across' }).click();
+}
+
+test('a web address of a page in another of your brains opens here', async ({ page }) => {
+	const app = await openApp(page, '');
+	await expectView(app, 'page');
+	// A stale name and another host: the handle is what identifies the brain.
+	await clickLink(app, 'https://old.example/b/former-name-3d4e5f/wiki/index.md');
+	await expect(app.getByRole('button', { name: 'Northwind' }).first()).toBeVisible();
+	await expectView(app, 'page');
+	expect(
+		await page.evaluate(() => (window as unknown as { __openedLinks: string[] }).__openedLinks)
+	).toEqual([]);
+});
+
+test('an address in a brain you do not have goes to the browser', async ({ page }) => {
+	const app = await openApp(page, '');
+	await expectView(app, 'page');
+	const href = 'https://brain.example/b/closed-ffffff/wiki/index.md';
+	await clickLink(app, href);
+	await expect
+		.poll(() =>
+			page.evaluate(() => (window as unknown as { __openedLinks: string[] }).__openedLinks)
+		)
+		.toEqual([href]);
+	await expectView(app, 'page');
+});

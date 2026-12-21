@@ -112,7 +112,7 @@ import {
 	webBaseUrl
 } from './lib/web-app.ts';
 import { WEB_APP_HEADERS, signInRedirect, webShell } from './lib/web-shell.ts';
-import { registerLibrarianTools } from './tools/librarian.ts';
+import { registerLibrarianTools, type LibrarianDeps } from './tools/librarian.ts';
 import { registerImportTools } from './tools/importer.ts';
 import { registerBrainApp } from './tools/apps.ts';
 import { pastDueLine } from './lib/open-findings.ts';
@@ -1253,7 +1253,9 @@ class McpSession {
 		// ---------- list_pages + read_page ----------
 		// Defined in src/tools/core.ts so the local Node runtime registers the same
 		// two tools from the same source rather than a second copy.
-		registerCoreTools(server, (opts) => this.tenantContext(opts));
+		registerCoreTools(server, (opts) => this.tenantContext(opts), {
+			webBaseUrl: this.webBase()
+		});
 		registerMediaTools(server, (opts) => this.tenantContext(opts), {
 			assetLinks: () => assetLinkIssuer(this.env)
 		});
@@ -1267,16 +1269,19 @@ class McpSession {
 		// commit) and all responses speak in wiki terms, never git terms. See
 		// src/tools/librarian.ts.
 		// `listBrains` is what lets search_pages fan out over every brain the caller can
-		// reach (scope: "all"). It is the SAME dep the brain tools take below, deliberately:
+		// reach (scope: "org" or "all"). It is the SAME dep the brain tools take below, deliberately:
 		// the accessible set is one question with one answer, and a second way of computing
 		// it would eventually disagree with the switcher about which brains exist.
 		const orgChecks = orgPassDeps(this.env);
-		registerLibrarianTools(server, (opts) => this.tenantContext(opts), {
+		const findingDeps: LibrarianDeps = {
 			listBrains: () => this.listAccessibleBrainsForCaller(),
 			readOwnership: async (target) => {
 				const { store } = await openStorage(this.env, target);
 				return loadOwnership(store, { owner: target.repo_owner, repo: target.repo_name });
-			},
+			}
+		};
+		registerLibrarianTools(server, (opts) => this.tenantContext(opts), {
+			...findingDeps,
 			orgChecksNow: orgChecks && ((orgId) => runOrgChecksNow(orgChecks, orgId))
 		});
 
@@ -1300,7 +1305,7 @@ class McpSession {
 		// calls as a side effect of looking at something.
 		registerBrainApp(server, (opts) => this.tenantContext(opts), {
 			webBaseUrl: this.webBase(),
-			deps: { listBrains: () => this.listAccessibleBrainsForCaller() }
+			deps: findingDeps
 		});
 
 		// Whether anyone besides the operator can sign in. Every deployment runs the

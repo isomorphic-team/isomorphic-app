@@ -11,6 +11,7 @@
 // revert every good deploy while a mis-scoped `catch` would pass every bad one.
 //
 //   tsx scripts/smoke.ts https://example.workers.dev
+//   tsx scripts/smoke.ts --settle <version preview url>   # wait longer for a new version
 
 import { pathToFileURL } from 'node:url';
 
@@ -164,39 +165,73 @@ export async function smokeOrigin(baseUrl: string, fetchImpl: FetchLike = fetch)
 	return checks;
 }
 
+export type WaitOptions = {
+	/** The most requests to make. Defaults to 10, or to no limit when `timeoutMs` is set. */
+	attempts?: number;
+	/** Start no request later than this long after the first. */
+	timeoutMs?: number;
+	/** How many 200s in a row count as answering. Any other answer starts the count again. */
+	consecutive?: number;
+	delayMs?: number;
+	fetchImpl?: FetchLike;
+	sleep?: (ms: number) => Promise<void>;
+	now?: () => number;
+};
+
+/**
+ * The wait for a version that has been uploaded and serves no traffic (`--settle`).
+ *
+ * Cloudflare can serve a new version only intermittently at first: observed at about one
+ * good answer in twelve, for up to 17 minutes after the upload. One 200 says nothing about
+ * such an origin, and the ten here cost a healthy version about 30 seconds.
+ *
+ * The 20 minutes covers that and leaves 10 of deploy.yml's 30 for the rest of the job. A job
+ * that times out is cancelled, which skips its rollback steps. The new objects Worker is live
+ * for the whole wait; the live MCP Worker version can call it, since its RPC methods only grow.
+ */
+export const SETTLE = { consecutive: 10, timeoutMs: 20 * 60_000 } satisfies WaitOptions;
+
 /**
  * Poll /health until the origin answers. A version that has just been uploaded or
  * promoted is not always serving by the time the CLI returns, and a smoke check that
  * races the rollout would roll back a deploy that was about to be fine.
  */
-export async function waitForOrigin(
-	baseUrl: string,
-	opts: {
-		attempts?: number;
-		delayMs?: number;
-		fetchImpl?: FetchLike;
-		sleep?: (ms: number) => Promise<void>;
-	} = {}
-): Promise<boolean> {
+export async function waitForOrigin(baseUrl: string, opts: WaitOptions = {}): Promise<boolean> {
 	const {
-		attempts = 10,
+		timeoutMs = Infinity,
+		attempts = opts.timeoutMs === undefined ? 10 : Infinity,
+		consecutive = 1,
 		delayMs = 3_000,
 		fetchImpl = fetch,
-		sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+		sleep = (ms: number) => new Promise((r) => setTimeout(r, ms)),
+		now = Date.now
 	} = opts;
 	const origin = new URL(baseUrl).origin;
+	const deadline = now() + timeoutMs;
+	let streak = 0;
 	for (let i = 0; i < attempts; i++) {
 		try {
 			const res = await fetchImpl(`${origin}/health`, {
 				signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
 			});
-			if (res.status === 200) return true;
+			streak = res.status === 200 ? streak + 1 : 0;
 		} catch {
 			// Not up yet. DNS and cold starts both land here.
+			streak = 0;
 		}
+		if (streak >= consecutive) return true;
+		if (now() + delayMs > deadline) return false;
 		if (i < attempts - 1) await sleep(delayMs);
 	}
 	return false;
+}
+
+/** The CLI's arguments, or null when they are not ones it takes. */
+export function parseArgs(args: string[]): { baseUrl: string; wait: WaitOptions } | null {
+	const settle = args[0] === '--settle';
+	const [baseUrl, ...rest] = settle ? args.slice(1) : args;
+	if (!baseUrl || baseUrl.startsWith('-') || rest.length > 0) return null;
+	return { baseUrl, wait: settle ? SETTLE : {} };
 }
 
 export function allPassed(checks: Check[]): boolean {
@@ -211,15 +246,21 @@ export function formatChecks(checks: Check[]): string {
 
 // CLI. Guarded so `pnpm test:smoke` can import the functions above without running it.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-	const baseUrl = process.argv[2];
-	if (!baseUrl) {
-		console.error('usage: tsx scripts/smoke.ts <base-url>');
+	const parsed = parseArgs(process.argv.slice(2));
+	if (!parsed) {
+		console.error('usage: tsx scripts/smoke.ts [--settle] <base-url>');
 		process.exit(2);
 	}
+	const { baseUrl, wait } = parsed;
 	console.log(`\nsmoke checking ${new URL(baseUrl).origin}`);
-	const up = await waitForOrigin(baseUrl);
-	if (!up) {
-		console.log('  ✗ origin never answered /health');
+	const started = Date.now();
+	const up = await waitForOrigin(baseUrl, wait);
+	const waited = `${Math.round((Date.now() - started) / 1000)}s`;
+	if (up) console.log(`  /health answered after ${waited}`);
+	else {
+		console.log(
+			`  ✗ /health did not return ${wait.consecutive ?? 1} consecutive 200s within ${waited}`
+		);
 		console.log('\nSmoke check FAILED.\n');
 		process.exit(1);
 	}

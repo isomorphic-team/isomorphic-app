@@ -19,7 +19,7 @@ Splitting them is what makes an automated rollback possible, so the job does thi
 | 2    | `deployments status --json`, both      | warns; a later failure goes red without rollback       |
 | 3    | `deploy -c wrangler.objects.jsonc`     | the MCP Worker is untouched; run goes red              |
 | 4    | `versions upload`                      | objects Worker rolled back; run goes red               |
-| 5    | `smoke.ts <preview url>`               | **stops before promoting**; objects Worker rolled back |
+| 5    | `smoke.ts --settle <preview url>`      | **stops before promoting**; objects Worker rolled back |
 | 6    | `versions deploy <id>@100%`            | objects Worker rolled back; run goes red               |
 | 7    | `smoke.ts <production url>`            | triggers step 8                                        |
 | 8    | `rollback <recorded id>`, both Workers | re-checked, and the run goes red either way            |
@@ -51,7 +51,22 @@ version still live, and the one a rollback returns to, call it.
 Step 5 is the one worth having. A version that cannot boot is caught while it is serving
 nobody, and no rollback is needed because no rollout happened.
 
-It runs only when Cloudflare issues a preview URL for the version, reported on the upload as
+`--settle` makes it wait for the version to answer steadily: 10 consecutive 200s from
+`/health` before the checks run, once each. Cloudflare can serve a newly uploaded version only
+intermittently at first. On 2026-12-21 two versions of a healthy commit answered about one
+request in twelve, the rest being 500 "Worker threw exception", and settled together 12 and 17
+minutes after their uploads. A healthy version costs this step about 30 seconds.
+
+The wait ends after 20 minutes, and the version is then not promoted. So a version that
+cannot boot takes 20 minutes to fail, with production untouched on the old MCP Worker version,
+later merges queued behind it, and the new objects Worker already live. That pairing is the
+supported one described under step 3. The job's own limit is 30 minutes, and the 10 left over
+matter: a job that times out is cancelled, and its rollback steps do not run.
+
+Step 7 does not take `--settle`. It gives up on `/health` after about 30 seconds, because there
+the wait is time a bad version spends serving traffic.
+
+Step 5 runs only when Cloudflare issues a preview URL for the version, reported on the upload as
 `metadata.has_preview`. **This Worker gets them.** Preview URLs are not issued for Workers
 that implement a Durable Object, and this repo still carries the append-only `migrations`
 array naming the deleted `IsomorphicMindMcp` class, which raised the question of whether

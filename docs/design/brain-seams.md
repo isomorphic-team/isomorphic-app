@@ -352,7 +352,8 @@ that make this safe today and are worth not breaking:
 
 ### Exact page references over MCP
 
-Use `search_pages` with `scope: "all"` to discover pages across accessible brains.
+Use `search_pages` with `scope: "all"` to discover pages across accessible brains, or
+`scope: "org"` to stay within one organization.
 Only the selected brain refreshes during search. Other hits may lag. The text
 names the brain and gives its slug in brackets. The structured reply includes
 one `references` entry per distinct brain and path in the displayed hits.
@@ -415,6 +416,18 @@ or to any OKF consumer, which is a larger divergence than `[[wikilinks]]` alread
 broken cross-brain link is indistinguishable from a permission denial. Rendering one tells a
 reader that a page exists which they are not allowed to see, and `validate` would report the same
 page broken for one reader and fine for another.
+
+A page links to one in another brain by its **web address** instead
+(`https://<host>/b/<name>-<handle>/<path>.md`, `src/lib/brain-links.ts`): an ordinary markdown link
+that any reader can follow, with access checked when it is opened.
+
+- **The handle identifies the brain.** The name, the host and where the brain is stored (GitHub,
+  Drive or the platform's own store) can all change without breaking the link in the viewer.
+- **`validate` reports a missing page only in a brain the caller can open.** Every other link is
+  counted as unchecked, in the same words whether the brain is private or absent.
+- **Not covered:** `move_page` does not repoint links held by other brains, a page does not list
+  them as backlinks, and links inside record files are not checked. A deployment with no web app
+  has no addresses to link to.
 
 ## 12. What we reuse, what is new, and what this is not
 

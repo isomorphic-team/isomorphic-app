@@ -272,6 +272,30 @@ function result(paths: string[], budgetHit = false): SearchResult {
 			got.get('brain-handbook')?.shas.get('a.md') === 'sha-brain-handbook',
 		JSON.stringify([...got])
 	);
+	const declared = { owns: [{ subject: 'Terms', path: 'a.md' }], watches: [] };
+	const asked: string[] = [];
+	const owned = await reachableBrains(
+		['brain-legal', 'brain-handbook'],
+		{
+			...deps,
+			readOwnership: async (b) => {
+				asked.push(b.id);
+				if (b.id === 'legal') throw new Error('down');
+				return declared;
+			}
+		},
+		openIndex
+	);
+	const legal = owned.get('brain-legal');
+	check(
+		'each brain comes with its ownership, and one that cannot be read keeps its findings',
+		owned.get('brain-handbook')?.ownership === declared &&
+			!!legal?.ownership &&
+			'problem' in legal.ownership &&
+			asked.length === 2,
+		JSON.stringify([...owned])
+	);
+	opened.splice(1);
 	check(
 		'only those brains have their index read',
 		JSON.stringify(opened) === JSON.stringify(['brain-handbook'])
@@ -310,7 +334,14 @@ function ctxFor(id: string, label: string): BrainContext {
 }
 function brain(id: string, name: string): AccessibleBrain {
 	const [repo_owner, repo_name] = id.split('/');
-	return { id, brain_id: keyOf(id), repo_owner, repo_name, name } as AccessibleBrain;
+	return {
+		id,
+		brain_id: keyOf(id),
+		org_id: repo_owner,
+		repo_owner,
+		repo_name,
+		name
+	} as AccessibleBrain;
 }
 
 {
@@ -319,10 +350,14 @@ function brain(id: string, name: string): AccessibleBrain {
 	let allowed = [first, second];
 	const path = 'wiki/plan.md';
 	const reads: string[] = [];
+	const searched: string[] = [];
 	const openIndex = (brainId: string) => ({
 		brainId,
 		ensureFresh: async () => ({ truncated: false }),
-		search: async () => result([path]),
+		search: async () => {
+			searched.push(brainId);
+			return result([path]);
+		},
 		hasObservation: async () => false,
 		currentTestPaths: async () => []
 	});
@@ -330,12 +365,15 @@ function brain(id: string, name: string): AccessibleBrain {
 		const selected = chooseBrain(allowed, { brain: opts?.brain, exact: opts?.exact });
 		return {
 			brainId: selected.brain_id,
+			orgId: selected.org_id,
 			activeBrain: { id: selected.id, label: 'Same' },
 			config: {
 				ownership: {
 					owns: [
 						{ subject: 'Delivery plan', path },
-						{ subject: 'Other', path: 'wiki/other.md' }
+						{ subject: 'Other', path: 'wiki/other.md' },
+						{ subject: 'Plans', path: 'wiki/' },
+						{ subject: 'Elsewhere', path: 'wiki/plan/' }
 					],
 					watches: []
 				}
@@ -362,6 +400,48 @@ function brain(id: string, name: string): AccessibleBrain {
 		refs?.length === 2 && ref?.path === path && ref.exact && found.text.includes(second.id),
 		found.text
 	);
+	// A third brain, in another organization, reachable by the same person.
+	allowed = [first, second, { ...second, id: 'other-333333', brain_id: 'b3', org_id: 'other-org' }];
+	searched.length = 0;
+	const inOrg = await call('search_pages', { query: 'plan', scope: 'org' });
+	const orgRefs = inOrg.sc.references as { brain: string }[] | undefined;
+	check(
+		'scope "org" searches the brains of this organization and no other index',
+		inOrg.sc.scope === 'org' &&
+			searched.sort().join() === [first.brain_id, second.brain_id].sort().join() &&
+			orgRefs?.map((r) => r.brain).join() === [first.id, second.id].join() &&
+			inOrg.text.includes('2 brains in this organization') &&
+			!inOrg.text.includes('other-333333'),
+		inOrg.text
+	);
+	const everywhere = await call('search_pages', { query: 'plan', scope: 'all' });
+	check(
+		'scope "all" still crosses organizations',
+		everywhere.sc.scope === 'all' && everywhere.text.includes('other-333333'),
+		everywhere.text
+	);
+	// The organization follows the brain a call names, not the one the person is in.
+	const named = await call('search_pages', {
+		query: 'plan',
+		scope: 'org',
+		brain: 'other-333333'
+	});
+	check(
+		'scope "org" with a named brain searches that brain\'s organization',
+		(named.sc.references as { brain: string }[] | undefined)?.map((r) => r.brain).join() ===
+			'other-333333' && named.text.includes('[other-333333]'),
+		named.text
+	);
+	const mixed = await call('search_pages', {
+		scope: 'org',
+		records: { table: 'records/calls.md', from: '2026-01-01', through: '2026-01-31' }
+	});
+	check(
+		'a record query refuses scope "org", as it does "all"',
+		mixed.text.includes('cross-brain scope'),
+		mixed.text
+	);
+	allowed = [first, second];
 	if (ref) {
 		const renamed = { ...second, id: 'renamed-222222' };
 		allowed = [first, renamed];
@@ -372,8 +452,8 @@ function brain(id: string, name: string): AccessibleBrain {
 			live.text
 		);
 		check(
-			'live read names only subjects declared at that exact path',
-			JSON.stringify(live.sc.ownedSubjects) === '["Delivery plan"]',
+			'live read names the subjects declared at that path or a folder above it',
+			JSON.stringify(live.sc.ownedSubjects) === '["Delivery plan","Plans"]',
 			JSON.stringify(live.sc)
 		);
 		allowed = [{ ...first, repo_name: second.id }];
@@ -393,7 +473,7 @@ function brain(id: string, name: string): AccessibleBrain {
 	const owner = { ...brain('org/terms', 'Contracts'), org_id: 'one', id: 'contracts-222222' };
 	const rival = { ...brain('org/third', 'Third'), org_id: 'one', id: 'third-333333' };
 	const foreign = { ...brain('other/hidden', 'Hidden'), org_id: 'two', id: 'hidden-444444' };
-	const path = 'wiki/terms.md';
+	let path = 'wiki/terms.md';
 	const subject = 'Executed agreements';
 	let visible = [local, owner, foreign];
 	let broken = false;
@@ -447,6 +527,16 @@ function brain(id: string, name: string): AccessibleBrain {
 			!dispute.text.includes('Billing'),
 		dispute.text
 	);
+	path = 'wiki/agreements/';
+	visible = [local, owner];
+	const folder = await lookup({ subject });
+	check(
+		'a folder owner comes back as list_pages arguments, never as an unreadable page',
+		JSON.stringify((folder.sc.subjects as { owners: unknown[] }[])?.[0]?.owners) ===
+			JSON.stringify([{ brain: owner.id, prefix: path }]) && folder.text.includes('list_pages'),
+		folder.text
+	);
+	path = 'wiki/terms.md';
 	visible = [local, foreign];
 	const revoked = await lookup({ subject });
 	check(
@@ -549,6 +639,30 @@ function brain(id: string, name: string): AccessibleBrain {
 				x.key === 'brain-northwind-wiki' && x.handle === 'northwind/wiki' && x.label === 'Northwind'
 		),
 		JSON.stringify(t)
+	);
+}
+
+{
+	const deps = {
+		listBrains: async () => [
+			brain('northwind/wiki', 'Northwind'),
+			brain('acme/sales', 'Sales'),
+			brain('acme/wiki', 'Acme')
+		]
+	};
+	const handles = async (orgId: string | undefined) =>
+		(await searchTargets({ ...ctxFor('acme/wiki', 'Acme'), orgId }, deps, 'org'))
+			.map((x) => x.handle)
+			.join();
+	check(
+		"limited to the organization, another organization's brain is left out",
+		(await handles('acme')) === 'acme/wiki,acme/sales',
+		await handles('acme')
+	);
+	check(
+		'with no organization known, the search stays in the brain you are in',
+		(await handles(undefined)) === 'acme/wiki',
+		await handles(undefined)
 	);
 }
 

@@ -5,6 +5,7 @@
 // on disk.
 
 import type { McpServer } from '@modelcontextprotocol/server';
+import { ownedSubjects } from '../lib/ownership.ts';
 import { priorJudgments } from '../lib/reconsider.ts';
 import { readDismissals } from '../lib/open-findings.ts';
 import { tryObservations } from '../lib/claim-observations.ts';
@@ -17,11 +18,13 @@ import { detectNeedsConfig } from '../lib/brain-index.ts';
 import { listNonPagePaths, pathPolicyOf, isContentPath } from '../lib/brain-config.ts';
 import { tryClaimTests, tryRenderViews } from '../lib/views.ts';
 import type { ListPagesWire, ReadPageWire } from '../lib/tool-payloads.ts';
+import { webUrlFor } from '../lib/web-app.ts';
 import { toolAnnotations } from '../lib/tool-annotations.ts';
 
 export function registerCoreTools(
 	server: McpServer,
-	getContext: (opts?: TenantOpts) => Promise<BrainContext>
+	getContext: (opts?: TenantOpts) => Promise<BrainContext>,
+	opts: { webBaseUrl?: string } = {}
 ) {
 	// ---------- list_pages ----------
 	server.registerTool(
@@ -153,7 +156,7 @@ export function registerCoreTools(
 					.boolean()
 					.optional()
 					.describe(
-						'Use true with the brain and path from a page reference. Rechecks access and refuses fuzzy matches. Keep the returned reference for later reads in this deployment. ownedSubjects lists the subjects this brain declares at this path. Other brains may also claim them.'
+						'Use true with the brain and path from a page reference. Rechecks access and refuses fuzzy matches. Keep the returned reference for later reads in this deployment. ownedSubjects lists the subjects this brain declares at this path or a folder above it. Other brains may also claim them. To cite this page from another brain, link to the returned webUrl in ordinary markdown instead of restating the fact.'
 					),
 				evidence: z
 					.boolean()
@@ -179,11 +182,7 @@ export function registerCoreTools(
 				};
 			}
 			const text = file.content;
-			const role = config.ownership;
-			const ownedSubjects =
-				role && 'owns' in role
-					? role.owns.filter((item) => item.path === path).map((item) => item.subject)
-					: [];
+			const owned = ownedSubjects(config.ownership, path);
 			// Derived views: agents get the okf-view fence PLUS a freshly computed
 			// rendering beneath it — the current data without losing sight of the
 			// directive (so they don't hand-edit derived content). Falls back to
@@ -200,12 +199,16 @@ export function registerCoreTools(
 					? priorJudgments(await readDismissals(store, locator), path)
 					: [];
 			const related = await tryClaimTests(text, path, { index, store, locator, config }, evidence);
+			// The address a page in another brain links to. Only for a named brain: inside one
+			// brain a relative link is right.
+			const webUrl = brain && webUrlFor(opts.webBaseUrl, 'view_page', activeBrain.id, path);
 			const page = {
 				path,
 				markdown,
 				sha: file.version,
+				...(webUrl ? { webUrl } : {}),
 				reference: { brain: activeBrain.id, path, exact: true },
-				...(ownedSubjects.length ? { ownedSubjects } : {}),
+				...(owned.length ? { ownedSubjects: owned } : {}),
 				...(claimObservations ? { claimObservations } : {}),
 				...(claimJudgments.length ? { claimJudgments } : {}),
 				...related

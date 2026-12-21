@@ -86,7 +86,8 @@ explicit `why` it is not. **Every new widget tool needs a decision here.**
   editor. Every widget result (`view_page`, `browse_brain`, `view_graph`, `view_activity`,
   `view_review`)
   carries `webUrl` in BOTH `structuredContent` and the text: hosts that get
-  `structuredContent` drop the text. `test:e2e-librarian` pins both. `read_page` carries none.
+  `structuredContent` drop the text. `test:e2e-librarian` pins both. `read_page` carries one only when the call names
+  a brain, for a link from another brain (`brain-links.ts`).
 - **`script-src` still carries `'unsafe-inline'`** because the bundle is one self-contained
   HTML file. Hashes belong in `pnpm gen:app`, never a blind replace over minified JS.
   Markdown-borne XSS is closed at the source by `src/lib/render.ts`.

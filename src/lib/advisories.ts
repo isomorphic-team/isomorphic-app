@@ -329,7 +329,7 @@ export function brokenLinkReport(
 			.map((b) =>
 				b.outside
 					? `- ${b.source}: "${b.rawTarget}" — climbs outside this brain, where no link can reach.`
-					: `- ${b.source}: "${b.rawTarget}" — no page at ${b.target}.`
+					: `- ${b.source}: "${b.rawTarget}" — no page at ${b.target}${b.brain ? ` in "${b.brain}"` : ''}.`
 			);
 		const more = md.length > MAX_REPORT_LINES ? `\n…and ${md.length - MAX_REPORT_LINES} more.` : '';
 		sections.push(
