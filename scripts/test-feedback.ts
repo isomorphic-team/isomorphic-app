@@ -1,4 +1,5 @@
-// Golden test for the feedback composition layer. Pure: no network, no D1.
+// Golden test for the feedback composition layer, plus the submit_feedback handler over
+// an in-memory D1 and a stubbed GitHub. No network.
 //
 //   pnpm test:feedback
 //
@@ -24,6 +25,8 @@ import {
 	MAX_TITLE
 } from '../src/lib/feedback.ts';
 
+import { localD1 } from '../src/local/d1-sqlite.ts';
+import { registerFeedbackTools } from '../src/tools/feedback.ts';
 import { checker } from './check.ts';
 
 const { check, done } = checker('feedback checks');
@@ -185,6 +188,44 @@ console.log('\npreview: the confirm gate tells the user what it will do');
 		'warns when text was altered',
 		/Note: Something matching a credential/.test(redactedPreview)
 	);
+}
+
+console.log('\nsubmit_feedback: one person can file any number of reports');
+{
+	type Handler = (args: Record<string, unknown>) => Promise<{ isError?: boolean }>;
+	let submit: Handler | undefined;
+	const server = {
+		registerTool: (_name: string, _config: unknown, handler: Handler) => {
+			submit = handler;
+		}
+	} as unknown as Parameters<typeof registerFeedbackTools>[0];
+	const { db, sqlite } = localD1();
+	registerFeedbackTools(server, () => ({ userId: 'user-1' }), {
+		PLATFORM_DB: db,
+		FEEDBACK_REPO: 'example-org/example-app',
+		FEEDBACK_TOKEN: 'test-token'
+	});
+
+	let posted = 0;
+	const realFetch = globalThis.fetch;
+	globalThis.fetch = async () => {
+		posted++;
+		return Response.json({ number: posted, html_url: `https://example.com/issues/${posted}` });
+	};
+	let failed = 0;
+	try {
+		for (let i = 0; i < 25; i++) {
+			const res = await submit!({ kind: 'bug', summary: `report ${i}`, confirm: true });
+			if (res.isError) failed++;
+		}
+	} finally {
+		globalThis.fetch = realFetch;
+	}
+	const stored = sqlite
+		.prepare('SELECT COUNT(*) AS n FROM feedback_reports WHERE reporter_key = ?')
+		.get('user-1') as { n: number };
+	check('25 reports in a row are all filed', posted === 25 && failed === 0, `${posted} posted`);
+	check('each has its private row', stored.n === 25, `${stored.n} rows`);
 }
 
 done();
