@@ -59,7 +59,13 @@ Licensed under `ee/LICENSE`, not the AGPL. Placement rule and history:
   passed into the brains to compare. Every brain's pages go in one list (`comparablePages`,
   `pageTexts`), another brain's as an `otherPage` carrying its brain and its path there, and `planStep` pairs a page of the first
   brain only with pages of the others that hold every word of its title, and the reverse.
-  Two other brains are never paired. Run state is per scope (kind
+  Two other brains are never paired. A page is also paired with one it names by path or web
+  address, whatever their titles, when both have a lifecycle field (`stage`, `state` or
+  `status`, less the OKF page statuses) and share no value
+  (`linkedStatusPairs`, `ee/review/linked-status.ts`). Such a pair skips the Jev screen, its
+  prompt adds both statuses and `LINKED_STATUS_RULE`, and its fingerprint has its own version,
+  so changing the rule rechecks no other pair. The model, not a word list,
+  decides whether the statuses conflict: each brain has its own stage words. Run state is per scope (kind
   `consolidation:<brain id>` or `consolidation:all`). Pair memory is per pair, shared by
   every scope and both brains (`acrossMemory`, kind `ACROSS_KIND`, held under the brain
   whose id sorts first with the second in `other_brain_id`, read from either side by

@@ -5,7 +5,7 @@
 // the source is never written to and need not be a git repo itself. The content index
 // runs on node:sqlite via the same shim the e2e batteries use, so ensureFresh /
 // loadResolvedGraph / searchIndexFts behave exactly as they do in production.
-import { cp, mkdtemp, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, relative } from 'node:path';
 import { ensureGitRepo, fsBrainStore } from '../src/local/brain-store-fs.ts';
@@ -25,6 +25,11 @@ export interface LocalBrain {
 	cleanup: () => Promise<void>;
 }
 
+// A folder's own .isomorphic.json, or null when it has none.
+export async function ownConfig(source: string): Promise<string | null> {
+	return readFile(join(source, '.isomorphic.json'), 'utf8').catch(() => null);
+}
+
 async function markdownUnder(dir: string): Promise<string[]> {
 	const out: string[] = [];
 	for (const entry of await readdir(dir, { withFileTypes: true, recursive: true })) {
@@ -34,6 +39,9 @@ async function markdownUnder(dir: string): Promise<string[]> {
 	return out.sort();
 }
 
+// `rootName` is the folder the pages go under, the source's own name by default. '' keeps
+// them at their own paths, under the source's own .isomorphic.json when it has one, as a
+// deployment sees them: pages of two brains that name each other by path then resolve.
 export async function openFolderAsBrain(source: string, rootName?: string): Promise<LocalBrain> {
 	const root = rootName ?? basename(source);
 	const dir = await mkdtemp(join(tmpdir(), 'brain-'));
@@ -48,9 +56,10 @@ export async function openFolderAsBrain(source: string, rootName?: string): Prom
 		}
 		// The content root is declared rather than defaulted to wiki/, so reported
 		// paths match the brain's own layout.
+		const own = root === '' ? await ownConfig(source) : null;
 		await writeFile(
 			join(dir, '.isomorphic.json'),
-			JSON.stringify({ paths: { [`${root}/`]: 'content' } }, null, 2)
+			own ?? JSON.stringify({ paths: { [root ? `${root}/` : '.']: 'content' } }, null, 2)
 		);
 		await ensureGitRepo(dir, { name: 'Report', email: 'report@localhost' });
 

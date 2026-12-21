@@ -54,6 +54,7 @@ import {
 	TRIAGE_SYSTEM,
 	advanceConsolidation,
 	blockShape,
+	comparablePages,
 	consolidationStepText,
 	isDeprecated,
 	isOtherPage,
@@ -84,6 +85,13 @@ import {
 	readFindings,
 	upsertFindings
 } from '../src/lib/review-queue.ts';
+import {
+	LINKED_STATUS_RULE,
+	lifecycleOf,
+	linkedStatusPairs,
+	pairId,
+	pathMentions
+} from '../ee/review/linked-status.ts';
 import { AGAINST_ALL, type ComparedBrain } from '../src/lib/review-checks.ts';
 import { ORG_PASS_EVERY_MS, ORG_PASS_NOW_STANDS_MS } from '../src/lib/org-pass.ts';
 import { orgPassNowText, runOrgChecksNow, runOrgPass } from '../ee/review/org-pass.ts';
@@ -2144,6 +2152,264 @@ console.log('\nconsolidation: one brain against another (12)');
 			'the brain checked on its own still finds its own disagreement',
 			own.status === 'done' &&
 				(await readFindings(db, home.brainId)).some((f) => !f.other && f.paths.length === 2)
+		);
+	} finally {
+		await home.cleanup();
+		await other.cleanup();
+		await rm(homeSrc, { recursive: true, force: true });
+		await rm(otherSrc, { recursive: true, force: true });
+	}
+}
+
+console.log('\na folder opened as a brain for a report');
+{
+	const src = await mkdtemp(join(tmpdir(), 'ee-mount-'));
+	await seed(src, 'wiki/a.md', '# A\n');
+	await seed(src, 'raw/b.md', '# B\n');
+	await seed(
+		src,
+		'.isomorphic.json',
+		JSON.stringify({ paths: { 'wiki/': 'content', 'raw/': 'source' } })
+	);
+	const paths = async (rootName?: string) => {
+		const b = await openFolderAsBrain(src, rootName);
+		try {
+			const listed = await comparablePages({
+				index: d1Index(b.indexDb as unknown as D1Database)(b.brainId),
+				store: b.store,
+				repo: b.locator,
+				config: b.config
+			});
+			return listed.pages.map((p) => p.path).join();
+		} finally {
+			await b.cleanup();
+		}
+	};
+	check(
+		"under '' its pages keep their paths and its own config decides",
+		(await paths('')) === 'wiki/a.md'
+	);
+	check(
+		'under a name every page goes in that folder',
+		(await paths('x')) === 'x/raw/b.md,x/wiki/a.md'
+	);
+	await rm(src, { recursive: true, force: true });
+}
+
+console.log('\nconsolidation: status drift between linked pages');
+{
+	const page = (path: string, content: string, brain?: string): PageText => {
+		const p = { path, title: path, content };
+		return brain ? otherPage(brain, p) : p;
+	};
+	const stages = (byPath: Record<string, string>) => (p: PageText) =>
+		byPath[p.path] ? [{ key: 'stage', value: byPath[p.path] }] : [];
+	const client = 'wiki/clients/acme.md';
+	const deal = 'wiki/agreements/acme-msa.md';
+	const theirs = otherPageId('legal', deal);
+	const differ = { [client]: 'negotiating', [theirs]: 'executed' };
+	const pairsFor = (
+		link: string,
+		values: Record<string, string> = differ,
+		extra: PageText[] = []
+	) =>
+		[
+			...linkedStatusPairs(
+				[page(client, link), page(deal, 'Signed 2026-01-05.', 'legal'), ...extra],
+				stages(values)
+			).keys()
+		].join();
+	const one = pairId([theirs, client]);
+	check(
+		'a page and one it names in another brain are a pair when their stages differ',
+		pairsFor(`See ${deal}.`) === one,
+		pairsFor(`See ${deal}.`)
+	);
+	check(
+		'by a web address, a link that climbs out of the brain, or a link with encoded characters too',
+		pairsFor(`[MSA](https://x.example/b/legal-1a2b3c/${deal})`) === one &&
+			pairsFor(`[MSA](../../../legal/${deal}#terms)`) === one &&
+			pairsFor(`[MSA](https://x.example/b/legal-1a2b3c/${deal.replaceAll('-', '%2D')})`) === one
+	);
+	check(
+		'the pair is the same from the other side, and when the other page holds the link',
+		[
+			...linkedStatusPairs(
+				[page(client, 'x'), page(deal, `For ${client}.`, 'legal')],
+				stages(differ)
+			).keys()
+		].join() === one
+	);
+	check(
+		'no pair for the same stage, a page with none, or no link',
+		pairsFor(`See ${deal}.`, { [client]: 'Executed', [theirs]: 'executed' }) === '' &&
+			pairsFor(`See ${deal}.`, { [client]: 'negotiating' }) === '' &&
+			pairsFor(`See ${deal}.`, { [theirs]: 'executed' }) === '' &&
+			pairsFor('No link, only acme-msa.md.') === ''
+	);
+	const mentions = (text: string) => pathMentions(text).map((m) => m.segments.join('/'));
+	check(
+		'a path ends at its .md, whatever follows it',
+		mentions('See wiki/a.md. [b](wiki/b.md#x), wiki/c.mdx, wiki/d.md/e, .md').join() ===
+			'wiki/a.md,wiki/b.md',
+		mentions('See wiki/a.md. [b](wiki/b.md#x), wiki/c.mdx, wiki/d.md/e, .md').join()
+	);
+	const image = `![x](data:image/png;base64,${'aB3/+'.repeat(200_000)})`;
+	const began = performance.now();
+	const beside = mentions(`${image} ${deal}`).join();
+	const took = performance.now() - began;
+	check(
+		'an embedded image does not slow the reading of a page down',
+		beside === deal && took < 2_000,
+		`${Math.round(took)}ms`
+	);
+	const same = [page(deal, 'Our own copy.')];
+	check(
+		"a path this brain also has names this brain's page, unless it is in a web address",
+		pairsFor(`See ${deal}.`, differ, same) === '' &&
+			pairsFor(`https://x.example/b/legal-1a2b3c/${deal}`, differ, same) === one
+	);
+	check(
+		'two other brains are never paired',
+		linkedStatusPairs(
+			[page(client, `See ${deal}.`, 'sales'), page(deal, 'x', 'legal')],
+			stages({ [otherPageId('sales', client)]: 'negotiating', [theirs]: 'executed' })
+		).size === 0
+	);
+	check(
+		'lifecycle values come from stage, state and status, never the status of the page itself',
+		JSON.stringify(
+			lifecycleOf(
+				new Map([
+					['stage', ['Negotiating ']],
+					['status', ['stable', 'open']],
+					['type', ['client']]
+				])
+			)
+		) ===
+			JSON.stringify([
+				{ key: 'stage', value: 'Negotiating' },
+				{ key: 'status', value: 'open' }
+			]) && lifecycleOf(undefined).length === 0
+	);
+
+	const homeSrc = await mkdtemp(join(tmpdir(), 'ee-crm-'));
+	const otherSrc = await mkdtemp(join(tmpdir(), 'ee-legal-'));
+	await seed(
+		homeSrc,
+		'clients/acme.md',
+		'---\ntype: client\nstage: negotiating\n---\n# Acme\n\nTerms: wiki/agreements/services-2026.md\n'
+	);
+	await seed(homeSrc, 'clients/zenith.md', '---\nstage: negotiating\n---\n# Zenith\n\nNo link.\n');
+	await seed(
+		otherSrc,
+		'agreements/services-2026.md',
+		'---\ntype: agreement\nstage: executed\nsigned: 2026-01-05\n---\n# Master services agreement 2026\n\nBetween us and the client.\n'
+	);
+	// An ordinary pair, matched by title, for comparison.
+	await seed(otherSrc, 'clients/zenith.md', '# Zenith\n\nNo status.\n');
+	const home = await openFolderAsBrain(homeSrc, 'wiki');
+	const other = await openFolderAsBrain(otherSrc, 'wiki');
+	const db = home.db as unknown as D1Database;
+	try {
+		const prompts: string[] = [];
+		let screens = 0;
+		const gateway: Pick<Gateway, 'chatJson' | 'decide'> = {
+			// A screen that clears every pair, and finds every claim worth raising.
+			async decide(_state, questions): ReturnType<NonNullable<Gateway['decide']>> {
+				const [name] = Object.keys(questions);
+				if (name === 'conflict') screens++;
+				return {
+					value: { [name]: { noul: name === 'conflict' ? 0 : 0.9 } },
+					model: JEV_MODEL,
+					costUsd: 0
+				} as unknown as Awaited<ReturnType<NonNullable<Gateway['decide']>>>;
+			},
+			async chatJson<T>(_system: string, user: string) {
+				prompts.push(user);
+				const homeFirst = user.indexOf('stage: negotiating') < user.indexOf('stage: executed');
+				const [a, b] = homeFirst ? ['negotiating', 'executed'] : ['executed', 'negotiating'];
+				const claims = [
+					{
+						subject: 'Acme agreement stage',
+						fact: 'agreement stage',
+						quote_a: `stage: ${a}`,
+						quote_b: `stage: ${b}`,
+						value_a: a,
+						value_b: b,
+						explained: false,
+						stands: homeFirst ? 'b' : 'a',
+						action: 'person',
+						patch: null,
+						why: 'The agreement is signed.'
+					}
+				];
+				return { value: { claims } as T, model: HAIKU_MODEL, costUsd: 0.001 };
+			}
+		};
+		const side = (b: typeof home, handle: string) => ({
+			brainId: b.brainId,
+			handle,
+			index: d1Index(b.indexDb as unknown as D1Database)(b.brainId),
+			store: b.store,
+			repo: b.locator,
+			config: b.config
+		});
+		const run = (from: typeof home, to: typeof home, runId: string) =>
+			advanceConsolidation(
+				{
+					...side(from, 'x'),
+					db,
+					orgId: 'o1',
+					gateway,
+					against: { all: false, brains: [side(to, 'legal-1a2b3c')] },
+					newRunId: () => runId
+				},
+				NOW
+			);
+		const first = await run(home, other, 's1');
+		const rows = await readFindings(db, home.brainId);
+		check(
+			'a client still negotiating beside its executed agreement is a finding in both brains',
+			first.status === 'done' &&
+				first.pairsChecked === 2 &&
+				rows.length === 1 &&
+				rows[0].paths.join() === 'wiki/clients/acme.md' &&
+				rows[0].other?.path === 'wiki/agreements/services-2026.md' &&
+				(await readFindings(db, other.brainId)).length === 1,
+			JSON.stringify({ first, rows })
+		);
+		check(
+			'the pair skips the screen an ordinary pair goes through, and its prompt gives both statuses and the rule',
+			screens === 1 &&
+				first.pairsScreened === 1 &&
+				prompts.length === 1 &&
+				/page_[ab]: stage: negotiating/.test(prompts[0]) &&
+				/page_[ab]: stage: executed/.test(prompts[0]) &&
+				prompts[0].includes(LINKED_STATUS_RULE)
+		);
+		check(
+			'no other pair is told about statuses',
+			!triagePrompt(page('a.md', 'x'), page('b.md', 'y')).includes('<statuses>')
+		);
+		await run(home, other, 's2');
+		await run(other, home, 's3');
+		check('checked once, from either brain, while neither page changes', prompts.length === 1);
+
+		// As a pass remembered the pair before it was checked for status drift: under the
+		// version an ordinary pair has.
+		await db
+			.prepare(
+				`UPDATE brain_pass_items SET fingerprint =
+					(SELECT substr(o.fingerprint, 1, instr(o.fingerprint, ':')) FROM brain_pass_items o WHERE o.item LIKE '%zenith%')
+					|| substr(fingerprint, instr(fingerprint, ':') + 1)
+				WHERE item LIKE '%services-2026%'`
+			)
+			.run();
+		await run(home, other, 's4');
+		check(
+			'a pair checked before as an ordinary one is checked again, and the ordinary pair is not',
+			prompts.length === 2 && screens === 1
 		);
 	} finally {
 		await home.cleanup();
