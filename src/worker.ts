@@ -112,7 +112,7 @@ import {
 	webBaseUrl
 } from './lib/web-app.ts';
 import { WEB_APP_HEADERS, signInRedirect, webShell } from './lib/web-shell.ts';
-import { registerLibrarianTools } from './tools/librarian.ts';
+import { registerLibrarianTools, type LibrarianDeps } from './tools/librarian.ts';
 import { registerImportTools } from './tools/importer.ts';
 import { registerBrainApp } from './tools/apps.ts';
 import { pastDueLine } from './lib/open-findings.ts';
@@ -1271,12 +1271,15 @@ class McpSession {
 		// the accessible set is one question with one answer, and a second way of computing
 		// it would eventually disagree with the switcher about which brains exist.
 		const orgChecks = orgPassDeps(this.env);
-		registerLibrarianTools(server, (opts) => this.tenantContext(opts), {
+		const findingDeps: LibrarianDeps = {
 			listBrains: () => this.listAccessibleBrainsForCaller(),
 			readOwnership: async (target) => {
 				const { store } = await openStorage(this.env, target);
 				return loadOwnership(store, { owner: target.repo_owner, repo: target.repo_name });
-			},
+			}
+		};
+		registerLibrarianTools(server, (opts) => this.tenantContext(opts), {
+			...findingDeps,
 			orgChecksNow: orgChecks && ((orgId) => runOrgChecksNow(orgChecks, orgId))
 		});
 
@@ -1300,7 +1303,7 @@ class McpSession {
 		// calls as a side effect of looking at something.
 		registerBrainApp(server, (opts) => this.tenantContext(opts), {
 			webBaseUrl: this.webBase(),
-			deps: { listBrains: () => this.listAccessibleBrainsForCaller() }
+			deps: findingDeps
 		});
 
 		// Whether anyone besides the operator can sign in. Every deployment runs the

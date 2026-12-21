@@ -165,7 +165,7 @@ the complete list for each field being changed. For example,
 }
 ```
 
-Each owned subject points to an existing content page in this brain. A watch
+Each owned subject points to an existing content page or folder in this brain. A watch
 names a subject whose source belongs elsewhere. No other brain needs to be
 named or granted access. Each list accepts up to 20 entries. An omitted list
 is preserved and an empty list clears it. Within a brain, subjects must be
@@ -173,9 +173,22 @@ unique across both lists after normalizing case and whitespace. Apply the same
 shape under `charter` in `.isomorphic.json` when editing by hand. Preserve other
 settings including `orgChecks`. Ownership never enables scheduled checks.
 
-A live `read_page` returns `ownedSubjects` for the matching path. Declarations
+A `path` ending in a slash, such as `wiki/agreements/`, declares a folder and covers
+every page under it, including pages added later.
+
+A live `read_page` returns `ownedSubjects` for a matching page or folder. Declarations
 are local claims and can overlap. Review the declaration after moving a page.
 The config follows the brain's usual approval path.
+
+### Settle a conflict between brains
+
+When `validate` or Review lists a disagreement between pages in two brains, it reads both
+brains' declarations at that moment, so a new declaration applies to findings already open
+(`ownershipNote`, `src/lib/ownership.ts`). If one page is covered, the finding names the
+owner and the page to fix in the other brain. If both are covered, or either brain's
+declarations cannot be read, neither side is preferred. A declaration names a subject and
+not a value, so the line holds only when the disagreement is about that subject, and a
+person confirms the fix.
 
 ### Find a source without switching brains
 
@@ -189,7 +202,7 @@ organization scope. Omit `subject` to discover the names people use.
 The answer includes declarations from brains the caller can open in that
 organization. On a local runtime it covers the selected brain alone.
 A single visible declaration is `declared`. Pass an entry from `owners`
-directly to `read_page`. Verify its current `ownedSubjects` before relying
+directly to `read_page`, or to `list_pages` when it has a `prefix` (a folder). Verify its current `ownedSubjects` before relying
 on the page. A moved page can leave a stale declaration. A watch names an
 interest and grants no authority.
 
@@ -372,8 +385,8 @@ Each step is useful without the ones after it.
    which side stands. Built in a first form: `review_brain` with `check: "contradictions"`
    and `against` compares one brain with another in the same organization, or with every
    other one ([`consistency-checks.md`](consistency-checks.md), C8). Left: findings held
-   by the organization and not by one brain, so a pair is checked once, and the owner
-   deciding which side stands, which needs step 2.
+   by the organization and not by one brain, so a pair is checked once. The owner's
+   side is named when the finding is read (section 5).
 4. **The org view.** Review and open questions across an org's brains. The first visible
    form of the view.
 5. **More kinds of open item:** question and obligation, not built. Prediction due is built as a finding `validate` computes, not as a queue kind.

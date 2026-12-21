@@ -265,6 +265,30 @@ function result(paths: string[], budgetHit = false): SearchResult {
 			got.get('brain-handbook')?.shas.get('a.md') === 'sha-brain-handbook',
 		JSON.stringify([...got])
 	);
+	const declared = { owns: [{ subject: 'Terms', path: 'a.md' }], watches: [] };
+	const asked: string[] = [];
+	const owned = await reachableBrains(
+		['brain-legal', 'brain-handbook'],
+		{
+			...deps,
+			readOwnership: async (b) => {
+				asked.push(b.id);
+				if (b.id === 'legal') throw new Error('down');
+				return declared;
+			}
+		},
+		openIndex
+	);
+	const legal = owned.get('brain-legal');
+	check(
+		'each brain comes with its ownership, and one that cannot be read keeps its findings',
+		owned.get('brain-handbook')?.ownership === declared &&
+			!!legal?.ownership &&
+			'problem' in legal.ownership &&
+			asked.length === 2,
+		JSON.stringify([...owned])
+	);
+	opened.splice(1);
 	check(
 		'only those brains have their index read',
 		JSON.stringify(opened) === JSON.stringify(['brain-handbook'])
@@ -328,7 +352,9 @@ function brain(id: string, name: string): AccessibleBrain {
 				ownership: {
 					owns: [
 						{ subject: 'Delivery plan', path },
-						{ subject: 'Other', path: 'wiki/other.md' }
+						{ subject: 'Other', path: 'wiki/other.md' },
+						{ subject: 'Plans', path: 'wiki/' },
+						{ subject: 'Elsewhere', path: 'wiki/plan/' }
 					],
 					watches: []
 				}
@@ -365,8 +391,8 @@ function brain(id: string, name: string): AccessibleBrain {
 			live.text
 		);
 		check(
-			'live read names only subjects declared at that exact path',
-			JSON.stringify(live.sc.ownedSubjects) === '["Delivery plan"]',
+			'live read names the subjects declared at that path or a folder above it',
+			JSON.stringify(live.sc.ownedSubjects) === '["Delivery plan","Plans"]',
 			JSON.stringify(live.sc)
 		);
 		allowed = [{ ...first, repo_name: second.id }];
@@ -386,7 +412,7 @@ function brain(id: string, name: string): AccessibleBrain {
 	const owner = { ...brain('org/terms', 'Contracts'), org_id: 'one', id: 'contracts-222222' };
 	const rival = { ...brain('org/third', 'Third'), org_id: 'one', id: 'third-333333' };
 	const foreign = { ...brain('other/hidden', 'Hidden'), org_id: 'two', id: 'hidden-444444' };
-	const path = 'wiki/terms.md';
+	let path = 'wiki/terms.md';
 	const subject = 'Executed agreements';
 	let visible = [local, owner, foreign];
 	let broken = false;
@@ -440,6 +466,16 @@ function brain(id: string, name: string): AccessibleBrain {
 			!dispute.text.includes('Billing'),
 		dispute.text
 	);
+	path = 'wiki/agreements/';
+	visible = [local, owner];
+	const folder = await lookup({ subject });
+	check(
+		'a folder owner comes back as list_pages arguments, never as an unreadable page',
+		JSON.stringify((folder.sc.subjects as { owners: unknown[] }[])?.[0]?.owners) ===
+			JSON.stringify([{ brain: owner.id, prefix: path }]) && folder.text.includes('list_pages'),
+		folder.text
+	);
+	path = 'wiki/terms.md';
 	visible = [local, foreign];
 	const revoked = await lookup({ subject });
 	check(

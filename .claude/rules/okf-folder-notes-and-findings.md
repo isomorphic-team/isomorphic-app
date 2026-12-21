@@ -195,7 +195,9 @@ are in the list, with keys.
   to a viewer who can open the other brain (`reachableBrains` in `librarian.ts`), a change to
   either page makes it stale, its key names the other page by a digest (`otherPageRef`), and
   it is never clustered. It is listed ahead of a brain's own conflict findings
-  (`ACROSS_WEIGHT`), so both copies fall inside `validate`'s cap and can be compared.
+  (`ACROSS_WEIGHT`), so both copies fall inside `validate`'s cap and can be compared. Which
+  side stands is computed on read from both brains' ownership declarations (`ownershipNote`
+  in `ownership.ts`), never stored with the finding or decided by the model.
 - **`review_brain` runs the deep passes; `validate` only reports.** Separate tools because
   hosts approve per tool and `validate` is a free read they run unasked, while a pass takes
   minutes and, for `contradictions`, model credits. What may run and `validate`'s line about
