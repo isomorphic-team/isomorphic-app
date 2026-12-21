@@ -250,7 +250,7 @@ async function fileText(path: string): Promise<string | null> {
 // while its listCommits reports real git shas, and those are two different identifier
 // spaces on purpose.
 async function commitCount(): Promise<number> {
-	return (await store.listCommits(locator, { limit: 200 })).length;
+	return (await store.listCommits(locator, { limit: 2000 })).length;
 }
 async function assertOneCommit(label: string, before: number) {
 	const n = await eventually(
@@ -1659,6 +1659,44 @@ try {
 				!live.text.includes('Oldquartz'),
 			[saved.text, stale.text, current.text, live.text].join('\n')
 		);
+	}
+	{
+		// A project index split by state, with a guess at "any blocker" and a page whose
+		// state the index does not list.
+		const index = 'wiki/view-gaps/index.md';
+		const section = (filter: string) =>
+			'```okf-view\nkind: pages\nunder: wiki/view-gaps/\nfilter: { ' + filter + ' }\n```\n';
+		await call('write_page', {
+			path: 'wiki/view-gaps/alpha.md',
+			content: '# Alpha\n',
+			fields: { state: 'active', blocker: 'legal' }
+		});
+		await call('write_page', {
+			path: 'wiki/view-gaps/beta.md',
+			content: '# Beta\n',
+			fields: { state: 'closed' }
+		});
+		await call('write_page', {
+			path: index,
+			content: `# Gaps\n\n${section('state: active')}\n${section('state: shut')}\n${section('blocker: "*"')}`
+		});
+		const page = await call('read_page', { path: index });
+		check(
+			'a view on "any value" finds the page, and one on an unused value says what is in use',
+			page.text.split('[Alpha]').length === 3 &&
+				page.text.includes('`state: shut`. In use: `active`, `closed`.'),
+			page.text
+		);
+		const finding = `view-gap:${index}#state=closed`;
+		const audit = await call('validate', { focus: 'inbox', finding });
+		check(
+			'validate reports the page whose state no view on the index lists',
+			!audit.isError && audit.text.includes('wiki/view-gaps/beta.md'),
+			audit.text
+		);
+		await call('resolve', { decisions: [{ finding, action: 'dismiss', why: 'archived' }] });
+		const after = await call('validate', { focus: 'inbox', finding });
+		check('...and it can be dismissed', !after.text.includes('beta.md'), after.text);
 	}
 	// ---- page version and web URLs ----
 	//

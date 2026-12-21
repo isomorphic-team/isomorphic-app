@@ -82,14 +82,17 @@ export interface ViewSpec {
 // `<`, `<=`, `>`, `>=` take a number, an ISO date (YYYY-MM-DD), `today`, or a
 // day offset from today (`-30d`, `+7d`, UTC). `!=` also takes plain text.
 // A page whose field is missing, or holds no value comparable to the operand,
-// never matches a condition, `!=` included.
+// never matches a comparison, `!=` included.
+//
+// `*` alone matches a page where the field is set, and `!= *` one where it is missing or
+// blank. A `*` anywhere else is plain text.
 
-export type FilterOp = '<' | '<=' | '>' | '>=' | '!=';
+export type FilterOp = '<' | '<=' | '>' | '>=' | '!=' | 'set' | 'unset';
 
 export interface FilterCondition {
 	key: string;
 	op: FilterOp;
-	// The operand as written (`today`, `-30d`, `2026-01-31`, `5`, `lost`).
+	// The operand as written (`today`, `-30d`, `2026-01-31`, `5`, `lost`), `*` for set and unset.
 	operand: string;
 }
 
@@ -140,10 +143,13 @@ function parseCondition(
 	key: string,
 	values: string[]
 ): FilterCondition | { error: string } | undefined {
-	const withOp = values.filter((v) => OP_RE.test(v.trim()));
+	const withOp = values.filter((v) => v.trim() === '*' || OP_RE.test(v.trim()));
 	if (withOp.length === 0) return undefined;
-	if (values.length > 1) return { error: `filter "${key}": an operator cannot appear in a list` };
+	if (values.length > 1)
+		return { error: `filter "${key}": "*" or an operator cannot appear in a list` };
+	if (values[0].trim() === '*') return { key, op: 'set', operand: '*' };
 	const [, op, operand] = values[0].trim().match(OP_RE)!;
+	if (op === '!=' && operand.trim() === '*') return { key, op: 'unset', operand: '*' };
 	// Any valid date stands in for `today` here: only the operand's shape is checked.
 	if (!resolveOperand(op as FilterOp, operand, '2000-01-01')) {
 		return {
@@ -157,6 +163,9 @@ function parseCondition(
 // operator matches when any comparable value does; `!=` matches when at least
 // one value is comparable and none equals the operand.
 export function matchesCondition(values: string[], cond: FilterCondition, today: string): boolean {
+	if (cond.op === 'set' || cond.op === 'unset') {
+		return values.some((v) => v.trim() !== '') === (cond.op === 'set');
+	}
 	const operand = resolveOperand(cond.op, cond.operand, today);
 	if (!operand) return false;
 	const comparable: number[] = []; // sign of value vs operand: -1, 0, 1

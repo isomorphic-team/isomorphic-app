@@ -16,7 +16,8 @@ import { recentTests } from '../src/lib/claim-record.ts';
 // 4. `columns:` bare (`a, b`) and bracketed (`[a, b]`) forms.
 // 5. Comparison filters: each operator over numbers, dates, `today` and day
 //    offsets with a pinned clock, missing and non-comparable fields, `!=` on
-//    text, equality unchanged alongside, and malformed operator values.
+//    text, `*` and `!= *`, equality unchanged alongside, and malformed operator values. What
+//    an empty view says, and what `viewFindings` reports to `validate`.
 // 6. Readable tables: humanized headers and group headings, groups ordered by
 //    the filter's list, and relative dates in display only (never the snapshot).
 import {
@@ -37,6 +38,7 @@ import type { PageFields } from '../src/lib/brain-index.ts';
 
 import { readFileSync } from 'node:fs';
 import { RECORD_VIEW } from '../src/lib/view-directives.ts';
+import { viewFindings } from '../src/lib/view-findings.ts';
 import { checker } from './check.ts';
 
 const { check, done } = checker('view checks');
@@ -593,6 +595,117 @@ async function main() {
 	await expect('equality alongside a condition', '  stage: [proposal, won]\n  due: "> today"', [
 		'Globex'
 	]);
+	await expect('"*" is any value', '  stage: "*"', ['Acme', 'Northwind', 'Globex', 'Initech']);
+	await expect('"!= *" is a missing field', '  stage: "!= *"', ['Umbrella']);
+	check(
+		'a blank value counts as not set',
+		matchesCondition([' '], { key: 'k', op: 'unset', operand: '*' }, TODAY) &&
+			!matchesCondition([' '], { key: 'k', op: 'set', operand: '*' }, TODAY)
+	);
+	check(
+		'"*" inside a list is an error',
+		!!parseViewSpec('kind: pages\nfilter: { stage: [won, "*"] }').error
+	);
+
+	// ---- why a view shows nothing ----
+	const shows = async (body: string, over: Partial<ViewContext> = {}) =>
+		(await renderViews('```okf-view\n' + body + '\n```', 'deals/index.md', { ...dealCtx, ...over }))
+			.display;
+	const unused = await shows('kind: pages\nunder: deals/\nfilter: { stage: stalled }');
+	check(
+		'empty: a value no page uses is named, with the values in use',
+		unused.startsWith('*No matching pages.*') &&
+			unused.includes('None of the 5 page(s) it checks has `stage: stalled`. In use: `') &&
+			unused.includes('`lost`'),
+		unused
+	);
+	const noField = await shows('kind: pages\nunder: deals/\nfilter: { blocker: "*" }');
+	check(
+		'empty: a field no page has is named',
+		noField.includes('None of the 5 page(s) it checks has `blocker` set.'),
+		noField
+	);
+	check(
+		'empty: a filter whose values are in use says only that nothing matches',
+		(await shows('kind: pages\nunder: deals/\nfilter: { stage: lost, value: "> 90000000" }')) ===
+			'*No matching pages.*'
+	);
+	const zero = await shows(
+		'kind: pages\nunder: deals/\nas: count\nlabel: stalled\nfilter: { stage: stalled }'
+	);
+	check(
+		'empty: a count of zero is explained too',
+		zero.startsWith('**0** stalled') && zero.includes('`stage: stalled`'),
+		zero
+	);
+	const wild = await shows('kind: pages\nunder: deals/\nfilter: { stage: [lost, "pro*"] }');
+	check(
+		'a wildcard inside a value is said to be plain text, even when other pages match',
+		wild.includes('[Northwind]') && wild.includes('`stage: pro*` is compared as plain text'),
+		wild
+	);
+	const hidden = await shows('kind: pages\nunder: deals/\nfilter: { stage: "!= *" }', {
+		indexedFields: ['type']
+	});
+	check(
+		'a filter on a field the brain does not index is an error, not an answer',
+		hidden.includes('could not be computed') && hidden.includes('`stage`'),
+		hidden
+	);
+
+	// ---- the same through validate ----
+	{
+		const view = (filter: string, more = '') =>
+			'```okf-view\nkind: pages\nunder: deals/\n' + more + 'filter: { ' + filter + ' }\n```\n';
+		const findings = async (...views: string[]) =>
+			viewFindings(new Map([['deals/index.md', views.join('\n')]]), dealCtx);
+		const keys = async (...views: string[]) =>
+			(await findings(...views)).map((f) => f.key).join(' ');
+		const gap = await findings(view('stage: proposal'), view('stage: lost'));
+		check(
+			'validate: values no view on the note lists are findings, one per value',
+			gap.length === 2 &&
+				gap.every((f) => f.key.startsWith('view-gap:deals/index.md#stage=')) &&
+				gap.some((f) => f.headline.includes('1 page(s) have `stage: won`')) &&
+				gap.some((f) => f.headline.includes('deals/globex.md')),
+			JSON.stringify(gap)
+		);
+		check(
+			'validate: one filtered view is a choice, not a split',
+			(await keys(view('stage: lost'))) === ''
+		);
+		check(
+			'validate: a page another view on the note shows is not missing',
+			(await keys(view('stage: proposal'), view('stage: lost'), view('type: Deal'))) === ''
+		);
+		check(
+			'validate: a value a comparison on the note takes in is not missing',
+			(await keys(view('stage: proposal'), view('stage: lost'), view('stage: "*"'))) === ''
+		);
+		check(
+			'validate: a page that fails a filter every split view shares is not missing',
+			(await keys(view('stage: proposal, type: Memo'), view('stage: lost, type: Memo'))) === ''
+		);
+		check(
+			'validate: views over different folders do not split one another',
+			(await keys(
+				view('stage: proposal'),
+				'```okf-view\nkind: pages\nunder: other/\nfilter: { stage: lost }\n```'
+			)) === ''
+		);
+		check(
+			'validate: a listed value that another filter leaves out was the author’s choice',
+			!(await keys(view('stage: proposal, value: "> 90000000"'), view('stage: lost'))).includes(
+				'stage=proposal'
+			)
+		);
+		check(
+			'validate: a plain-text wildcard and a view that cannot run are findings',
+			(await keys(view('stage: "pro*"'), view('due: "< soon"'))) ===
+				'view-filter:deals/index.md#stage view-error:deals/index.md'
+		);
+		check('validate: a healthy set field raises nothing', (await keys(view('stage: "*"'))) === '');
+	}
 	await expect('equality unchanged', '  stage: [proposal, lost]', ['Acme', 'Northwind']);
 	const inline = await renderViews(
 		'```okf-view\nkind: pages\nunder: deals/\nfilter: { value: "< 10000", type: Deal }\n```',

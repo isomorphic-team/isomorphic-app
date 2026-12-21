@@ -59,6 +59,7 @@ import {
 	type ReachableBrain
 } from './review-queue.ts';
 import { isFolderNoteName } from './view-directives.ts';
+import { viewFindings } from './view-findings.ts';
 import { overdueLine } from './server-instructions.ts';
 import type { OpenListWire, OpenRowWire } from './tool-payloads.ts';
 import { reconsiderations } from './reconsider.ts';
@@ -409,6 +410,14 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 					warnings.push('Claim checks unavailable.');
 					return [];
 				});
+	const views = await viewFindings(noteContents, {
+		resolved,
+		fieldsFor: async () => fieldsByPath,
+		indexedFields: config.indexedFields
+	}).catch(() => {
+		warnings.push('View checks unavailable.');
+		return [];
+	});
 	const all: Finding[] = [
 		...challenges,
 		...imports.findings,
@@ -425,6 +434,7 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 		...ambiguousTitleSuggestions(resolved.pages),
 		...wikilinkPortabilityNote(resolved.edges),
 		...folderNoteSuggestions(resolved.pages),
+		...views,
 		...tensionFindings(
 			computeTensions({
 				pages: resolved.pages,
