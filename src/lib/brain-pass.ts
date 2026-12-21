@@ -178,6 +178,20 @@ export async function readPassItems(
 }
 export const passItemKey = (brainId: string, item: string) => `${brainId}\0${item}`;
 
+// Forgets items, so a pass that meets them again checks them again.
+export async function deletePassItems(
+	db: D1Database,
+	kind: string,
+	items: readonly Pick<PassItem, 'brainId' | 'item'>[]
+): Promise<void> {
+	const stmt = db.prepare(
+		'DELETE FROM brain_pass_items WHERE brain_id = ?1 AND kind = ?2 AND item = ?3'
+	);
+	for (let i = 0; i < items.length; i += ITEM_BATCH) {
+		await db.batch(items.slice(i, i + ITEM_BATCH).map((x) => stmt.bind(x.brainId, kind, x.item)));
+	}
+}
+
 // Rows per D1 batch when a step records what it checked.
 const ITEM_BATCH = 40;
 

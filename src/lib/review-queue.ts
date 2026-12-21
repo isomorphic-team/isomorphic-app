@@ -15,6 +15,8 @@ import { findingKey, type Finding } from './findings.ts';
 import { roleAtLeast, type Role } from './orgs.ts';
 import { copySide, ownershipNote, type OwnershipState } from './ownership.ts';
 import { detectSensitive } from './policy-detectors.ts';
+import { withoutGeneratedRows } from './view-directives.ts';
+import { parseFrontmatter } from './wiki.ts';
 
 export type QueueKind = 'conflict' | 'duplicate' | 'policy';
 
@@ -38,6 +40,15 @@ export interface QueueFinding {
 	other?: OtherPage | null;
 	// The key the same finding has in the other brain's queue, when it has a copy there.
 	linkedKey?: string | null;
+	// The passage quoted from each page. Absent when a quote could not be stored as written.
+	quotes?: PageQuote[] | null;
+}
+
+// `other` marks the page in the other brain, which can have the same path as one here.
+export interface PageQuote {
+	path: string;
+	text: string;
+	other?: true;
 }
 
 // A page in another brain: the brain's id, the page's path there, and its version tag
@@ -55,6 +66,9 @@ const FINDING_WEIGHT = 4;
 // A finding between two brains is in both reports. Listed ahead of a brain's own, the two
 // copies are both inside the cap, so one can be checked against the other.
 const ACROSS_WEIGHT = 4.25;
+// A conflict whose quotes no longer all stand may be settled, so it is listed after the
+// ones that do and after what is due.
+const RECHECK_WEIGHT = 2.5;
 // Above everything advisory: a credential in a brain outranks a stale overview.
 const POLICY_WEIGHT = 5;
 
@@ -348,8 +362,9 @@ export function canDecideFinding(key: string, role: Role): boolean {
 
 // ---------- staleness ----------
 
-// A finding is stale once any page it cites has changed or gone, since what it says was
-// true of those exact pages. A policy finding is rechecked instead (decidePolicyRescan).
+// A finding is stale once any page it cites has changed or gone, since it was made from
+// those exact pages. A stale conflict is then decided by its quotes (`conflictStanding`);
+// a policy finding is rechecked against the file (decidePolicyRescan).
 // `otherShas` is the other brain's pages, for a finding that has a page there.
 export function isStale(
 	f: QueueFinding,
@@ -361,12 +376,79 @@ export function isStale(
 	return f.paths.some((p) => !f.pageShas[p] || current.get(p) !== f.pageShas[p]);
 }
 
+// What a conflict's pages say about it now.
+//   stands:  every quote is still on its page
+//   settled: a page it cites is marked deprecated, so it is expected to disagree
+//   changed: a page is gone or no longer holds its quote, or no quotes were stored
+export type ConflictStanding = 'stands' | 'settled' | 'changed';
+
+type Contents = ReadonlyMap<string, string>;
+
+// Whether a page says it is no longer current (OKF `status: deprecated`).
+export const isDeprecatedValue = (status: readonly string[] | undefined) =>
+	(status ?? []).some((v) => v.trim().toLowerCase() === 'deprecated');
+
+// `here` and `there` hold the text of the pages it cites, `there` those of the other brain.
+// Generated view rows do not count as page text, as in the check that made the finding.
+export function conflictStanding(
+	f: QueueFinding,
+	here: Contents,
+	there: Contents = new Map()
+): ConflictStanding {
+	const cited = [...f.paths.map((p) => here.get(p)), ...(f.other ? [there.get(f.other.path)] : [])];
+	const deprecated = (text: string | undefined) => {
+		const status = text && parseFrontmatter(text).frontmatter?.status;
+		return typeof status === 'string' && isDeprecatedValue([status]);
+	};
+	if (cited.some(deprecated)) return 'settled';
+	if (!f.quotes?.length || cited.includes(undefined)) return 'changed';
+	const holds = (q: PageQuote) =>
+		withoutGeneratedRows((q.other ? there : here).get(q.path) ?? '').includes(q.text);
+	return f.quotes.every(holds) ? 'stands' : 'changed';
+}
+
+// The standing of every stale conflict, by key. Only their pages are read, so a queue whose
+// pages have not changed costs nothing. A page that cannot be read leaves its findings out,
+// and the report lists those as needing a recheck.
+export async function staleConflicts(
+	rows: readonly QueueFinding[],
+	current: ReadonlyMap<string, string>,
+	readHere: (paths: string[]) => Promise<Contents>,
+	others: ReadonlyMap<string, ReachableBrain> = new Map()
+): Promise<Map<string, ConflictStanding>> {
+	const stale = rows.filter(
+		(f) =>
+			f.kind === 'conflict' &&
+			(!f.other || others.has(f.other.brainId)) &&
+			isStale(f, current, f.other ? others.get(f.other.brainId)?.shas : undefined)
+	);
+	const out = new Map<string, ConflictStanding>();
+	if (!stale.length) return out;
+	const here = await readHere([...new Set(stale.flatMap((f) => f.paths))]).catch(() => null);
+	if (!here) return out;
+	const there = new Map<string, Contents | null>();
+	await Promise.all(
+		otherBrainIds(stale).map(async (id) => {
+			const paths = stale.flatMap((f) => (f.other?.brainId === id ? [f.other.path] : []));
+			const read = others.get(id)?.contents;
+			there.set(id, read ? await read([...new Set(paths)]).catch(() => null) : null);
+		})
+	);
+	for (const f of stale) {
+		const pages = f.other ? there.get(f.other.brainId) : new Map<string, string>();
+		if (pages) out.set(f.key, conflictStanding(f, here, pages));
+	}
+	return out;
+}
+
 // Another brain as one viewer reaches it: what to call it, the handle a tool takes, and
 // its pages' version tags. A brain the viewer cannot open is not in the map at all.
 export interface ReachableBrain {
 	label: string;
 	handle: string;
 	shas: ReadonlyMap<string, string>;
+	// Its pages' text as last indexed, for a finding whose page there changed.
+	contents?: (paths: string[]) => Promise<ReadonlyMap<string, string>>;
 	// What it declares it owns. Absent where declarations are not read.
 	ownership?: OwnershipState;
 }
@@ -517,15 +599,18 @@ export const otherBrainIds = (rows: readonly QueueFinding[]): string[] => [
 
 // The queue as one viewer's `validate` reports it. A finding with a page in another brain
 // quotes that page, so it is reported only to a viewer who can open that brain too
-// (`others`, keyed by brain id). `home` is this brain's own ownership: which side of such a
+// (`others`, keyed by brain id). `standing` is `staleConflicts`: a stale conflict whose
+// quotes all stand is listed like any other, a settled one is left out, and the rest are
+// listed as needing a recheck, so no edit makes a conflict disappear unsaid. `home` is this brain's own ownership: which side of such a
 // finding stands is read here, never stored, so a new declaration needs no new check.
 export function queueReport(
 	rows: readonly QueueFinding[],
 	current: ReadonlyMap<string, string>,
 	viewer: { role: Role; userId?: string },
 	others: ReadonlyMap<string, ReachableBrain> = new Map(),
-	home?: OwnershipState
-): { open: Finding[]; stale: Finding[] } {
+	home?: OwnershipState,
+	standing: ReadonlyMap<string, ConflictStanding> = new Map()
+): Finding[] {
 	const visible = rows.filter(
 		(f) =>
 			canSeeFinding(f.kind, {
@@ -535,19 +620,23 @@ export function queueReport(
 			(!f.other || others.has(f.other.brainId))
 	);
 	const other = (f: QueueFinding) => (f.other ? others.get(f.other.brainId) : undefined);
-	const stale = (f: QueueFinding) => isStale(f, current, other(f)?.shas);
-	return {
-		open: visible.filter((f) => !stale(f)).map((f) => toFinding(f, other(f), home)),
-		stale: visible.filter(stale).map((f) => toFinding(f, other(f)))
-	};
+	return visible.flatMap((f) => {
+		const now = isStale(f, current, other(f)?.shas) ? (standing.get(f.key) ?? 'changed') : 'stands';
+		if (now === 'settled') return [];
+		const finding = toFinding(f, other(f), home);
+		return [now === 'stands' ? finding : needsRecheck(finding)];
+	});
 }
 
-// The line for findings whose pages moved on. Stale findings are counted rather than
-// listed: what they say may no longer be true.
-export function staleNote(count: number): string {
-	return count
-		? `\n\n${count} earlier finding(s) are stale and not listed: a page they cite has changed since the check.`
-		: '';
+// A conflict that may already be settled. Never in a cluster, which is answered as one.
+function needsRecheck({ cluster: _, ...f }: Finding): Finding {
+	return {
+		...f,
+		weight: RECHECK_WEIGHT,
+		headline:
+			f.headline.replace(/^- /, '- Needs rechecking: ') +
+			'\n    A page it cites has changed since the check, and the quotes above may no longer be on it. Read the pages: dismiss this if they agree now. The next finished contradictions check renews or removes it.'
+	};
 }
 
 // ---------- scrubbing ----------
@@ -569,6 +658,13 @@ export function scrubSensitive(text: string): string {
 // ---------- storage ----------
 
 // Insert or refresh rows by key. The one way into the table, so every row is scrubbed.
+// A quote the detectors would redact is not stored, and neither are the others: the
+// finding is then judged by its pages' version tags alone.
+const storedQuotes = ({ quotes }: QueueFinding): string | null =>
+	quotes?.length && quotes.every((q) => scrubSensitive(q.text) === q.text)
+		? JSON.stringify(quotes)
+		: null;
+
 export async function upsertFindings(
 	db: D1Database,
 	brainId: string,
@@ -579,13 +675,13 @@ export async function upsertFindings(
 		`INSERT INTO review_findings
 		   (brain_id, key, kind, paths, headline, evidence, proposal, scores, page_shas,
 		    run_id, cluster_id, author_user_id, created_at, updated_at,
-		    other_brain_id, other_path, other_sha, linked_key)
-		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14, ?15, ?16, ?17)
+		    other_brain_id, other_path, other_sha, linked_key, quotes)
+		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14, ?15, ?16, ?17, ?18)
 		 ON CONFLICT (brain_id, key) DO UPDATE SET
 		   kind = ?3, paths = ?4, headline = ?5, evidence = ?6, proposal = ?7, scores = ?8,
 		   page_shas = ?9, run_id = ?10, cluster_id = ?11,
 		   author_user_id = COALESCE(?12, author_user_id), updated_at = ?13,
-		   other_brain_id = ?14, other_path = ?15, other_sha = ?16, linked_key = ?17`
+		   other_brain_id = ?14, other_path = ?15, other_sha = ?16, linked_key = ?17, quotes = ?18`
 	);
 	for (let i = 0; i < findings.length; i += WRITE_BATCH) {
 		await db.batch(
@@ -609,7 +705,8 @@ export async function upsertFindings(
 						f.other?.brainId ?? null,
 						f.other?.path ?? null,
 						f.other?.sha ?? null,
-						f.linkedKey ?? null
+						f.linkedKey ?? null,
+						storedQuotes(f)
 					)
 				)
 		);
@@ -632,6 +729,7 @@ interface FindingRow {
 	other_path: string | null;
 	other_sha: string | null;
 	linked_key: string | null;
+	quotes: string | null;
 }
 
 // One row that cannot be parsed is dropped, so it never costs the rest of the report.
@@ -653,7 +751,8 @@ function parseRow(r: FindingRow): QueueFinding | null {
 				r.other_brain_id && r.other_path
 					? { brainId: r.other_brain_id, path: r.other_path, sha: r.other_sha ?? '' }
 					: null,
-			linkedKey: r.linked_key
+			linkedKey: r.linked_key,
+			quotes: r.quotes === null ? null : (JSON.parse(r.quotes) as PageQuote[])
 		};
 	} catch {
 		return null;
@@ -665,7 +764,8 @@ export async function readFindings(db: D1Database, brainId: string): Promise<Que
 	const { results } = await db
 		.prepare(
 			`SELECT key, kind, paths, headline, evidence, proposal, scores, page_shas, run_id,
-			        cluster_id, author_user_id, other_brain_id, other_path, other_sha, linked_key
+			        cluster_id, author_user_id, other_brain_id, other_path, other_sha, linked_key,
+			        quotes
 			 FROM review_findings WHERE brain_id = ?1 AND closed_by_other IS NULL`
 		)
 		.bind(brainId)
@@ -731,6 +831,21 @@ export async function replacePairFindings(
 				.slice(i, i + WRITE_BATCH)
 				.map((p) => stmt.bind(brainId, p.prefix, JSON.stringify(p.keep)))
 		);
+	}
+}
+
+// Marks findings as considered by a run, for the ones it leaves as they are.
+export async function carryFindings(
+	db: D1Database,
+	brainId: string,
+	keys: readonly string[],
+	runId: string
+): Promise<void> {
+	const stmt = db.prepare(
+		'UPDATE review_findings SET run_id = ?3 WHERE brain_id = ?1 AND key = ?2'
+	);
+	for (let i = 0; i < keys.length; i += WRITE_BATCH) {
+		await db.batch(keys.slice(i, i + WRITE_BATCH).map((k) => stmt.bind(brainId, k, runId)));
 	}
 }
 

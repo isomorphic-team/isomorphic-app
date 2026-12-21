@@ -81,8 +81,7 @@ const inboxWarnings = (open: OpenFindings, args: InboxCounts) =>
 	[
 		...(open.warnings ?? []),
 		args.truncated && 'Partial page index.',
-		args.recordsPending && 'Record indexing incomplete. Reconsiderations omitted.',
-		open.findings.staleCount > 0 && `${open.findings.staleCount} outdated checks withheld.`
+		args.recordsPending && 'Record indexing incomplete. Reconsiderations omitted.'
 	].filter((s): s is string => !!s);
 
 const tally = (findings: readonly Finding[]) => {

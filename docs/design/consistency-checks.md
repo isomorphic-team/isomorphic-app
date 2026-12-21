@@ -223,10 +223,11 @@ Roadmap step 2 extends the `validate` / `resolve` pattern into one findings queu
   - headline and evidence (the quoted lines that disagree, scrubbed through the detectors before they are stored)
   - the proposal and the scores
   - the blob SHA of each page at check time
-  - the run that produced it
+  - the passage quoted from each page
+  - the last run that produced it or left it standing
 - **Keys** follow invariant 3: never wording, and never the cluster. A conflict's key is `conflict:<sorted page pair>:<fingerprint of the disputed values>` (`conflictKey`), with one path for a page against itself. A dismissal has to outlive pages joining or leaving a cluster, so a cluster cannot be the key; a pair alone would let dismissing one fact silence another on the same pages. Triage names the disputed values, and `valuesOnPages` checks each appears word for word on its page. A changed value is a new disagreement, so an old dismissal does not cover it. Clusters are a `cluster_id` column for display, and dismissing a cluster writes one ledger entry per key.
 - **Dismissals stay in the brain** (`.isomorphic/review.json`, invariant 4), so they survive a redeploy or a move to another deployment. The queue is derived state; the dismissal is the decision.
-- **`validate`** counts open consolidation findings and drops dismissed ones through `filterDismissed`. A finding whose page SHAs no longer match is reported as stale, not as open.
+- **`validate`** counts open consolidation findings and drops dismissed ones through `filterDismissed`. A finding whose page SHAs no longer match stays open while the passages it quotes are still on their pages (`quotes`, migration 0033). Otherwise it is listed as needing a recheck, or dropped when a page it cites is now deprecated.
 - **`resolve`** dismisses one by key, like any other. No new tool.
 - **The Review screen** gains a consolidation section for editors, beside the admin-only policy section. Each item shows:
   - the headline
@@ -297,7 +298,8 @@ Roadmap step 2 extends the `validate` / `resolve` pattern into one findings queu
   findings into 12 items; two runs with no shared queue matched about half their labels.
 - **Memory.** Each checked pair is recorded with a fingerprint of both pages' versions and
   the check's own version, so a later pass checks only pairs where a page changed (on the
-  same brain, a second run checked nothing and spent nothing). `fresh` forces a full recheck.
+  same brain, a second run checked nothing and spent nothing). `fresh` forces a full recheck, and when it finishes inside one brain the queue
+  holds only conflicts of pairs it selected.
   This is also what C6's incremental run needs: the webhook only has to start a pass.
 - **Background passes (C6).** Today `review_brain` runs one step per call, so the client calls
   it until the pass reports finished, and stopping early leaves it half done. Instead, starting a
@@ -329,7 +331,7 @@ Roadmap step 2 extends the `validate` / `resolve` pattern into one findings queu
   beside it (`other_brain_id`, `other_path`, `other_sha`, migration 0028), and in the other
   as a copy read from its side (`FindingCopy`), each row holding the other's key
   (`linked_key`, migration 0030). `validate` reports one only to a viewer who can open both
-  brains, since it quotes both. A change to either page makes it stale. Its key names the
+  brains, since it quotes both. A change to either page has its quotes checked, as inside one brain. Its key names the
   other page by a digest, because the key is written to a brain's dismissal ledger.
   Dismissing it through `resolve` writes that brain's ledger and closes the copy in the
   other brain (`answerLinkedFindings`, `closed_by_other`), unless the ledger write is still a

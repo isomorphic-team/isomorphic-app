@@ -44,7 +44,11 @@ Licensed under `ee/LICENSE`, not the AGPL. Placement rule and history:
   fingerprint is unchanged and keeps its findings as they were; `fresh` starts a pass that
   ignores the memory. A pair that is checked again keeps only that check's findings: the
   queue's other rows for the pair, in both brains for a pair between two, are deleted
-  (`replacePairFindings`, by `conflictPairPrefix` through `pairQueues`). A finding's
+  (`replacePairFindings`, by `conflictPairPrefix` through `pairQueues`). A pair left unchanged
+  or skipped has its findings carried into the run (`carryFindings`), so when a pass finishes,
+  a row from another run is about a pair it no longer selects. `advanceConsolidation` deletes it
+  if its quotes no longer stand, and a `fresh` pass inside one brain deletes it regardless,
+  with the pair's memory (`deletePassItems`) and any copy in the other brain. A finding's
   explanation names the pages as its quotes do, never "page A" (`namePages`). A page with a
   high-severity detection never reaches the gateway. A page whose `status` field is
   `deprecated` (`isDeprecated`) is left out and counted in the reply: an old copy is expected

@@ -328,8 +328,7 @@ check(
 		},
 		findings: {
 			list: [f('folder-note:wiki'), f('policy:wiki/c.md:us-ssn')],
-			silenced: 0,
-			staleCount: 0
+			silenced: 0
 		},
 		otherDates: [
 			{

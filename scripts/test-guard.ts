@@ -467,7 +467,7 @@ console.log('\npolicy findings: the guard as a producer (9)');
 
 	check(
 		'a policy finding is never just stale',
-		queueReport([f()], new Map(), { role: 'admin' }).open.length === 1
+		queueReport([f()], new Map(), { role: 'admin' }).length === 1
 	);
 	const editor: QueueFinding = f({ authorUserId: 'someone' });
 	check(
