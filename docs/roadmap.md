@@ -362,7 +362,8 @@ The design splits the want in two, and the split is the point. **"I need to find
 it"** is a reader who already has access to both brains, and copying is the wrong
 answer. That half is a READ feature, and its first piece shipped:
 `search_pages` with `scope: "all"` searches every brain the caller can reach, and every
-result names its brain. Cross-brain wikilinks are not built. **"Someone who cannot reach
+result names its brain. A page links to one in another brain by
+its web address (`src/lib/brain-links.ts`). **"Someone who cannot reach
 my brain needs to see it"** is a client, and content genuinely has to cross into a
 repository they can read. That second half is publishing, and it is the only case where a
 copy is correct. Naming it publishing rather than sync puts the question that matters (who
@@ -621,7 +622,7 @@ asked what happened.
 
 In order, each useful alone: records with the expectation fields and an item raised on the
 check date, both core (the item is built as a computed finding; the records tables item above
-is still to do); cross-brain wikilinks; the self
+is still to do); links between brains, built as web addresses; the self
 declaration and the charter; the compare pass and its item kinds; the ranking pass;
 calibration shown on theory pages.
 

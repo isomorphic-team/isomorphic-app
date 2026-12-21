@@ -192,8 +192,8 @@ export function registerBrainApp(
 	// It rides BOTH the text block and structuredContent (`webUrl`), because they
 	// reach different readers: a host that receives structuredContent hands the
 	// model THAT and drops the text. The widget builds its own from
-	// `features.webBase`; read_page (the model's reading channel) deliberately
-	// carries none, since nobody clicks there.
+	// `features.webBase`; read_page (the model's reading channel) carries one
+	// only when the call names a brain, for a link from another brain.
 	const linkFor = (tool: string, brain: string, path?: string): string | undefined =>
 		webUrlFor(opts.webBaseUrl, tool, brain, path);
 	const withLink = (text: string, tool: string, brain: string, path?: string): string => {

@@ -36,6 +36,7 @@ import {
 	type RecordQuery
 } from './record-index.ts';
 import { testsClaim } from './claim-record.ts';
+import { brainLinksIn } from './brain-links.ts';
 import { classifyMdLink } from './links.ts';
 import { BRAIN_INDEX_TABLES } from './brain-forget.ts';
 import { searchIndexFts } from './search-fts-index.ts';
@@ -733,6 +734,7 @@ export interface BrokenLink {
 	kind: 'md' | 'wiki';
 	target?: string; // md only: where the (missing) link resolved to
 	outside?: true; // md only: the link climbs above the brain root
+	brain?: string; // md only: the other brain's name, when the link names one
 }
 export interface ResolvedGraph {
 	pages: { path: string; title: string }[];
@@ -827,6 +829,31 @@ export async function readPageShas(db: D1Database, brainId: string): Promise<Map
 		.bind(brainId)
 		.all<{ path: string; blob_sha: string }>();
 	return new Map(results.map((r) => [r.path, r.blob_sha]));
+}
+
+const LINK_BATCH = 200;
+
+// Every link to a page by its web address (brain-links.ts), read from the stored page
+// text in batches: brain_links holds only links inside the brain.
+export async function loadBrainLinks(
+	db: D1Database,
+	brainId: string
+): Promise<{ source: string; href: string }[]> {
+	const links: { source: string; href: string }[] = [];
+	for (let after = ''; ;) {
+		const { results } = await db
+			.prepare(
+				`SELECT path, content FROM brain_pages
+				 WHERE brain_id = ?1 AND path > ?2 AND instr(content, '/b/') > 0
+				 ORDER BY path LIMIT ?3`
+			)
+			.bind(brainId, after, LINK_BATCH)
+			.all<{ path: string; content: string }>();
+		for (const r of results)
+			for (const href of brainLinksIn(r.content)) links.push({ source: r.path, href });
+		if (results.length < LINK_BATCH) return links;
+		after = results[results.length - 1].path;
+	}
 }
 
 // The brain's content pages with display titles, straight from the index (no link
@@ -1148,6 +1175,8 @@ export interface BrainIndex {
 	pageShas(): Promise<Map<string, string>>;
 	pageContents(paths: string[], maxBytes?: number): Promise<Map<string, string>>;
 	graph(config: BrainConfig): Promise<ResolvedGraph>;
+	/** Links to pages by web address, which may be in another brain. See `checkBrainLinks`. */
+	brainLinks(): Promise<{ source: string; href: string }[]>;
 	allFields(): Promise<Map<string, PageFields>>;
 	fieldsFor(paths: string[]): Promise<Map<string, PageFields>>;
 	currentTestPaths(
@@ -1216,6 +1245,7 @@ export const d1Index =
 		pageShas: () => readPageShas(db, brainId),
 		pageContents: (paths, maxBytes) => loadPageContents(db, brainId, paths, maxBytes),
 		graph: (config) => loadResolvedGraph(db, brainId, config),
+		brainLinks: () => loadBrainLinks(db, brainId),
 		allFields: () => loadAllFields(db, brainId),
 		fieldsFor: (paths) => loadFieldsFor(db, brainId, paths),
 		currentTestPaths: (store, repo, config, path, title) =>

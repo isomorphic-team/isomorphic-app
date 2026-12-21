@@ -168,7 +168,7 @@ A person says something worth keeping, in a conversation that is about something
 Where the vision takes it:
 
 - **Level 2:** a fact is written once, in the brain whose role owns it, and other brains link to
-  it. Needs role declarations, cross-brain wikilinks and publishing.
+  it. Links are built. Still needs a write to check who owns the subject, and publishing.
 - **Level 3:** the executive writes down what meetings and mail show, so nobody has to. Dated
   occurrences become records, not pages, each with a source and a provenance, and an inferred
   record waits for a person to admit it ([`design/records-tables-prd.md`](design/records-tables-prd.md)).
@@ -200,8 +200,9 @@ Where the vision takes it:
 
 Open seams:
 
-- A page in one brain cannot link to a page in another, so an answer that spans brains is
-  assembled by the agent each time.
+- A page links to one in another brain by its web address, which `read_page` returns as
+  `webUrl` when the call names a brain. The page linked to does not list it as a backlink, and
+  moving that page leaves the link for `validate` to report.
 - When two brains state a fact differently, search returns both with nothing to say which
   stands.
 
