@@ -40,7 +40,12 @@ const norm = (value: string) => value.toLowerCase();
 // another brain even when this one holds a page at the same path.
 export function pathMentions(content: string): { segments: string[]; address: boolean }[] {
 	const out = new Map<string, { segments: string[]; address: boolean }>();
-	for (const [raw] of content.matchAll(/[^\s"'`<>()[\]|]+\.md(?![\w/-])/g)) {
+	for (const [word] of content.matchAll(/[^\s"'`<>()[\]|]+/g)) {
+		// Split into words first: one pattern for the whole path takes quadratic time on a long
+		// unbroken word, such as an embedded image.
+		const end = [...word.matchAll(/\.md(?![\w/-])/g)].at(-1)?.index;
+		if (!end) continue;
+		const raw = word.slice(0, end + '.md'.length);
 		let text = raw;
 		try {
 			text = decodeURI(raw);

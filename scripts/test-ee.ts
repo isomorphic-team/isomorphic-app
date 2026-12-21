@@ -89,7 +89,8 @@ import {
 	LINKED_STATUS_RULE,
 	lifecycleOf,
 	linkedStatusPairs,
-	pairId
+	pairId,
+	pathMentions
 } from '../ee/review/linked-status.ts';
 import { AGAINST_ALL, type ComparedBrain } from '../src/lib/review-checks.ts';
 import { ORG_PASS_EVERY_MS, ORG_PASS_NOW_STANDS_MS } from '../src/lib/org-pass.ts';
@@ -2245,6 +2246,22 @@ console.log('\nconsolidation: status drift between linked pages');
 			pairsFor(`See ${deal}.`, { [client]: 'negotiating' }) === '' &&
 			pairsFor(`See ${deal}.`, { [theirs]: 'executed' }) === '' &&
 			pairsFor('No link, only acme-msa.md.') === ''
+	);
+	const mentions = (text: string) => pathMentions(text).map((m) => m.segments.join('/'));
+	check(
+		'a path ends at its .md, whatever follows it',
+		mentions('See wiki/a.md. [b](wiki/b.md#x), wiki/c.mdx, wiki/d.md/e, .md').join() ===
+			'wiki/a.md,wiki/b.md',
+		mentions('See wiki/a.md. [b](wiki/b.md#x), wiki/c.mdx, wiki/d.md/e, .md').join()
+	);
+	const image = `![x](data:image/png;base64,${'aB3/+'.repeat(200_000)})`;
+	const began = performance.now();
+	const beside = mentions(`${image} ${deal}`).join();
+	const took = performance.now() - began;
+	check(
+		'an embedded image does not slow the reading of a page down',
+		beside === deal && took < 2_000,
+		`${Math.round(took)}ms`
 	);
 	const same = [page(deal, 'Our own copy.')];
 	check(
