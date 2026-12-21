@@ -31,6 +31,7 @@ import {
 } from '../src/lib/brain-index.ts';
 import { MAX_SCAN_PAGES } from '../src/lib/brain-repo.ts';
 import { githubStore, gitBlobSha } from '../src/lib/brain-store-github.ts';
+import { SNAPSHOT_BEGIN, SNAPSHOT_END } from '../src/lib/view-directives.ts';
 import { INDEX_MIGRATIONS_DIR, applyMigrations, replayMigrations } from '../src/local/d1-sqlite.ts';
 import { DEFAULT_BRAIN_CONFIG, type BrainConfig } from '../src/lib/brain-policy.ts';
 import { pageTitle } from '../src/lib/wiki.ts';
@@ -860,7 +861,16 @@ console.log('\nContent index — bounded, resumable ensureFresh\n');
 	const victim = gh.pages[0].path;
 	const doomed = gh.pages[1].path;
 
-	const v1 = { path: victim, content: '# Victim\n\nMentions zanzibar once.\n' };
+	const staleView = [
+		'```okf-view',
+		'kind: pages',
+		'```',
+		'',
+		SNAPSHOT_BEGIN,
+		'| obsoletequartz |',
+		SNAPSHOT_END
+	].join('\n');
+	const v1 = { path: victim, content: `# Victim\n\n${staleView}\nMentions zanzibar once.\n` };
 	gh.pages[0] = { ...v1, sha: 'sha-fts-1' };
 	gh.head = 'commit-fts-1';
 	const wrote = await writeThroughIndex(db, brainId, config, 'commit-fts-0', gh.head, [v1], []);
@@ -869,6 +879,31 @@ console.log('\nContent index — bounded, resumable ensureFresh\n');
 		wrote && (await paths('zanzibar')).join() === victim
 	);
 
+	const result = await searchIndexFts(db, brainId, 'zanzibar', undefined, 50);
+	check(
+		'search excludes generated rows before ranking and preserves source line numbers',
+		(await paths('obsoletequartz')).length === 0 &&
+			result.hits[0]?.line === 10 &&
+			(await consistent())
+	);
+	// A previously indexed snapshot must disappear even with an unchanged Git head.
+	sqlite
+		.prepare('UPDATE brain_pages SET search_content=NULL WHERE brain_id=? AND path=?')
+		.run(brainId, victim);
+	sqlite.prepare('UPDATE brain_index_meta SET schema_version=6 WHERE brain_id=?').run(brainId);
+	check(
+		'the previous index included snapshot tokens',
+		(await paths('obsoletequartz')).join() === victim
+	);
+	await ensureFresh(db, store, repo, brainId, config);
+	check(
+		'a warm rebuild removes stale tokens and retains raw source',
+		(await paths('obsoletequartz')).length === 0 &&
+			sqlite
+				.prepare('SELECT content FROM brain_pages WHERE brain_id=? AND path=?')
+				.get(brainId, victim)?.content === v1.content &&
+			(await consistent())
+	);
 	const v2 = { path: victim, content: '# Victim\n\nNow about quokkas.\n' };
 	gh.pages[0] = { ...v2, sha: 'sha-fts-2' };
 	gh.head = 'commit-fts-2';
@@ -939,8 +974,8 @@ console.log('\nContent index — bounded, resumable ensureFresh\n');
 
 // ---------------------------------------------------------- the two schemas agree
 // The platform still holds four legacy tables. Record tables exist only in the
-// dedicated index database. For the shared tables the one intended
-// difference is brain_pages.id, the integer key in the index database.
+// dedicated index database. The index also has FTS-specific columns
+// and a record refresh flag on the shared tables.
 {
 	console.log('\nthe index tables match in both databases');
 	const platform = new DatabaseSync(':memory:');
@@ -957,7 +992,7 @@ console.log('\nContent index — bounded, resumable ensureFresh\n');
 		)
 			.filter(
 				(c) =>
-					!(table === 'brain_pages' && c.name === 'id') &&
+					!(table === 'brain_pages' && ['id', 'search_content'].includes(c.name)) &&
 					!(table === 'brain_index_meta' && c.name === 'records_pending')
 			)
 			.map((c) => `${c.name} ${c.type} ${c.notnull}`)
