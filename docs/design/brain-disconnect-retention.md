@@ -139,7 +139,7 @@ has the same effect.
 - **Id collisions.** `brainIdFor` maps `a-b/c` and `a/b-c` to the same id. Clearing residue
   will not delete a live brain's rows because of it, but connecting the second repository still
   fails on the primary key. That predates this change.
-- **MCP clients keep their own history.** The server never calls a model, so a conversation that
+- **MCP clients keep their own history.** The model runs in the client, so a conversation that
   read a brain is stored by the client that made it, under that client's retention.
 - **No deletion receipt.** A purge records nothing. A receipt would itself record that the brain
   existed, so adding one needs its own decision.

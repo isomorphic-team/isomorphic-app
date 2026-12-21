@@ -1,6 +1,10 @@
 # PRD: Records Tables (dated activity against a brain's concepts)
 
-- Status: Draft, not started. Written 2026-08-11.
+- Status: Partly built. Written 2026-08-11.
+  Built: record tables and their index (FR-1), and capture with per-item approval, durable
+  declines, corrections and staged drafts (FR-3). `search_pages` counts, groups and filters
+  records by date. Not built: saved record views in `okf-view` (FR-2) and attested counts (FR-4).
+  [`harvesting.md`](../harvesting.md) describes what ships.
 - Author: Jon Hansing (via Claude)
 - Date: 2026-08-11
 - Audience: the engineering session picking this up in `isomorphic-app`
@@ -10,8 +14,8 @@
 
 ## 1. Summary
 
-A brain has exactly one content primitive: the **page**, which models a _concept_. There is
-no home for a **record**: a dated occurrence that points at concepts. This PRD asks for one.
+When this was written, a brain had exactly one content primitive: the **page**, which models a
+_concept_. There was no home for a **record**: a dated occurrence that points at concepts. This PRD asks for one.
 
 Concepts are stable and few. Activity against them is dated, high-volume, and unbounded.
 Forcing the second into the first is the failure this fixes: a page per event evicts concept

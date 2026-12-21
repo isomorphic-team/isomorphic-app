@@ -1,17 +1,21 @@
 # Isomorphic
 
-**A team knowledge base that lives in a GitHub repository, and that Claude, or any MCP client,
-can search, read, edit, and render as an interactive app inside the conversation.**
+**Isomorphic is an open-source experiment in collective intelligence: what can people and AI do
+together that neither can do alone?**
 
-Your knowledge is markdown in a git repo you own. Isomorphic is the layer that lets an LLM
-maintain it: a Model Context Protocol server with a librarian's toolkit, a content index that
-keeps reads fast at any size, computed views, and an in-client viewer and WYSIWYG editor so a
-non-technical teammate never has to open GitHub.
+We're building an app to find out. People and their AI assistants work from the same pages. AI
+writes down what the team learns, points out where pages disagree and brings decisions back when
+it's time to check them. People decide what's true and what to do next.
+
+The app is a Model Context Protocol (MCP) server with a viewer and editor that open inside the
+conversation or in a browser tab. It works with Claude and any other MCP client. Your team's
+pages are plain markdown, kept in a GitHub repository, a Google Drive folder or the
+deployment's own storage.
 
 ![The page viewer: frontmatter as properties, a table and count computed from the pages that link here, and the linked references below](docs/images/viewer.png)
 
 [Getting started](docs/getting-started.md) · [Self-hosting](docs/self-hosting.md) ·
-[Architecture](docs/architecture.md) ·
+[Architecture](docs/architecture.md) · [What it is for](docs/product-spine.md) ·
 [Licensing](docs/licensing.md) · [Contributing](CONTRIBUTING.md) ·
 [Invariants](CLAUDE.md) · [Building with Claude Code](docs/building-with-claude.md) ·
 [Roadmap](docs/roadmap.md)
@@ -31,7 +35,8 @@ with `claude mcp add --transport http isomorphic-local http://127.0.0.1:8788/mcp
 MCP host at all.
 
 **To self-host for a team you need:** a Cloudflare account (Workers, Durable Objects, D1, KV; the free tier is
-enough for a small team), a GitHub repository for the brain, and a GitHub token or GitHub App.
+enough for a small team) and a GitHub token or GitHub App. A deployment with one shared token
+keeps its brain in a GitHub repository.
 For one person on one machine, `pnpm try` above needs only Node 24 and git. There is no Docker
 image and no Postgres path; Cloudflare is the only supported deploy target for a shared
 instance. [Self-hosting](docs/self-hosting.md) has the four paths, from two minutes to two hours.
@@ -57,15 +62,16 @@ to start. Isomorphic is for what goes wrong after that:
 
 ## What works where
 
-The server never calls a model. It is an MCP server; the client brings the model, and any
-client that speaks the protocol works.
+The client brings the model, and any client that speaks MCP works. The server calls a model in
+one place: the enterprise check for pages that contradict each other, which runs only for an
+entitled organization on a deployment whose operator configured a model provider.
 
 | Surface                                                                                          | Works with                                                                                                                                                                                                                                                                                         |
 | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **The tools:** search, read, write, move, validate, computed views, import, brain-authored tools | Any MCP client over Streamable HTTP, with OAuth 2.1 or a bearer token: claude.ai, Claude Code, Claude Desktop, the MCP Inspector, and anything else that speaks MCP.                                                                                                                               |
 | **The in-conversation app:** viewer, WYSIWYG editor, file tree, graph, activity, roster          | Hosts that implement the [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) extension. claude.ai renders it; the MCP Inspector and VS Code Copilot do too, which is how we tell a host problem from a server problem. In a host without it the tools still work and return text. |
 | **The same app in a browser tab**                                                                | Any browser, no MCP host: `/b/<owner>/<repo>/<path>` on a multi-tenant deployment, signed in with the same email link, and `/b/local/<folder>` from `pnpm try`.                                                                                                                                    |
-| **Reading and editing the brain itself**                                                         | Anything that reads markdown: github.com, Obsidian, `grep`, a pull request. The brain is a plain git repository and needs none of this software.                                                                                                                                                   |
+| **Reading and editing the brain itself**                                                         | Anything that reads markdown: github.com, Obsidian, `grep`, a pull request. A brain is plain markdown, so you can read it without this software.                                                                                                                                                   |
 
 > Open source under [AGPL-3.0-only](LICENSE). Run it, fork it, deploy it for your own company,
 > sell services around it. If you modify it and let others use your version over a network,
@@ -77,21 +83,26 @@ client that speaks the protocol works.
 
 ## Why this exists
 
-Writing knowledge down is a separate job from doing the work, which is why it does not get
-done. LLMs are good at that separate job and bad at doing it into a database whose shape they
-cannot see.
+Most people use AI alone. You explain your work to an assistant, it helps, and your team never
+sees what either of you learned. The next person starts over.
 
-So the substrate is one markdown file per concept, in a normal git repository, in the
+Isomorphic tries a different way of working. Your team and its AI assistants read and write the
+same pages: what you know, what you've decided and what you expect to happen. When you make a
+decision, you write down the result you expect and a date to check it. When the date comes, you
+record what happened. If you were wrong, you change what the team believes, and everyone's
+assistant works from the new version.
+
+We want to learn whether a team that works this way makes better decisions. You can run
+Isomorphic, change it and test the idea yourself.
+
+Each page is one markdown file about one thing, in the
 [Open Knowledge Format](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md).
-You can read it on github.com, edit it in Obsidian, grep it, diff it, and review a change in a
-pull request. If you stop using Isomorphic tomorrow you still have everything.
+In a GitHub repository you can read it on github.com, edit it in Obsidian, grep it, diff it and
+review a change in a pull request. If you stop using Isomorphic tomorrow you still have
+everything.
 
-The larger aim is people and AI doing together what neither could alone. The brain is where
-they meet: the agent does the writing down and the upkeep nobody has time for, people decide
-what matters and what a finding means, and both read and write the same files. Past one brain,
-that means brains that agree with each other, and then an organization that states what it
-expects and learns from what happens.
-[`docs/product-spine.md`](docs/product-spine.md) says how each feature serves that.
+[`docs/product-spine.md`](docs/product-spine.md) says what each feature is for and what is not
+built yet.
 
 ## Features
 
@@ -114,13 +125,10 @@ Every tool is listed, grouped by what it is for. The gate each one sits behind i
   inlined as sections of a folder note, pages missing a `type:`, two pages answering to one
   title, orphans, folder notes that list none of their pages, two pages telling the same story,
   and unanswered import questions. **`resolve`** records a decision on any finding by its key
-  so it stops being reported. For “What’s due?” pass `focus: "due"` to `validate`. For
-  “Which questions still need answers?” use `focus: "questions"`. That reads only
-  `wiki/open-questions.md`. Answer these bullets on the page with `write_page`.
+  so it stops being reported.
 - **`whoami`**: who the server thinks you are, in which org, at which roles.
 
-Indexed reads compare the branch HEAD with the derived D1 index first. The questions-only
-read goes directly to the page in the brain’s store. Neither path requires a webhook.
+Indexed reads compare the branch HEAD with the derived D1 index first, so no webhook is needed.
 
 ### Write
 
@@ -138,13 +146,35 @@ read goes directly to the page in the brain’s store. Neither path requires a w
   download link valid for 15 minutes.
 - **`configure_brain`**: tell an adopted repository where its content lives, for a repo whose
   markdown sits under `docs/` or elsewhere. Writes `.isomorphic.json`, which also holds the
-  optional list of frontmatter keys to index. Also renames a brain, and moves one between its
-  GitHub repository and storage the deployment holds itself.
+  optional list of frontmatter keys to index. Also renames a brain, and moves one between
+  GitHub, Google Drive and the deployment's own storage.
 
-Every write is one atomic commit, or a pull request when the default branch is protected,
-detected automatically. An identical retry inside ten minutes, the kind a client
+In a GitHub repository, every write is one atomic commit, or a pull request when the default
+branch is protected, detected automatically. An identical retry inside ten minutes, the kind a client
 sends after a gateway timeout, is answered from a ledger rather than applied twice, so a
 retried append does not duplicate and a retried create does not fail claiming the page exists.
+
+### Decisions and results
+
+- **Write down what you expect.** A decision gets its own page with `expected`, the result you
+  expect, and `check_at`, the date to look. `tests` links it to the belief it tests.
+- **Ask “What’s due?”** `validate` with `focus: "due"` lists decisions to check, now and in the
+  next seven days. A conversation also opens with the number past due in your active brain.
+  Nothing reminds you outside a conversation.
+- **Record what happened.** Set `outcome` and the reply puts it beside what you expected, so
+  your assistant can suggest what to revise. You decide whether the belief changes.
+- **Ask “Which questions still need answers?”** `focus: "questions"` lists the unanswered ones
+  in `wiki/open-questions.md`, read straight from the page. Answer them there.
+- **Ask what is open everywhere.** `validate` with `scope: "org"` makes one list from every
+  brain you can open in the organization.
+
+### Records of what happened
+
+A brain can declare tables of dated events, such as meetings or customer calls, whose rows link
+to its pages. Your AI client reads your mail, meetings or documents through its own connectors
+and proposes rows with `sync_records`. You approve each one before it is saved. `search_pages`
+counts, groups and filters the rows, and an event can support or challenge a belief written on
+a page. [`docs/harvesting.md`](docs/harvesting.md) has a prompt to start from.
 
 ### Computed views
 
@@ -174,7 +204,8 @@ which means Claude authoring Claude's own future tools. Capped at 25 per brain.
 - **`brains`** / **`switch_brain`**: the list of brains you can reach (as data; the switcher
   lives in the app), and the brain every later call targets. Every tool also takes an explicit
   `brain` argument.
-- **`create_brain`**: scaffold a fresh repository under the org and switch to it.
+- **`create_brain`**: start a new brain and switch to it. Its files go in a GitHub repository, in
+  your Google Drive or in the deployment's own storage.
 - **`connect_brain`** / **`disconnect_brain`**: adopt an existing repository of markdown, or
   drop it from the org, deleting Isomorphic's copy of its index and review data (the
   repository itself is untouched). `connect_brain` also moves a brain
@@ -260,6 +291,8 @@ the server, with deterministic detectors and no model, so nothing leaves your de
 
 `validate` also finds where pages have drifted: near-duplicates with each folder's template
 ignored, and pages sharing an `email` or another identifier, which may describe one person.
+The enterprise contradictions check sends page text to the model provider the operator
+configured, and reports pages that contradict each other as findings for a person to settle.
 
 These are guardrails, not a guarantee. Detection never blocks a write. A pattern cannot see
 confidential prose, such as a price or a contract term. Data pushed straight to the repository
@@ -378,7 +411,7 @@ Three programs share one `src/`:
 The split is load-bearing: anything under `src/lib/` is imported by both, so it **cannot use
 `node:*` modules**. Four tsconfigs enforce it and `pnpm typecheck` runs all four.
 
-A brain repository is:
+A brain is:
 
 ```
 your-brain/

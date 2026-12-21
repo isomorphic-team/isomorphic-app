@@ -99,8 +99,9 @@ The things most likely to hurt you:
 - `AUTH_MODE=static` uses a single shared bearer token with no per-user identity and no roles.
   It is fine for one person on a private brain and is not an access-control model. Generate the
   token with `openssl rand -hex 32` and do not reuse it anywhere.
-- Brains are ordinary GitHub repositories. GitHub's own permissions on that repository are part
-  of your security boundary. A brain that should be private should be a private repo.
+- A brain in a GitHub repository is protected by GitHub's own permissions too, so they are part
+  of your security boundary. A brain that should be private should be a private repo. For a brain
+  in Google Drive, the same goes for who can open the folder.
 - Access inside a brain is all or nothing: anyone who can open a brain can read every page and
   file in it, whatever folder it sits in. Material only some people should see belongs in a
   separate brain.
