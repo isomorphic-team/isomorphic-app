@@ -311,6 +311,11 @@ Roadmap step 2 extends the `validate` / `resolve` pattern into one findings queu
   with pages of the other brain: each page's three best search hits on its title there, in
   both directions, counting only a page that holds every word of the title. Inside one brain
   a single shared word is enough; between two it pairs a long page with everything.
+  A page is also paired with one it names by path or web address when both carry a `stage`,
+  `state` or `status` and share no value (`ee/review/linked-status.ts`): a client page and
+  its agreement seldom share a title. That pair skips the screen, and the prompt asks whether
+  one page still shows as pending what the other records as done. Inside one brain linked
+  pages are not paired this way. How well the model answers has not been measured.
   `pnpm consolidate:report <folder> --against <other folder>` lists the pairs for no spend,
   and with `--models` runs the pass. The caller is an admin of the brain the pass runs from and can open the
   other. A finding lands in both brains' queues: in the first with the other brain's page

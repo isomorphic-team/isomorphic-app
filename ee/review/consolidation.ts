@@ -10,12 +10,15 @@
 //
 // Stages per pair:
 //   1. Candidates: each page's RELATED_PER_PAGE best search hits on its title, plus the
-//      near-duplicate and same-identifier tensions.
+//      near-duplicate and same-identifier tensions. Between brains, also a page and one it
+//      links whose status fields differ (linked-status.ts).
 //      A page marked `status: deprecated` is no candidate and has none.
 //   2. Pre-scan: a page with a high-severity detection never reaches the gateway.
 //   3. Screen, when the gateway has Jev: a pair Jev scores under JEV_GATE for contradiction
 //      goes no further. A pair with a page over JEV_MAX_PAGE_CHARS skips the screen rather
-//      than being cut, and a screen that errors lets the pair through.
+//      than being cut, and a screen that errors lets the pair through. A linked-status pair
+//      skips it too: the screen asks about contradicting facts, and a page that lags reads as
+//      true for its date.
 //   4. Triage in one Haiku request: the model lists each disagreement, quoting both
 //      sides, says whether dates or scope explain it, which version stands, and proposes
 //      one action.
@@ -80,6 +83,14 @@ import {
 	type Gateway,
 	type Question
 } from './gateway.ts';
+import {
+	LINKED_STATUS_RULE,
+	lifecycleOf,
+	linkedStatusPairs,
+	linkedStatusPrompt,
+	pairId,
+	type LinkedStatus
+} from './linked-status.ts';
 
 // Pairs one call plans. The clock decides how many it checks: a step starts no new batch
 // once STEP_TIME_MS have passed, so a call ends inside a host's tool timeout however slow
@@ -352,13 +363,20 @@ Report only real disagreements about the same thing. Different facts about diffe
 
 // The pair, plus the fact labels the brain already uses, so the same fact gets the same
 // label whichever pair raises it.
-export function triagePrompt(a: PageText, b: PageText, knownFacts: readonly string[] = []): string {
+// `linked` adds the statuses of a pair that is checked for status drift.
+export function triagePrompt(
+	a: PageText,
+	b: PageText,
+	knownFacts: readonly string[] = [],
+	linked?: LinkedStatus
+): string {
 	const page = (label: string, p: PageText) =>
 		`<page_${label} path="${pagePath(p)}" title="${p.title.replace(/"/g, "'")}">\n${p.content}\n</page_${label}>`;
 	const facts = knownFacts.length
 		? `\n\n<known_facts>\n${knownFacts.join('\n')}\n</known_facts>`
 		: '';
-	return `${page('a', a)}\n\n${page('b', b)}${facts}`;
+	const statuses = linked ? linkedStatusPrompt(a, b, linked) : '';
+	return `${page('a', a)}\n\n${page('b', b)}${facts}${statuses}`;
 }
 
 // A page's block structure: fences, headings, and each run of table rows or list items.
@@ -613,32 +631,34 @@ const pairFingerprint = (version: string, shaA: string, shaB: string) =>
 // A digest of everything that decides a pair's answer: the prompts, the schema, the gates
 // and the models. Part of every pair's fingerprint, so changing any of it makes every pair
 // worth checking again.
-let versionMemo: Promise<string> | null = null;
-function checkVersion(): Promise<string> {
-	versionMemo ??= crypto.subtle
-		.digest(
-			'SHA-256',
-			new TextEncoder().encode(
-				JSON.stringify([
-					TRIAGE_SYSTEM,
-					TRIAGE_SCHEMA,
-					JEV_CONFLICT_QUESTION,
-					MISLEADING_QUESTION,
-					JEV_GATE,
-					MIN_MISLEADING,
-					JEV_MAX_PAGE_CHARS,
-					JEV_CLAIM_PAGE_CHARS,
-					HAIKU_MODEL,
-					JEV_MODEL
-				])
+// A linked-status pair has its own, which adds LINKED_STATUS_RULE, so a pair checked before
+// it became one is checked again and no other pair is.
+let versionMemo: Promise<{ pair: string; linked: string }> | null = null;
+function checkVersions(): Promise<{ pair: string; linked: string }> {
+	const digest = async (parts: readonly unknown[]) =>
+		[
+			...new Uint8Array(
+				await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(parts)))
 			)
-		)
-		.then((d) =>
-			[...new Uint8Array(d)]
-				.map((b) => b.toString(16).padStart(2, '0'))
-				.join('')
-				.slice(0, 16)
-		);
+		]
+			.map((b) => b.toString(16).padStart(2, '0'))
+			.join('')
+			.slice(0, 16);
+	const parts = [
+		TRIAGE_SYSTEM,
+		TRIAGE_SCHEMA,
+		JEV_CONFLICT_QUESTION,
+		MISLEADING_QUESTION,
+		JEV_GATE,
+		MIN_MISLEADING,
+		JEV_MAX_PAGE_CHARS,
+		JEV_CLAIM_PAGE_CHARS,
+		HAIKU_MODEL,
+		JEV_MODEL
+	];
+	versionMemo ??= Promise.all([digest(parts), digest([...parts, LINKED_STATUS_RULE])]).then(
+		([pair, linked]) => ({ pair, linked })
+	);
 	return versionMemo;
 }
 
@@ -682,6 +702,30 @@ export async function pageTexts(
 		};
 		return brainId ? otherPage(brainId, page) : page;
 	});
+}
+
+// The pairs between brains to check for status drift. `listings` and `texts` are each brain's
+// pages from `comparablePages` and `pageTexts`, in the same order.
+export function linkedStatusesOf(
+	listings: readonly { fields: ReadonlyMap<string, ReadonlyMap<string, readonly string[]>> }[],
+	texts: readonly (readonly PageText[])[]
+): Map<string, LinkedStatus> {
+	const values = new Map(
+		texts.flatMap((pages, i) =>
+			pages.map((p) => [p.path, lifecycleOf(listings[i].fields.get(pagePath(p)))] as const)
+		)
+	);
+	return linkedStatusPairs(texts.flat(), (p) => values.get(p.path) ?? []);
+}
+
+// Adds each of those pairs to the partners `planStep` takes.
+export function addPartners(
+	partners: Map<string, string[]>,
+	linked: ReadonlyMap<string, LinkedStatus>
+) {
+	for (const { pair } of linked.values()) {
+		partners.set(pair[0], [...(partners.get(pair[0]) ?? []), pair[1]]);
+	}
 }
 
 export interface ConsolidationState {
@@ -853,6 +897,10 @@ export async function advanceConsolidation(
 			partners.set(first, [...(partners.get(first) ?? []), other]);
 		}
 	}
+	const linkedStatuses = t.against
+		? linkedStatusesOf(listings, [homePages, ...otherPages])
+		: new Map<string, LinkedStatus>();
+	addPartners(partners, linkedStatuses);
 
 	const [homeShas, ...otherShas] = await Promise.all([t, ...others].map((b) => b.index.pageShas()));
 	const shas: Record<string, string> = Object.fromEntries(homeShas);
@@ -860,7 +908,7 @@ export async function advanceConsolidation(
 		for (const [path, sha] of otherShas[i]) shas[otherPageId(brain.brainId, path)] = sha;
 	});
 	// What earlier passes checked: a pair whose fingerprint still matches costs nothing.
-	const version = await checkVersion();
+	const versions = await checkVersions();
 	const itemsKind = t.against ? ACROSS_KIND : kind;
 	const lastChecked = state.fresh
 		? new Map<string, string>()
@@ -881,6 +929,7 @@ export async function advanceConsolidation(
 	};
 	const remembered = ([a, b]: Pair): PassItem | null => {
 		if (!shas[a] || !shas[b]) return null;
+		const version = linkedStatuses.has(pairId([a, b])) ? versions.linked : versions.pair;
 		if (!t.against) {
 			return {
 				brainId: t.brainId,
@@ -980,9 +1029,10 @@ export async function advanceConsolidation(
 		};
 		const cut = (p: PageText, max: number) => ({ path: p.path, text: p.content.slice(0, max) });
 		try {
+			const linked = linkedStatuses.get(pairId(pair));
 			// A page too long for Jev skips the screen rather than being cut.
 			const screenable =
-				a.content.length <= JEV_MAX_PAGE_CHARS && b.content.length <= JEV_MAX_PAGE_CHARS;
+				!linked && a.content.length <= JEV_MAX_PAGE_CHARS && b.content.length <= JEV_MAX_PAGE_CHARS;
 			const conflict = screenable
 				? await jevScore(
 						{ a: cut(a, JEV_MAX_PAGE_CHARS), b: cut(b, JEV_MAX_PAGE_CHARS) },
@@ -999,7 +1049,7 @@ export async function advanceConsolidation(
 			}
 			const served = await t.gateway.chatJson<{ claims: Claim[] }>(
 				TRIAGE_SYSTEM,
-				triagePrompt(a, b, knownFacts),
+				triagePrompt(a, b, knownFacts, linked),
 				TRIAGE_SCHEMA as unknown as Record<string, unknown>
 			);
 			count(served.model, served.costUsd);
