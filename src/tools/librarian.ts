@@ -288,6 +288,9 @@ function writeBase(ctx: BrainContext): Promise<Revision> {
 	return ctx.store.writeBase(ctx.locator, ctx.config);
 }
 
+/** Opens the note on a write answered from the retry ledger instead of being made again. */
+export const ALREADY_APPLIED = '(Already applied.';
+
 // The dedupe wrapper the three content writes run inside.
 //
 // A write whose ANSWER was lost (a 502, a timeout, a dropped connection) leaves the
@@ -345,7 +348,7 @@ async function guardedWrite<R>(
 				// the two caller-facing branches are cast at the boundary.
 				onReplay: (attempt) =>
 					ok(
-						`${attempt.summary ?? 'That write already landed.'}\n\n(Already applied. This repeats the answer to an identical ${tool} call from you that finished ${secondsSince(
+						`${attempt.summary ?? 'That write already landed.'}\n\n${ALREADY_APPLIED} This repeats the answer to an identical ${tool} call from you that finished ${secondsSince(
 							attempt.completedAt ?? attempt.startedAt,
 							now
 						)}s ago — nothing was written a second time, so nothing is duplicated. To make the same change twice over, vary it or wait a few minutes.)`
@@ -1070,7 +1073,10 @@ async function linksBetweenBrains(
 }
 
 // Everything a brain's inbox lists, read from its live revision with this caller's role on it.
-async function loadInbox(ctx: BrainContext, deps: LibrarianDeps | undefined): Promise<BrainInbox> {
+export async function loadInbox(
+	ctx: BrainContext,
+	deps: LibrarianDeps | undefined
+): Promise<BrainInbox> {
 	const { store, locator, config, db, brainId, index, role, actorUserId, openIndex } = ctx;
 	// A temporary queue failure must not block an unrelated validation.
 	const pending =
@@ -1108,6 +1114,324 @@ async function loadInbox(ctx: BrainContext, deps: LibrarianDeps | undefined): Pr
 	};
 }
 
+export const writePageInput = z.object({
+	brain: brainArg,
+	path: z
+		.string()
+		.describe(
+			'Content path, e.g. "wiki/research/model-eval.md". Must end in .md. A folder\'s overview/index page MUST be named "index.md" (e.g. "wiki/vendors/index.md"): that makes it the folder note, which the app opens when the folder is clicked. Naming it anything else ("overview.md", "vendors.md") leaves the folder note-less and the page a loose sibling. An index.md is a LISTING of the folder\'s pages (write it as an okf-view, or as links), never a container holding the folder\'s content inline.'
+		),
+	content: z
+		.string()
+		.optional()
+		.describe(
+			'Markdown body, REPLACING the whole body on an existing page (use edits/append to change only part of it). Frontmatter is generated on create and preserved/merged on update (any you include is merged). Omit on an existing page to change only metadata.'
+		),
+	append: z
+		.string()
+		.optional()
+		.describe(
+			'Markdown to add to the END of an existing page, leaving everything above it untouched. Non-destructive: no need to read the page first. Not combinable with content.'
+		),
+	edits: z
+		.array(
+			z.object({
+				find: z
+					.string()
+					.describe(
+						'Exact text to replace, copied verbatim from the page (whitespace included). Keep it SHORT: the smallest phrase that occurs exactly once, never a whole paragraph or table row, since every character must match. To insert, anchor on a short phrase next to the insertion point and repeat it in `replace` with the new text before or after it. If it occurs zero times or more than once the call fails and nothing is written; then add a few words to disambiguate.'
+					),
+				replace: z.string().describe('Text to put in its place (empty string deletes it).')
+			})
+		)
+		.optional()
+		.describe(
+			'Find/replace edits applied in order to an existing page, leaving the rest untouched. Non-destructive: no need to read the whole page first. Not combinable with content.'
+		),
+	title: z
+		.string()
+		.optional()
+		.describe(
+			'Human title. Defaults to the filename on create; retitles on update (inbound links repointed).'
+		),
+	type: z
+		.string()
+		.optional()
+		.describe(
+			'What KIND of thing this page is — a short free-form noun phrase ("Vendor", "Event Series", "Person", "Meeting Note"). This is the one field the Open Knowledge Format requires, and it is not a fixed taxonomy: reuse whatever types the brain already uses (check a sibling page), and coin a new one when nothing fits. Set it on every concept page. If you cannot name a type for something, that is usually a sign it belongs inside another page rather than in its own.'
+		),
+	description: z.string().optional().describe('One-line summary for the index.'),
+	status: z
+		.enum(OKF_PAGE_STATUSES)
+		.optional()
+		.describe(
+			'Optional OKF lifecycle status: draft (not yet reviewed), stable (ready for consumption), or deprecated (kept for links/history but no longer current). Absence means stable. When another page replaces a deprecated one, also name it: `fields: {superseded_by: "/wiki/new-page.md"}`, the path from the brain root with a leading slash.'
+		),
+	fields: fieldsArg,
+	sources: z
+		.array(z.string())
+		.optional()
+		.describe(
+			'What this page was derived from, recorded on create: source/ paths, or URLs. Record them whenever the page restates material from somewhere else — provenance is what lets a reader check a claim later.'
+		),
+	mode: z
+		.enum(['create', 'update', 'upsert'])
+		.optional()
+		.describe(
+			'create = fail if the path exists; update = fail if it does not; upsert (default) = either.'
+		),
+	sha: z
+		.string()
+		.optional()
+		.describe(
+			'Version from read_page or edit_page. Pass it when revising a claim so a concurrent edit stops the save. Optional for ordinary edits.'
+		)
+});
+export type WritePageInput = z.infer<typeof writePageInput>;
+
+/** What `write_page` does, for a `ctx` already gated at `editor`. */
+export async function writePage(ctx: BrainContext, args: WritePageInput) {
+	const { content, title, type, description, status, fields, sources, sha } = args;
+	return guardedWrite(ctx, 'write_page', args, async () => {
+		const { store, locator, config } = ctx;
+		// Refusals that need no page are answered before a round trip is spent.
+		const checked = checkPageWrite(args, config);
+		if (!checked.ok) return fail(checked.error, checked.reason);
+		const { target } = checked;
+
+		// Capture the commit base before reading authoritative content. If the
+		// branch moves afterwards, updateRef rejects this write instead of letting
+		// content read from an older revision overwrite the newer commit.
+		const base = await writeBase(ctx);
+		const existing = await store.readFile(locator, target, base.id);
+		const plan = planPageWrite(args, target, existing, config);
+		if (!plan.ok) return fail(plan.error, plan.reason);
+		if (plan.kind === 'create')
+			return createPageWrite(ctx, base, target, {
+				content,
+				title,
+				type,
+				description,
+				status,
+				fields,
+				sources
+			});
+		return updatePageWrite(ctx, base, existing!, {
+			path: target,
+			content,
+			rawBody: plan.rawBody,
+			changeSummary: plan.changeSummary,
+			title,
+			type,
+			description,
+			status,
+			fields,
+			sha,
+			added: addedText(args)
+		});
+	});
+}
+
+export const movePageInput = z.object({
+	brain: brainArg,
+	path: z
+		.string()
+		.describe(
+			'Current page, folder, or file path, e.g. "wiki/customers/acme.md", "wiki/Projects", or "wiki/Projects/.gitkeep".'
+		),
+	new_path: z
+		.string()
+		.optional()
+		.describe(
+			'Full target path, e.g. "wiki/research/acme.md" (page) or "wiki/Work" (folder). Move to any location and/or rename.'
+		),
+	new_title: z
+		.string()
+		.optional()
+		.describe(
+			'Rename in place (keeps the parent folder). For a page it becomes the new title; for a folder, the new folder name (kept as typed). Ignored if new_path is given.'
+		)
+});
+export type MovePageInput = z.infer<typeof movePageInput>;
+
+/** What `move_page` does, for a `ctx` already gated at `editor`. */
+export async function movePage(ctx: BrainContext, args: MovePageInput) {
+	const { new_path, new_title } = args;
+	const path = normPagePath(args.path);
+	return guardedWrite(ctx, 'move_page', args, async () => {
+		// A path without a .md extension is a folder OR a non-page file, and the
+		// name cannot tell them apart (".gitkeep" is a file, ".obsidian" a folder).
+		// Ask the tree instead of guessing, then hand the answer to the mover that
+		// fits. The tree answers this for EVERY non-page file, attachments included.
+		if (!path.endsWith('.md')) {
+			const cleaned = normFolderPath(path);
+			const base = await writeBase(ctx);
+			const tree = await ctx.store.listTree(ctx.locator, base, { extension: '*' });
+			const kind = nonPageKind(cleaned, tree);
+			if (kind === 'file')
+				return moveFileWrite(ctx, base, tree, { path: cleaned, new_path, new_name: new_title });
+			if (kind === 'folder')
+				return moveFolderWrite(
+					ctx,
+					{ path: cleaned, new_path, new_name: new_title },
+					{ base, tree }
+				);
+			return fail(`No file or folder "${cleaned}" found.`);
+		}
+		const { store, locator, config, author } = ctx;
+		const refusal = writeRefusal(path, config, 'moved');
+		if (refusal) return fail(refusal);
+		const resolved = resolveMoveTarget(path, { new_path, new_name: new_title }, 'page');
+		if (!resolved.ok) return fail(resolved.error);
+		const newPath = resolved.target;
+
+		const base = await writeBase(ctx);
+		const existing = await store.readFile(locator, path, base.id);
+		if (!existing) return fail(`"${path}" does not exist.`);
+
+		const rebased = rebaseMdLinks(existing.content, path, newPath);
+		const { frontmatter, body } = parseFrontmatter(rebased);
+		// pageTitle is the single title resolver (frontmatter > H1 > filename); a
+		// second copy here would repoint links to a name the rest of the system
+		// doesn't call this page.
+		const oldTitle = pageTitle(path, existing.content);
+		if (!isContentPath(newPath, config))
+			return fail(`Can't move to ${newPath} — it's outside this brain's editable content.`);
+		const newTitle = new_title ?? oldTitle;
+		if (newPath === path) return ok(`"${oldTitle}" is already at ${path} — nothing to move.`);
+
+		const tree = await store.listTree(locator, base);
+		if (tree.some((e) => e.path === newPath)) {
+			return fail(`Can't move to ${newPath} — a page already exists there.`);
+		}
+
+		// Only the pages that link to the moving page are fetched (discovered via the
+		// content index), not the whole brain — bounded by inbound-link count. The
+		// linker fetch reuses the tree above, and runs alongside the changelog read.
+		const [linkersRes, log] = await Promise.all([
+			fetchInboundLinkers(ctx, base, path, tree),
+			store.readFile(locator, logPathOf(config), base.id)
+		]);
+		const { pages, truncated } = linkersRes;
+		const today = todayIso();
+		const writes: { path: string; content: string }[] = [];
+		let repointedPages = 0;
+
+		// Repoint inbound links across the wiki.
+		for (const page of pages) {
+			if (page.path === path || isToolMaintained(page.path, config)) continue;
+			let content = page.content;
+			let changed = 0;
+			const md = rewriteMdLinks(content, page.path, path, newPath);
+			content = md.body;
+			changed += md.changed;
+			if (newTitle !== oldTitle) {
+				const wl = rewriteWikiLinks(content, oldTitle, newTitle);
+				content = wl.body;
+				changed += wl.changed;
+			}
+			// A wikilink can also name a page by its FILENAME, so a rename orphans
+			// those unless they move with it (the title lane above only catches the
+			// ones written as the title).
+			if (wikilinkKey(slugOf(newPath)) !== wikilinkKey(slugOf(path))) {
+				const wl = rewriteWikiLinks(content, slugOf(path), slugOf(newPath));
+				content = wl.body;
+				changed += wl.changed;
+			}
+			if (changed > 0) {
+				writes.push({ path: page.path, content });
+				repointedPages++;
+			}
+		}
+
+		// The moved page itself: rebase outbound links, refresh frontmatter.
+		const fm: Frontmatter = { ...(frontmatter ?? {}), title: newTitle, updated: today };
+		writes.push({
+			path: newPath,
+			content: withFrontmatter(fm, body, { onto: rebased })
+		});
+
+		const rec = describeChange({
+			kind: 'move-page',
+			path,
+			newPath,
+			oldTitle,
+			newTitle,
+			repointed: repointedPages,
+			truncated
+		});
+		const entry = changelogWrite(config, log, today, rec.bullet);
+		if (entry) writes.push(entry);
+
+		const outcome = await commitBundle(ctx, {
+			...commitOpts(config, author),
+			...rec.commit,
+			writes,
+			deletes: [path],
+			base
+		});
+		return landed(ctx, outcome, rec.done, rec.proposed);
+	});
+}
+
+export const deletePageInput = z.object({
+	brain: brainArg,
+	path: z
+		.string()
+		.describe(
+			'Page, folder, or file path, e.g. "wiki/projects/old.md", "wiki/Projects", or "wiki/assets/logo.png".'
+		)
+});
+export type DeletePageInput = z.infer<typeof deletePageInput>;
+
+/** What `delete_page` does, for a `ctx` already gated at `editor`. */
+export async function deletePage(ctx: BrainContext, args: DeletePageInput) {
+	const path = normPagePath(args.path);
+	return guardedWrite(ctx, 'delete_page', args, async () => {
+		// A path without a .md extension is a folder OR a non-page file; the tree
+		// says which, for the same reason it does in move_page.
+		if (!path.endsWith('.md')) {
+			const cleaned = normFolderPath(path);
+			const base = await writeBase(ctx);
+			const tree = await ctx.store.listTree(ctx.locator, base, { extension: '*' });
+			const kind = nonPageKind(cleaned, tree);
+			if (kind === 'file') return deleteFileWrite(ctx, base, { path: cleaned });
+			if (kind === 'folder') return deleteFolderWrite(ctx, { path: cleaned }, { base, tree });
+			return fail(`No file or folder "${cleaned}" found.`);
+		}
+		const { store, locator, config, author } = ctx;
+		const refusal = writeRefusal(path, config, 'deleted');
+		if (refusal) return fail(refusal);
+
+		const base = await writeBase(ctx);
+		const existing = await store.readFile(locator, path, base.id);
+		if (!existing) return fail(`"${path}" does not exist.`);
+
+		const title = pageTitle(path, existing.content);
+		// The reference count and the changelog are independent, so they run together.
+		const [refsRes, log] = await Promise.all([
+			inboundRefs(ctx, [path]),
+			store.readFile(locator, logPathOf(config), base.id)
+		]);
+		const { refs, truncated } = refsRes;
+
+		const today = todayIso();
+		const rec = describeChange({ kind: 'delete-page', path, title, refs, truncated });
+		const writes: { path: string; content: string }[] = [];
+		const entry = changelogWrite(config, log, today, rec.bullet);
+		if (entry) writes.push(entry);
+
+		const outcome = await commitBundle(ctx, {
+			...commitOpts(config, author),
+			...rec.commit,
+			writes,
+			deletes: [path],
+			base
+		});
+		return landed(ctx, outcome, rec.done, rec.proposed);
+	});
+}
+
 export function registerLibrarianTools(
 	server: McpServer,
 	getContext: (opts?: TenantOpts) => Promise<BrainContext>,
@@ -1120,122 +1444,9 @@ export function registerLibrarianTools(
 			...toolAnnotations('Write a brain page', 'destructive'),
 			description:
 				'Create a new page, or change an existing one, at a content path you choose (folders are free-form). ONE PAGE = ONE CONCEPT: anything another page should be able to link to — a person, vendor, system, event series, project — gets its own file, never a section inside a bigger page. If you are about to write a heading per item, write a page per item instead. To change PART of a page use `edits` (exact find/replace; each anchor must match exactly once, so keep it to a short phrase) or `append` (add to the end): both leave the rest of the page untouched, so you do not have to read it first and cannot destroy text you have not seen. To change METADATA rather than page text, use `fields` (set or remove any frontmatter key the brain tracks, e.g. done/owner/due) or the title/type/description/status arguments: those leave the body untouched. `content` REPLACES the entire body, so pass it only for a new page or a deliberate full rewrite, and read the page first (read_page) if you did not just write it. OKF lifecycle status is optional: absent means stable; set draft, stable, or deprecated only when the distinction should be explicit. On an existing page frontmatter is preserved and merged, the "updated" date is bumped, a retitle repoints inbound links, and passing none of content/edits/append changes only metadata. Every change is logged. Pass mode: "create" to require a new path (fails if it exists) or "update" to require an existing one. If this call FAILS WITHOUT A RESULT — a timeout, a 502 or any other gateway error, a dropped connection — its outcome is ambiguous and the write may still have landed. Retrying the IDENTICAL call is the safe move: a repeat with the same arguments within a few minutes is recognised as a retry and answered from the first attempt rather than applied twice. Change anything about the call and that no longer holds, so read the page before retrying a changed one: a repeated create fails if the first attempt landed, and a repeated append would duplicate the text.',
-			inputSchema: z.object({
-				brain: brainArg,
-				path: z
-					.string()
-					.describe(
-						'Content path, e.g. "wiki/research/model-eval.md". Must end in .md. A folder\'s overview/index page MUST be named "index.md" (e.g. "wiki/vendors/index.md"): that makes it the folder note, which the app opens when the folder is clicked. Naming it anything else ("overview.md", "vendors.md") leaves the folder note-less and the page a loose sibling. An index.md is a LISTING of the folder\'s pages (write it as an okf-view, or as links), never a container holding the folder\'s content inline.'
-					),
-				content: z
-					.string()
-					.optional()
-					.describe(
-						'Markdown body, REPLACING the whole body on an existing page (use edits/append to change only part of it). Frontmatter is generated on create and preserved/merged on update (any you include is merged). Omit on an existing page to change only metadata.'
-					),
-				append: z
-					.string()
-					.optional()
-					.describe(
-						'Markdown to add to the END of an existing page, leaving everything above it untouched. Non-destructive: no need to read the page first. Not combinable with content.'
-					),
-				edits: z
-					.array(
-						z.object({
-							find: z
-								.string()
-								.describe(
-									'Exact text to replace, copied verbatim from the page (whitespace included). Keep it SHORT: the smallest phrase that occurs exactly once, never a whole paragraph or table row, since every character must match. To insert, anchor on a short phrase next to the insertion point and repeat it in `replace` with the new text before or after it. If it occurs zero times or more than once the call fails and nothing is written; then add a few words to disambiguate.'
-								),
-							replace: z.string().describe('Text to put in its place (empty string deletes it).')
-						})
-					)
-					.optional()
-					.describe(
-						'Find/replace edits applied in order to an existing page, leaving the rest untouched. Non-destructive: no need to read the whole page first. Not combinable with content.'
-					),
-				title: z
-					.string()
-					.optional()
-					.describe(
-						'Human title. Defaults to the filename on create; retitles on update (inbound links repointed).'
-					),
-				type: z
-					.string()
-					.optional()
-					.describe(
-						'What KIND of thing this page is — a short free-form noun phrase ("Vendor", "Event Series", "Person", "Meeting Note"). This is the one field the Open Knowledge Format requires, and it is not a fixed taxonomy: reuse whatever types the brain already uses (check a sibling page), and coin a new one when nothing fits. Set it on every concept page. If you cannot name a type for something, that is usually a sign it belongs inside another page rather than in its own.'
-					),
-				description: z.string().optional().describe('One-line summary for the index.'),
-				status: z
-					.enum(OKF_PAGE_STATUSES)
-					.optional()
-					.describe(
-						'Optional OKF lifecycle status: draft (not yet reviewed), stable (ready for consumption), or deprecated (kept for links/history but no longer current). Absence means stable. When another page replaces a deprecated one, also name it: `fields: {superseded_by: "/wiki/new-page.md"}`, the path from the brain root with a leading slash.'
-					),
-				fields: fieldsArg,
-				sources: z
-					.array(z.string())
-					.optional()
-					.describe(
-						'What this page was derived from, recorded on create: source/ paths, or URLs. Record them whenever the page restates material from somewhere else — provenance is what lets a reader check a claim later.'
-					),
-				mode: z
-					.enum(['create', 'update', 'upsert'])
-					.optional()
-					.describe(
-						'create = fail if the path exists; update = fail if it does not; upsert (default) = either.'
-					),
-				sha: z
-					.string()
-					.optional()
-					.describe(
-						'Version from read_page or edit_page. Pass it when revising a claim so a concurrent edit stops the save. Optional for ordinary edits.'
-					)
-			})
+			inputSchema: writePageInput
 		},
-		async (args) => {
-			const { content, title, type, description, status, fields, sources, sha, brain } = args;
-			const ctx = await getContext({ requires: 'editor', brain });
-			return guardedWrite(ctx, 'write_page', args, async () => {
-				const { store, locator, config } = ctx;
-				// Refusals that need no page are answered before a round trip is spent.
-				const checked = checkPageWrite(args, config);
-				if (!checked.ok) return fail(checked.error, checked.reason);
-				const { target } = checked;
-
-				// Capture the commit base before reading authoritative content. If the
-				// branch moves afterwards, updateRef rejects this write instead of letting
-				// content read from an older revision overwrite the newer commit.
-				const base = await writeBase(ctx);
-				const existing = await store.readFile(locator, target, base.id);
-				const plan = planPageWrite(args, target, existing, config);
-				if (!plan.ok) return fail(plan.error, plan.reason);
-				if (plan.kind === 'create')
-					return createPageWrite(ctx, base, target, {
-						content,
-						title,
-						type,
-						description,
-						status,
-						fields,
-						sources
-					});
-				return updatePageWrite(ctx, base, existing!, {
-					path: target,
-					content,
-					rawBody: plan.rawBody,
-					changeSummary: plan.changeSummary,
-					title,
-					type,
-					description,
-					status,
-					fields,
-					sha,
-					added: addedText(args)
-				});
-			});
-		}
+		async (args) => writePage(await getContext({ requires: 'editor', brain: args.brain }), args)
 	);
 
 	// ---------- move_page ----------
@@ -1245,146 +1456,9 @@ export function registerLibrarianTools(
 			...toolAnnotations('Move or rename a page or folder', 'destructive'),
 			description:
 				"Move a page (or a whole folder and everything under it) to a different location and/or rename it. Every link pointing at the moved page(s) from other pages is repointed in the same save, and the moved content's own links keep working. Nothing dangles. Pass a folder path (no .md extension) to move or rename an entire subtree; moving a folder ONTO an existing one merges them, and is refused only if a page would be overwritten. If this call FAILS WITHOUT A RESULT (a timeout, a 502 or any other gateway error, a dropped connection), retrying the identical call is safe: a repeat with the same arguments within a few minutes is recognised as a retry rather than applied twice. A move lands whole or not at all, so if you change the call, check whether the page is already at the destination before retrying.",
-			inputSchema: z.object({
-				brain: brainArg,
-				path: z
-					.string()
-					.describe(
-						'Current page, folder, or file path, e.g. "wiki/customers/acme.md", "wiki/Projects", or "wiki/Projects/.gitkeep".'
-					),
-				new_path: z
-					.string()
-					.optional()
-					.describe(
-						'Full target path, e.g. "wiki/research/acme.md" (page) or "wiki/Work" (folder). Move to any location and/or rename.'
-					),
-				new_title: z
-					.string()
-					.optional()
-					.describe(
-						'Rename in place (keeps the parent folder). For a page it becomes the new title; for a folder, the new folder name (kept as typed). Ignored if new_path is given.'
-					)
-			})
+			inputSchema: movePageInput
 		},
-		async (args) => {
-			const { new_path, new_title, brain } = args;
-			const path = normPagePath(args.path);
-			const ctx = await getContext({ requires: 'editor', brain });
-			return guardedWrite(ctx, 'move_page', args, async () => {
-				// A path without a .md extension is a folder OR a non-page file, and the
-				// name cannot tell them apart (".gitkeep" is a file, ".obsidian" a folder).
-				// Ask the tree instead of guessing, then hand the answer to the mover that
-				// fits. The tree answers this for EVERY non-page file, attachments included.
-				if (!path.endsWith('.md')) {
-					const cleaned = normFolderPath(path);
-					const base = await writeBase(ctx);
-					const tree = await ctx.store.listTree(ctx.locator, base, { extension: '*' });
-					const kind = nonPageKind(cleaned, tree);
-					if (kind === 'file')
-						return moveFileWrite(ctx, base, tree, { path: cleaned, new_path, new_name: new_title });
-					if (kind === 'folder')
-						return moveFolderWrite(
-							ctx,
-							{ path: cleaned, new_path, new_name: new_title },
-							{ base, tree }
-						);
-					return fail(`No file or folder "${cleaned}" found.`);
-				}
-				const { store, locator, config, author } = ctx;
-				const refusal = writeRefusal(path, config, 'moved');
-				if (refusal) return fail(refusal);
-				const resolved = resolveMoveTarget(path, { new_path, new_name: new_title }, 'page');
-				if (!resolved.ok) return fail(resolved.error);
-				const newPath = resolved.target;
-
-				const base = await writeBase(ctx);
-				const existing = await store.readFile(locator, path, base.id);
-				if (!existing) return fail(`"${path}" does not exist.`);
-
-				const rebased = rebaseMdLinks(existing.content, path, newPath);
-				const { frontmatter, body } = parseFrontmatter(rebased);
-				// pageTitle is the single title resolver (frontmatter > H1 > filename); a
-				// second copy here would repoint links to a name the rest of the system
-				// doesn't call this page.
-				const oldTitle = pageTitle(path, existing.content);
-				if (!isContentPath(newPath, config))
-					return fail(`Can't move to ${newPath} — it's outside this brain's editable content.`);
-				const newTitle = new_title ?? oldTitle;
-				if (newPath === path) return ok(`"${oldTitle}" is already at ${path} — nothing to move.`);
-
-				const tree = await store.listTree(locator, base);
-				if (tree.some((e) => e.path === newPath)) {
-					return fail(`Can't move to ${newPath} — a page already exists there.`);
-				}
-
-				// Only the pages that link to the moving page are fetched (discovered via the
-				// content index), not the whole brain — bounded by inbound-link count. The
-				// linker fetch reuses the tree above, and runs alongside the changelog read.
-				const [linkersRes, log] = await Promise.all([
-					fetchInboundLinkers(ctx, base, path, tree),
-					store.readFile(locator, logPathOf(config), base.id)
-				]);
-				const { pages, truncated } = linkersRes;
-				const today = todayIso();
-				const writes: { path: string; content: string }[] = [];
-				let repointedPages = 0;
-
-				// Repoint inbound links across the wiki.
-				for (const page of pages) {
-					if (page.path === path || isToolMaintained(page.path, config)) continue;
-					let content = page.content;
-					let changed = 0;
-					const md = rewriteMdLinks(content, page.path, path, newPath);
-					content = md.body;
-					changed += md.changed;
-					if (newTitle !== oldTitle) {
-						const wl = rewriteWikiLinks(content, oldTitle, newTitle);
-						content = wl.body;
-						changed += wl.changed;
-					}
-					// A wikilink can also name a page by its FILENAME, so a rename orphans
-					// those unless they move with it (the title lane above only catches the
-					// ones written as the title).
-					if (wikilinkKey(slugOf(newPath)) !== wikilinkKey(slugOf(path))) {
-						const wl = rewriteWikiLinks(content, slugOf(path), slugOf(newPath));
-						content = wl.body;
-						changed += wl.changed;
-					}
-					if (changed > 0) {
-						writes.push({ path: page.path, content });
-						repointedPages++;
-					}
-				}
-
-				// The moved page itself: rebase outbound links, refresh frontmatter.
-				const fm: Frontmatter = { ...(frontmatter ?? {}), title: newTitle, updated: today };
-				writes.push({
-					path: newPath,
-					content: withFrontmatter(fm, body, { onto: rebased })
-				});
-
-				const rec = describeChange({
-					kind: 'move-page',
-					path,
-					newPath,
-					oldTitle,
-					newTitle,
-					repointed: repointedPages,
-					truncated
-				});
-				const entry = changelogWrite(config, log, today, rec.bullet);
-				if (entry) writes.push(entry);
-
-				const outcome = await commitBundle(ctx, {
-					...commitOpts(config, author),
-					...rec.commit,
-					writes,
-					deletes: [path],
-					base
-				});
-				return landed(ctx, outcome, rec.done, rec.proposed);
-			});
-		}
+		async (args) => movePage(await getContext({ requires: 'editor', brain: args.brain }), args)
 	);
 
 	// ---------- delete_page ----------
@@ -1394,63 +1468,9 @@ export function registerLibrarianTools(
 			...toolAnnotations('Delete a page or folder', 'destructive'),
 			description:
 				'Remove a page (or a whole folder and everything under it) from the wiki. The deletion is logged. If other pages still link into what you deleted, they are listed so the references can be cleaned up. Pass a folder path (no .md extension) to delete an entire subtree, or the path of a non-page file (an image, a folder marker) to delete just that file. If this call FAILS WITHOUT A RESULT (a timeout, a 502 or any other gateway error, a dropped connection), retrying the identical call is safe: a repeat with the same arguments within a few minutes is recognised as a retry rather than applied twice. A delete lands whole or not at all, so if you change the call, check whether the path still exists before retrying.',
-			inputSchema: z.object({
-				brain: brainArg,
-				path: z
-					.string()
-					.describe(
-						'Page, folder, or file path, e.g. "wiki/projects/old.md", "wiki/Projects", or "wiki/assets/logo.png".'
-					)
-			})
+			inputSchema: deletePageInput
 		},
-		async (args) => {
-			const { brain } = args;
-			const path = normPagePath(args.path);
-			const ctx = await getContext({ requires: 'editor', brain });
-			return guardedWrite(ctx, 'delete_page', args, async () => {
-				// A path without a .md extension is a folder OR a non-page file; the tree
-				// says which, for the same reason it does in move_page.
-				if (!path.endsWith('.md')) {
-					const cleaned = normFolderPath(path);
-					const base = await writeBase(ctx);
-					const tree = await ctx.store.listTree(ctx.locator, base, { extension: '*' });
-					const kind = nonPageKind(cleaned, tree);
-					if (kind === 'file') return deleteFileWrite(ctx, base, { path: cleaned });
-					if (kind === 'folder') return deleteFolderWrite(ctx, { path: cleaned }, { base, tree });
-					return fail(`No file or folder "${cleaned}" found.`);
-				}
-				const { store, locator, config, author } = ctx;
-				const refusal = writeRefusal(path, config, 'deleted');
-				if (refusal) return fail(refusal);
-
-				const base = await writeBase(ctx);
-				const existing = await store.readFile(locator, path, base.id);
-				if (!existing) return fail(`"${path}" does not exist.`);
-
-				const title = pageTitle(path, existing.content);
-				// The reference count and the changelog are independent, so they run together.
-				const [refsRes, log] = await Promise.all([
-					inboundRefs(ctx, [path]),
-					store.readFile(locator, logPathOf(config), base.id)
-				]);
-				const { refs, truncated } = refsRes;
-
-				const today = todayIso();
-				const rec = describeChange({ kind: 'delete-page', path, title, refs, truncated });
-				const writes: { path: string; content: string }[] = [];
-				const entry = changelogWrite(config, log, today, rec.bullet);
-				if (entry) writes.push(entry);
-
-				const outcome = await commitBundle(ctx, {
-					...commitOpts(config, author),
-					...rec.commit,
-					writes,
-					deletes: [path],
-					base
-				});
-				return landed(ctx, outcome, rec.done, rec.proposed);
-			});
-		}
+		async (args) => deletePage(await getContext({ requires: 'editor', brain: args.brain }), args)
 	);
 
 	// ---------- find_inbound_links ----------

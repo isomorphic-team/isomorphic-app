@@ -41,6 +41,14 @@ import {
 	FOOTNOTE,
 	type UsageRow
 } from '../src/lib/usage.ts';
+import {
+	comparisonText,
+	compareCalls,
+	recordToolCall,
+	replyChars,
+	type CallEntry,
+	type CallRow
+} from '../src/lib/call-log.ts';
 import { recordUsage, readUsage } from '../src/lib/usage-store.ts';
 import { registeredTools, wrapToolHandler } from '../src/lib/registered-tools.ts';
 import { FAILURE_REASONS, failureReason } from '../src/lib/failure-reason.ts';
@@ -586,6 +594,90 @@ console.log('\nusage_failures: one reason row per failure, beside its error coun
 		'reason rows add up to the error count, and a success writes none',
 		errors === 4,
 		`errors ${errors}`
+	);
+}
+
+console.log('\ntool_calls: with run_script against without');
+{
+	const { db: raw } = localD1();
+	const db = raw as unknown as Parameters<typeof recordToolCall>[0];
+	const min = 60_000;
+	const call = (at: number, tool: string, outChars: number, over: Partial<CallEntry> = {}) =>
+		recordToolCall(db, {
+			at,
+			orgId: 'o1',
+			brainId: 'b1',
+			userId: 'u1',
+			tool,
+			ok: true,
+			ms: 100,
+			inChars: 10,
+			outChars,
+			...over
+		});
+	// A scripted burst, a six-call burst, a single read, and another person in between.
+	await call(0, 'search_pages', 500);
+	await call(1 * min, 'run_script', 300, {
+		inChars: 400,
+		run: { brainCalls: 40, pulledChars: 90_000, writes: 2, failedWrites: 1 }
+	});
+	for (let i = 0; i < 6; i++) await call((10 + i) * min, 'read_page', 1000, { ok: i > 0 });
+	await call(30 * min, 'read_page', 700);
+	await call(1 * min, 'read_page', 9, { userId: 'u2' });
+	const rows = await raw.prepare('SELECT * FROM tool_calls').all<CallRow>();
+	const c = compareCalls(rows.results);
+	check(
+		'a burst ends at the gap and holds one person',
+		c.withScript.bursts === 1 && c.withoutMultiStep.bursts === 1 && c.withoutAll.bursts === 3,
+		JSON.stringify(c)
+	);
+	check(
+		'calls, characters and errors are compared per burst',
+		c.withScript.calls === 2 &&
+			c.withScript.outChars === 800 &&
+			c.withScript.inChars === 410 &&
+			c.withoutMultiStep.calls === 6 &&
+			c.withoutMultiStep.outChars === 6000 &&
+			Math.abs(c.withoutMultiStep.errorRate - 1 / 6) < 1e-9,
+		JSON.stringify(c)
+	);
+	check(
+		'a run says what stayed inside the script',
+		JSON.stringify(c.scripts) ===
+			JSON.stringify({
+				runs: 1,
+				failed: 0,
+				brainCalls: 40,
+				pulledChars: 90_000,
+				outChars: 300,
+				writes: 2,
+				failedWrites: 1
+			}),
+		JSON.stringify(c.scripts)
+	);
+	const text = comparisonText(rows.results) ?? '';
+	check(
+		'the comparison reads as text',
+		/With run_script: 1 bursts; median 2 calls, 800 characters/.test(text) &&
+			/40 brain calls inside; they read 90,000 characters/.test(text),
+		text
+	);
+	check('nothing logged says nothing', comparisonText([]) === null);
+	check('no calls compare as zeroes', compareCalls([]).withScript.calls === 0);
+	check(
+		'the reply is measured by its text blocks',
+		replyChars({ content: [{ text: 'abc' }, { type: 'image', data: 'x'.repeat(99) }] }) === 3 &&
+			replyChars(undefined) === 0
+	);
+	const heard: unknown[] = [];
+	const wrapped = countedCall(async (a: { n: number }) => ({ content: [{ text: String(a.n) }] }), {
+		before: (a) => heard.push(a.n),
+		after: (ok, _reason, result) => heard.push(ok, replyChars(result))
+	});
+	await wrapped({ n: 42 });
+	check(
+		'the counting wrapper hands over the arguments and the result',
+		heard.join() === '42,true,2'
 	);
 }
 

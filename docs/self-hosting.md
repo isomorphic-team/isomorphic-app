@@ -493,6 +493,21 @@ zero-data-retention endpoints. A page holding a credential or card number is nev
 see what a pass would find before deploying anything, run it over a local copy:
 `pnpm consolidate:report <folder> --models --cap 1`.
 
+**Scripts over a brain (experimental, optional).** `run_script` runs a script your AI assistant
+writes, which can read and change one brain, in a sandbox with no network. It needs the Workers
+Paid plan. Set `CODE_MODE=1` (in `.dev.vars`, or as a repository variable for the deploy
+workflow) to bind the sandbox. Where people sign in, also name who gets the tool, by the email
+address they sign in with, separated by commas, or `*` for everyone. Until you do, nobody has it:
+
+```sh
+pnpm exec wrangler secret put CODE_MODE_USERS
+```
+
+Writes commit as the script runs, and a script that fails partway leaves the ones it made. With
+`USAGE_ANALYTICS` on, each tool call by the people named is logged in your D1 database as sizes,
+times and counts, never content; `pnpm code-mode:report` compares work with
+scripts and without from an export of that table.
+
 **Backups.** A brain on GitHub is a git repository, so it is already backed up everywhere it
 is cloned. A brain the deployment holds itself is not: set `BACKUP_BUCKET` and `BACKUP_PUBLIC_KEY` and each one is
 backed up to an R2 bucket, encrypted, after it changes

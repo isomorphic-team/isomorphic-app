@@ -15,7 +15,7 @@ export const inboxKinds = [
 	'stale',
 	'structure'
 ] as const;
-type Kind = (typeof inboxKinds)[number];
+export type Kind = (typeof inboxKinds)[number];
 
 function kindOf(key: string): Kind {
 	if (key.startsWith('follow-up:') || isCommitmentKey(key)) return 'due';
@@ -55,7 +55,7 @@ type Reminder = { sourcePath: string; field: string; date: string };
 
 // A brain's open items in inbox order. A dated line that is not a finding gets a cursor key,
 // and is in `reminders` under it.
-function rankedItems(open: OpenFindings) {
+export function rankedItems(open: OpenFindings) {
 	const unique = new Map([...open.due.commitments, ...open.findings.list].map((f) => [f.key, f]));
 	// The cursor for an inline date is navigation only. Do not hand it
 	// to the client as a finding key for resolve.
@@ -77,7 +77,7 @@ function rankedItems(open: OpenFindings) {
 	return { ranked, reminders };
 }
 
-const inboxWarnings = (open: OpenFindings, args: InboxCounts) =>
+export const inboxWarnings = (open: OpenFindings, args: InboxCounts) =>
 	[
 		...(open.warnings ?? []),
 		args.truncated && 'Partial page index.',
@@ -97,7 +97,7 @@ const countsText = (counts: Partial<Record<Kind, number>>) =>
 		.map(([k, n]) => n + ' ' + k)
 		.join(' · ');
 
-const itemOf = (f: Finding, reminder: Reminder | undefined) => ({
+export const itemOf = (f: Finding, reminder: Reminder | undefined) => ({
 	kind: kindOf(f.key),
 	summary: reminder ? f.headline.replace(/^- /, '').replace(/\s+/g, ' ') : summary(f),
 	...(reminder ? { followUp: reminder } : { key: f.key })

@@ -153,6 +153,12 @@ const SETTINGS = [
 		help: 'D1 database id for the content index. Fake by default; --provision fills in the real one.'
 	},
 	{
+		key: 'CODE_MODE',
+		placeholder: '__CODE_MODE__',
+		default: '',
+		help: 'Any value binds the Worker Loader for run_script (needs the Workers Paid plan); the CODE_MODE_USERS secret names who gets the tool. Empty leaves it out.'
+	},
+	{
 		key: 'CF_OAUTH_KV_ID',
 		placeholder: '__OAUTH_KV_ID__',
 		default: 'local0dev0oauth0kv0namespace0id0',

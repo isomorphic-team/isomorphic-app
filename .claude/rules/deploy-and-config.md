@@ -47,6 +47,9 @@ deployment's identity).
   `migrations-index/`, `pnpm db:migrate:index` locally), the only one holding the full-text
   table. `deploy.yml` skips with a warning when `CF_INDEX_D1_DATABASE_ID` is unset and applies
   its migrations before the code. A new or emptied one fills itself on each brain's next read.
+- **The Worker Loader is optional** (`// code-mode:start` ... `// code-mode:end`, kept when
+  `CODE_MODE` is set). Dynamic Workers need the Workers Paid plan, so a default config binds
+  none and `run_script` is not registered. See the code-mode rules file.
 - **Don't hardcode our deployment anywhere.** `src/manifest.ts` takes the OAuth callback origin
   as an argument (`PUBLIC_BASE_URL`); the install-callback page derives its host from the request.
 

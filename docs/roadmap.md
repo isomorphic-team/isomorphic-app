@@ -832,7 +832,8 @@ script and committed by one destructive `apply_changes` call, atomically, after 
 approves a summary the server wrote. Brain-authored tools become saved scripts, and the rarely
 called admin tools leave the model's tool list while staying callable by the app.
 
-In order, each its own pull request: `run_script`, read-only, behind `CODE_MODE`; a measurement
+`run_script` is built behind `CODE_MODE`, for the people `CODE_MODE_USERS` names, with writes that
+commit directly. Next, each its own pull request: a measurement
 on a real host, which decides the rest; saved scripts in place of brain-authored tools; staged
 writes; `org` methods and app-only tools. The last needs code mode on in every deployment,
 which makes Workers Paid a self-hosting requirement.

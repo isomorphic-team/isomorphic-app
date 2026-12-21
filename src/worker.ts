@@ -34,6 +34,8 @@
 import { expireDrafts } from './lib/pending-records.ts';
 import { McpServer, type RegisteredTool } from '@modelcontextprotocol/server';
 import { indexFor, indexRefs, type BrainIndex, type OpenIndex } from './lib/brain-index.ts';
+import { mayRunScripts } from './lib/code-mode.ts';
+import { recordToolCall, replyChars, type CallEntry, type RunStats } from './lib/call-log.ts';
 import { registeredTools, wrapToolHandler } from './lib/registered-tools.ts';
 import { serveMcp, serverOptions } from './lib/mcp-serve.ts';
 import type { IdentityWire, OrgMembershipWire } from './lib/tool-payloads.ts';
@@ -119,6 +121,7 @@ import { pastDueLine } from './lib/open-findings.ts';
 import { todayIso } from './lib/wiki.ts';
 import { assembleHandshake, SERVER_INSTRUCTIONS } from './lib/server-instructions.ts';
 import { registerCoreTools } from './tools/core.ts';
+import { registerCodeModeTools } from './tools/code-mode.ts';
 import { registerMediaTools } from './tools/media.ts';
 import { registerMemberTools } from './tools/members.ts';
 import { registerBrainAccessTools, type AccessContext } from './tools/brain-access.ts';
@@ -158,6 +161,10 @@ import {
 import { toolAnnotations } from './lib/tool-annotations.ts';
 
 interface Env {
+	// The Worker Loader binding (Dynamic Workers), present when setup:config kept the
+	// `code-mode` block. Registers run_script.
+	LOADER?: WorkerLoader;
+
 	// Auth mode selector
 	AUTH_MODE: 'static' | 'oauth';
 
@@ -254,6 +261,10 @@ interface Env {
 	// (src/lib/drive-connection.ts). Without both, no Drive can be connected or read.
 	GOOGLE_CLIENT_ID?: string;
 	GOOGLE_CLIENT_SECRET?: string;
+
+	// Who may use run_script where people sign in: email addresses, or `*` for everyone.
+	// Unset, nobody. See mayRunScripts (src/lib/code-mode.ts).
+	CODE_MODE_USERS?: string;
 
 	// Product feedback (submit_feedback). FEEDBACK_REPO is the "owner/repo" of the
 	// tracker that receives reports; FEEDBACK_TOKEN is a separate narrowly scoped
@@ -762,6 +773,32 @@ class McpSession {
 		);
 	}
 
+	// Whether run_script is offered to this caller. The same people's calls are logged one by
+	// one, so work with it can be compared with work without it.
+	private codeModeOn(): boolean {
+		return (
+			!!this.env.LOADER &&
+			mayRunScripts(this.env.AUTH_MODE === 'oauth', this.props?.email, this.env.CODE_MODE_USERS)
+		);
+	}
+
+	private _runStats?: RunStats;
+
+	// One row in tool_calls, on recordCall's terms: after the result, and never fatal.
+	private logCall(entry: Omit<CallEntry, 'orgId' | 'brainId' | 'userId' | 'run'>): void {
+		const userId = this.props?.user_id;
+		const scope = this._resolvedScope;
+		if (!this.usageEnabled() || !this.codeModeOn() || !userId || !scope) return;
+		this.ctx.waitUntil(
+			recordToolCall(this.env.PLATFORM_DB, {
+				...entry,
+				...scope,
+				userId,
+				run: this._runStats
+			}).catch(() => {})
+		);
+	}
+
 	// The set of user ids that make up the CALLER as a person: the signed-in user plus
 	// every identity linked to it via app_users.person_id (identity-linking). Every
 	// accessible-brains query below unions across these ids, so a person reaches all
@@ -1116,14 +1153,29 @@ class McpSession {
 	// assignment to `tool.handler`. `pnpm test:usage` drives a real dispatch through
 	// that helper.
 	private instrument(name: string, tool: RegisteredTool): void {
+		let started = 0;
+		let inChars = 0;
 		wrapToolHandler(tool, (handler) =>
 			countedCall(handler, {
 				// Per-call, so a handler that never resolves an org records nothing rather
 				// than inheriting the org the previous call in this request resolved.
-				before: () => {
+				before: (...args) => {
 					this._resolvedScope = undefined;
+					this._runStats = undefined;
+					started = Date.now();
+					inChars = JSON.stringify(args[0])?.length ?? 0;
 				},
-				after: (ok, reason) => this.recordCall(name, ok, reason)
+				after: (ok, reason, result) => {
+					this.recordCall(name, ok, reason);
+					this.logCall({
+						tool: name,
+						ok,
+						at: started,
+						ms: Date.now() - started,
+						inChars,
+						outChars: replyChars(result)
+					});
+				}
 			})
 		);
 	}
@@ -1284,6 +1336,17 @@ class McpSession {
 			...findingDeps,
 			orgChecksNow: orgChecks && ((orgId) => runOrgChecksNow(orgChecks, orgId))
 		});
+		if (this.env.LOADER && this.codeModeOn()) {
+			registerCodeModeTools(
+				server,
+				(opts) => this.tenantContext(opts),
+				this.env.LOADER,
+				findingDeps,
+				(stats) => {
+					this._runStats = stats;
+				}
+			);
+		}
 
 		// ---------- bulk import (derived-views PRD Phase 3) ----------
 		// sync_records: non-destructive upsert-by-key from an external source.

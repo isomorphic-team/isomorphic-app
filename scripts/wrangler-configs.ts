@@ -14,7 +14,7 @@ export const WRANGLER_CONFIGS: WranglerConfig[] = [
 	{
 		template: 'wrangler.template.jsonc',
 		output: 'wrangler.jsonc',
-		blocks: []
+		blocks: [{ name: 'code-mode', setting: 'CODE_MODE' }]
 	},
 	{
 		template: 'wrangler.objects.template.jsonc',
