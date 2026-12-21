@@ -84,6 +84,8 @@ export interface BrainConfig extends PathPolicy {
 	// on a schedule, from `"charter": {"orgChecks": true}`. Off unless the brain says so.
 	orgChecks: boolean;
 	ownership?: import('./ownership.ts').OwnershipState;
+	followUps?: import('./follow-ups.ts').FollowUpField[];
+	followUpProblem?: string;
 }
 
 // The per-repo config file, read from the repo root.

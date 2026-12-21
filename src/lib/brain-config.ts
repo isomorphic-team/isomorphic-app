@@ -21,6 +21,7 @@
 // repo on disk) and re-exports the policy for existing importers. Worker-safe (no
 // node:*).
 
+import { parseFollowUps } from './follow-ups.ts';
 import { parseOwnership } from './ownership.ts';
 import type { BrainLocator, BrainStore } from './brain-repo.ts';
 import {
@@ -88,7 +89,7 @@ interface ConfigFile extends LegacyConfigFile {
 	sourceOfTruth?: unknown;
 	writes?: { mode?: unknown; autoMerge?: unknown };
 	index?: { fields?: unknown };
-	review?: { policy?: { mode?: unknown }; identityFields?: unknown };
+	review?: { policy?: { mode?: unknown }; followUps?: unknown; identityFields?: unknown };
 	charter?: { orgChecks?: unknown; owns?: unknown; watches?: unknown };
 }
 
@@ -180,6 +181,8 @@ export async function loadBrainConfig(store: BrainStore, repo: BrainLocator): Pr
 	const rawMode = raw.writes?.mode ?? raw.writeMode;
 	const rawAutoMerge = raw.writes?.autoMerge ?? raw.autoMerge;
 	const rawFields = raw.index?.fields ?? raw.indexedFields;
+	const indexedFields = Array.isArray(rawFields) ? stringList(rawFields, []) : null;
+	const followUps = parseFollowUps(raw.review?.followUps, indexedFields);
 	const { writeMode, defaultBranch, mergeMethod } = await resolveWritePolicy(store, repo, rawMode);
 	return {
 		paths,
@@ -189,7 +192,10 @@ export async function loadBrainConfig(store: BrainStore, repo: BrainLocator): Pr
 		autoMerge: typeof rawAutoMerge === 'boolean' ? rawAutoMerge : DEFAULT_BRAIN_CONFIG.autoMerge,
 		mergeMethod,
 		// Distinguish "absent" (null → index all keys) from an explicit list.
-		indexedFields: Array.isArray(rawFields) ? stringList(rawFields, []) : null,
+		indexedFields,
+		...('problem' in followUps
+			? { followUpProblem: followUps.problem }
+			: { followUps: followUps.fields }),
 		sourceOfTruth: raw.sourceOfTruth === 'source' ? 'source' : 'app',
 		policyMode: parsePolicyMode(raw),
 		identityFields: parseIdentityFields(raw),

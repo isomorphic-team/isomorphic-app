@@ -7,6 +7,7 @@
 // The first case is the regression this whole check exists for: a folder note that
 // held twelve event franchises as prose sections instead of giving each its own
 // page, in a brain whose other folders were already one-file-per-entity.
+import { parseFollowUps } from '../src/lib/follow-ups.ts';
 import { openQuestions, questionBlock, withDecisionEvidence } from '../src/lib/open-questions.ts';
 import { folderMoveCollisions } from '../src/tools/librarian.ts';
 import {
@@ -1501,6 +1502,18 @@ console.log('\nfolder-note advisory: a note-less folder holding its own overview
 				new Map([['deals/northwind.md', fields(rows)]]),
 				today
 			);
+		const mappings = [{ date: 'callback_on', action: 'call_plan' }];
+		check(
+			'a restricted index must include both follow-up fields',
+			'problem' in parseFollowUps(mappings, ['callback_on']) &&
+				'problem' in parseFollowUps(mappings, ['call_plan']) &&
+				'fields' in parseFollowUps(mappings, ['call_plan', 'callback_on'])
+		);
+		check(
+			'manually configured follow-ups reject malformed lists and reserved dates',
+			'problem' in parseFollowUps({ date: 'callback_on' }, null) &&
+				'problem' in parseFollowUps([{ date: 'stale_after' }], null)
+		);
 		const one = other({ next_step_due: ['2026-11-20'] });
 		check(
 			'a mirrored workstream due date is a single actionable reminder',

@@ -76,6 +76,7 @@ export function toolRosterNote(...paths: string[]): string {
 
 /** What `expectationNote` reads about a write. */
 export interface ExpectationInput {
+	followUps?: BrainConfig['followUps'];
 	kind: 'create' | 'update';
 	/** The page's frontmatter after the write. */
 	frontmatter: Frontmatter;
@@ -113,7 +114,10 @@ export function expectationNote(input: ExpectationInput): string {
 	const compare = compareNote(input);
 	if (compare) return compare;
 	if (hasValue(fm, 'check_at') || checkDateOf((k) => listOf(fm[k]))) return '';
-	if (inlineDates(new Map(Object.entries(fm).map(([k, v]) => [k, listOf(v)]))).length) return '';
+	if (
+		inlineDates(new Map(Object.entries(fm).map(([k, v]) => [k, listOf(v)])), input.followUps).length
+	)
+		return '';
 	const commitmentPage = COMMITMENT_TYPE_RE.test(listOf(fm.type)[0] ?? '');
 	if (input.kind === 'create') {
 		if (commitmentPage) return hasValue(fm, 'outcome') ? '' : `${EXPECTATION_TEXT} ${RECORD_TEXT}`;
