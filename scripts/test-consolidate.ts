@@ -78,6 +78,8 @@ import {
 	againstIs
 } from '../src/lib/review-checks.ts';
 import { savePass } from '../src/lib/brain-pass.ts';
+import { organizationInbox, readInboxes, type BrainInbox } from '../src/tools/review-inbox.ts';
+import type { Finding } from '../src/lib/findings.ts';
 import { checker } from './check.ts';
 
 const { check, done } = checker('consolidate checks');
@@ -1605,6 +1607,100 @@ console.log('\nreview_brain: what may run, and what validate says about the cont
 		contradictionCoverage('owner', true, done) ===
 			'\n\nContradiction check: last finished 2026-11-02 over 157 page pair(s), 14 finding(s) raised. review_brain with check "contradictions" checks pages edited since, and only those.'
 	);
+}
+
+// ---------- one list for an organization ----------
+{
+	const inbox = (brainId: string, findings: Finding[]): BrainInbox => ({
+		brainId,
+		handle: `h-${brainId}`,
+		open: {
+			due: { commitments: [], coming: [] },
+			findings: { list: findings, silenced: 0, staleCount: 0 },
+			otherDates: [],
+			offer: null,
+			openPolicy: 0
+		},
+		pending: 0,
+		broken: 0,
+		truncated: false
+	});
+	const finding = (key: string, weight = 4, across?: Finding['across']): Finding => ({
+		key,
+		weight,
+		headline: `- ${key}`,
+		...(across ? { across } : {})
+	});
+	const listed = (inboxes: BrainInbox[], args = {}) => {
+		const r = organizationInbox(inboxes, { brain: 'h-a', unread: [], limit: 20, ...args });
+		const sc = 'structuredContent' in r ? r.structuredContent : undefined;
+		return ((sc as { items?: { brain: string; key: string }[] })?.items ?? []).map(
+			(i) => `${i.brain} ${i.key}`
+		);
+	};
+	const pair = (aFix?: 'here' | 'there', bFix?: 'here' | 'there') =>
+		listed([
+			inbox('a', [finding('conflict:1', 4.25, { brainId: 'b', key: 'conflict:2', fix: aFix })]),
+			inbox('b', [finding('conflict:2', 4.25, { brainId: 'a', key: 'conflict:1', fix: bFix })])
+		]).join();
+	check(
+		'org list: exactly one copy is kept, whatever each side says about the owner',
+		pair() === 'h-a conflict:1' &&
+			pair('here', 'there') === 'h-a conflict:1' &&
+			pair('there', 'here') === 'h-b conflict:2' &&
+			pair('there') === 'h-b conflict:2' &&
+			pair(undefined, 'here') === 'h-b conflict:2' &&
+			pair('there', 'there') === 'h-b conflict:2' &&
+			pair('here', 'here') === 'h-a conflict:1',
+		[pair(), pair('there'), pair('there', 'there'), pair('here', 'here')].join(' | ')
+	);
+	check(
+		'org list: a conflict whose other copy is not listed is kept',
+		listed([
+			inbox('a', [finding('conflict:1', 4.25, { brainId: 'b', key: 'conflict:2', fix: 'there' })]),
+			inbox('b', [])
+		]).join() === 'h-a conflict:1'
+	);
+	const many = listed([
+		inbox('a', [finding('import:s:1'), finding('import:s:2'), finding('import:s:3')]),
+		inbox('b', [finding('import:s:1'), finding('policy:x', 5), finding('island:y', 9)])
+	]);
+	check(
+		'org list: weight first, then brains take turns, and tidying is left out',
+		many.join() === 'h-b policy:x,h-a import:s:1,h-b import:s:1,h-a import:s:2,h-a import:s:3',
+		many.join()
+	);
+	check(
+		'org list: tidying is listed when asked for',
+		listed([inbox('a', [finding('import:s:1'), finding('island:y')])], {
+			kind: 'structure'
+		}).join() === 'h-a island:y'
+	);
+
+	let running = 0;
+	let most = 0;
+	const brains = ['a', 'b', 'c', 'd', 'e', 'slow'].map((id) => ({
+		brainId: id,
+		handle: `h-${id}`
+	}));
+	const read = await readInboxes(
+		brains,
+		async (b) => {
+			most = Math.max(most, ++running);
+			if (b.brainId === 'slow') await new Promise(() => {});
+			await new Promise((r) => setTimeout(r, 1));
+			running--;
+			if (b.brainId === 'c') throw new Error('down');
+			return inbox(b.brainId, []);
+		},
+		200
+	);
+	check(
+		'org list: a brain that fails or runs out of time is reported, and the rest are kept in order',
+		read.inboxes.map((b) => b.brainId).join() === 'a,b,d,e' && read.unread.join() === 'h-c,h-slow',
+		JSON.stringify(read.unread)
+	);
+	check('org list: brains are read three at a time', most === 3, String(most));
 }
 
 done();

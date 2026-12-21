@@ -1,7 +1,7 @@
 ---
 paths:
   - "src/lib/{advisories,findings,consolidate,probe,wiki,view-directives,server-instructions,review-checks}.ts"
-  - "src/tools/{librarian,importer}.ts"
+  - "src/tools/{librarian,importer,review-inbox}.ts"
   - "brain-template/**"
   - "app/core/util.ts"
   - "app/views/Browse.tsx"
@@ -80,6 +80,15 @@ dismissals, sharing `datesFor` with the full report. The `week` focus queries `r
 records and loads only bounded meeting note bodies. While `recordsPending` is true
 it reports incomplete coverage and withholds totals.
 No focused report runs maintenance checks.
+`scope: "org"` is the inbox over every brain of the organization the caller can open
+(`src/tools/review-inbox.ts`, `pnpm test:consolidate` and `pnpm test:search`). `searchTargets`
+picks the brains, and each is opened with the caller's own role through `getContext`, so an
+item shows only where the single-brain inbox would show it. Unlike a search across brains it
+reads each brain at its live revision, because dismissals live in the store: `readInboxes`
+reads a few at a time within `ORG_INBOX_MS` and the reply names any brain it did not reach.
+`organizationInbox` keeps one copy of a finding between two listed brains (`Finding.across`),
+decided from the pair: the copy in the brain `copySide` says holds the page to fix, else the
+first brain's. `structure` items are counted and listed only by `kind`.
 
 Without a focus, `validate` reports two things. **Defects** (broken links, `brokenLinkReport`) have one right
 answer, carry no key, and cannot be silenced. **Findings** are advisory, carry a stable

@@ -54,11 +54,11 @@ Each level widens the collective: a person and their agent, then a team of funct
 agree, then an organization that learns. Each level fixes a failure the one below it cannot see.
 Each is useful without the ones above it, and none replaces the one below.
 
-| Level                          | The team gets                                                                                       | The failure it fixes                                                                                                                          | State                                                                                             |
-| ------------------------------ | --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| 1. A brain kept true           | One brain its agent writes and keeps: one page per concept, links that survive moves, live listings | Knowledge never written down, and notes that rot once they are                                                                                | Built                                                                                             |
-| 2. Brains that agree           | Each function's brain owns its facts; the organization is one thing with one list of what is open   | A fact restated in two brains drifts, and each brain still validates clean. An organization is a set of brains plus permissions, nothing more | Built in part: contradictions and status drift between brains, ownership and the scheduled checks |
-| 3. An organization that learns | A declared intent, expectations written down, and a loop that compares them with what happened      | Events nobody records, expectations spoken in meetings and never written, and no way to be surprised, so no way to learn                      | Proposed. Built: the expectation fields and the findings raised on their check dates              |
+| Level                          | The team gets                                                                                       | The failure it fixes                                                                                                                          | State                                                                                                                       |
+| ------------------------------ | --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| 1. A brain kept true           | One brain its agent writes and keeps: one page per concept, links that survive moves, live listings | Knowledge never written down, and notes that rot once they are                                                                                | Built                                                                                                                       |
+| 2. Brains that agree           | Each function's brain owns its facts; the organization is one thing with one list of what is open   | A fact restated in two brains drifts, and each brain still validates clean. An organization is a set of brains plus permissions, nothing more | Built in part: contradictions and status drift between brains, ownership, the scheduled checks and one list of what is open |
+| 3. An organization that learns | A declared intent, expectations written down, and a loop that compares them with what happened      | Events nobody records, expectations spoken in meetings and never written, and no way to be surprised, so no way to learn                      | Proposed. Built: the expectation fields and the findings raised on their check dates                                        |
 
 ### Why roles across functions
 
@@ -224,8 +224,8 @@ forbids.
 Where the vision takes it:
 
 - **Level 2:** brain against brain is settled by the ownership map, and the finding goes to the
-  copy's brain. Every finding in the organization sits in one list of what is open, which the
-  organization view shows.
+  copy's brain. `validate` with `scope: "org"` lists what is open across the organization's
+  brains; the organization view, not built, would show the same list.
 - **Level 3:** world against brain is answered by records: the executive records what happened,
   and a dated observation of another brain is re-recorded when that brain moves on, never
   mirrored.
@@ -237,6 +237,13 @@ items at a time, with decisions ahead of maintenance. Use
 `{"focus":"inbox","brain":"<handle>","finding":"<key>"}`. Read its sources before
 acting and use the same key with `resolve` for a deliberate dismissal. Restart
 after changes because each page reflects the current open list.
+
+For the whole organization, call `validate` with `{"scope":"org"}`. It reads the inbox of every
+brain the person can open in that organization and returns one list, each item naming its brain.
+Due reminders are in it. A conflict between two of those brains is one item, in the brain that
+holds the copy to fix when ownership says which. Tidying, questions, drafts and broken links
+are counts per brain. A brain that could not be read in time is named, and one the person
+cannot open never is. There is no screen for it.
 
 Questions, pending harvests and broken links have their own counts outside the
 finding total. Use the questions or pending focus to follow up, the due focus for
@@ -328,8 +335,8 @@ Open seams:
 - Reminders reach the person by two surfaces: the handshake line, which counts what is past
   due when a session opens, and `validate`, whose due area answers "what is on my plate" and
   whose other jobs are tidying (job 3) and offering a feature the brain does not use
-  (`FEATURE_OFFERS`). Both are level-1 surfaces doing a level-3 job. Whether reminders move to
-  the single list of what is open, or get their own surface, is an open product decision.
+  (`FEATURE_OFFERS`). Both are level-1 surfaces doing a level-3 job. The organization's list
+  includes due reminders; whether they also get their own surface is an open product decision.
 - A due commitment reaches the person only when the agent acts on the handshake line: it names
   the active brain's past-due count (dismissals excluded, as in `validate`) and the first few
   pages, and is dropped when the index is not current or the lookup is late. Nothing reminds a

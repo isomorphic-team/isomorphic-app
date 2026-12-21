@@ -17,7 +17,13 @@
 // and NO auto-generated index. Frontmatter is optional; when present it's
 // preserved and merged.
 
-import { reviewInbox, inboxKinds } from './review-inbox.ts';
+import {
+	inboxKinds,
+	organizationInbox,
+	readInboxes,
+	reviewInbox,
+	type BrainInbox
+} from './review-inbox.ts';
 import type { McpServer } from '@modelcontextprotocol/server';
 import type { D1Database } from '@cloudflare/workers-types';
 import { z } from 'zod';
@@ -1062,6 +1068,45 @@ async function linksBetweenBrains(
 	}
 }
 
+// Everything a brain's inbox lists, read from its live revision with this caller's role on it.
+async function loadInbox(ctx: BrainContext, deps: LibrarianDeps | undefined): Promise<BrainInbox> {
+	const { store, locator, config, db, brainId, index, role, actorUserId, openIndex } = ctx;
+	// A temporary queue failure must not block an unrelated validation.
+	const pending =
+		role === 'viewer' ? 0 : await draftCount({ db, brainId, actorUserId }).catch(() => 0);
+	const { truncated, recordsPending } = await index.ensureFresh(store, locator, config);
+	const graph = await index.graph(config);
+	const across = await linksBetweenBrains(ctx, graph.pages, deps);
+	const open = await openFindings({
+		individualFindings: true,
+		recordsPending,
+		store,
+		locator,
+		config,
+		db,
+		brainId,
+		index,
+		graph,
+		role,
+		actorUserId,
+		orgId: ctx.orgId,
+		orgRole: ctx.orgRole,
+		policySecret: ctx.policySecret,
+		reachable: (ids) => reachableBrains(ids, deps, openIndex)
+	}).catch(() => {
+		throw new Error('Could not load the Review inbox. Retry before drawing conclusions.');
+	});
+	return {
+		brainId,
+		handle: ctx.activeBrain.id,
+		open,
+		pending,
+		broken: graph.broken.length + across.broken.length,
+		truncated,
+		recordsPending
+	};
+}
+
 export function registerLibrarianTools(
 	server: McpServer,
 	getContext: (opts?: TenantOpts) => Promise<BrainContext>,
@@ -1483,9 +1528,15 @@ export function registerLibrarianTools(
 		{
 			...toolAnnotations('Check the brain for problems', 'read'),
 			description:
-				'`validate` checks a brain. For “what needs attention?” start with focus "inbox". Scan one line per finding, use the returned Next arguments to continue, or pass finding with a single key to see evidence before acting. Use resolve for a deliberate decision on a keyed finding. For an inline follow-up, confirm and update or clear its date on the existing page. Refresh after changes. Omit focus for a full audit including broken links, custom tools and check coverage. Broken links must be fixed and cannot be dismissed. For follow-ups and commitments use focus "due". To recognize custom date fields, admins can use configure_brain follow_ups. Ask before moving dates or recording outcomes. Questions live on wiki/open-questions.md. Answer there by checking the box or striking through and linking the answer. To verify who owns a subject use focus "ownership" across accessible brains in the selected organization.',
+				'`validate` checks a brain. For “what needs attention?” start with focus "inbox". Scan one line per finding, use the returned Next arguments to continue, or pass finding with a single key to see evidence before acting. For what is open or on someone\'s plate across their whole organization pass scope "org": one list over every brain they can open, each item naming its brain. Use resolve for a deliberate decision on a keyed finding. For an inline follow-up, confirm and update or clear its date on the existing page. Refresh after changes. Omit focus for a full audit including broken links, custom tools and check coverage. Broken links must be fixed and cannot be dismissed. For follow-ups and commitments use focus "due". To recognize custom date fields, admins can use configure_brain follow_ups. Ask before moving dates or recording outcomes. Questions live on wiki/open-questions.md. Answer there by checking the box or striking through and linking the answer. To verify who owns a subject use focus "ownership" across accessible brains in the selected organization.',
 			inputSchema: z.object({
 				brain: brainArg,
+				scope: z
+					.enum(['brain', 'org'])
+					.optional()
+					.describe(
+						'"brain" (default) checks one brain. "org" lists the inbox of every brain you can open in that brain\'s organization as one list. With "org", omit focus or use inbox.'
+					),
 				focus: z
 					.enum(['inbox', 'due', 'questions', 'week', 'pending', 'reconsider', 'ownership'])
 					.optional()
@@ -1496,7 +1547,7 @@ export function registerLibrarianTools(
 					.enum(inboxKinds)
 					.optional()
 					.describe(
-						'Inbox filter. Due includes undated commitments. Structure includes maintenance and duplicates.'
+						'Inbox filter, also with scope "org". Due includes undated commitments. Structure includes maintenance and duplicates.'
 					),
 				limit: z.number().int().min(1).max(20).optional().describe('Inbox page size, default 8.'),
 				after: z
@@ -1530,7 +1581,8 @@ export function registerLibrarianTools(
 		},
 		async ({
 			brain,
-			focus,
+			scope,
+			focus: asked,
 			weekEnding,
 			subject,
 			ownership_offset,
@@ -1539,6 +1591,12 @@ export function registerLibrarianTools(
 			after,
 			finding
 		}) => {
+			// Only the inbox reads across brains, so asking for the organization means it.
+			const focus = asked ?? (scope === 'org' ? 'inbox' : undefined);
+			if (scope === 'org' && focus !== 'inbox')
+				return fail('Use scope "org" with focus inbox, or name one brain for this focus.');
+			if (scope === 'org' && finding)
+				return fail('Expand a finding with its own brain, without scope.');
 			if (focus !== 'inbox' && (kind || limit || after || finding))
 				return fail('Use kind, limit, after and finding only with focus inbox.');
 			if (focus === 'inbox' && weekEnding) return fail('Use weekEnding only with focus week.');
@@ -1558,6 +1616,42 @@ export function registerLibrarianTools(
 			}
 			if (subject !== undefined || ownership_offset !== undefined)
 				return fail('Use subject and ownership_offset with focus ownership.');
+			if (scope === 'org') {
+				const home = await getContext({ brain, exact: !!after });
+				// One read of the caller's brain list serves every brain's report.
+				const list = await deps?.listBrains?.().catch(() => null);
+				const shared = { ...deps, listBrains: list ? async () => list : undefined };
+				const targets = (await searchTargets(home, shared, 'org')).map((t) => ({
+					brainId: t.key,
+					handle: t.handle
+				}));
+				const { inboxes, unread } = await readInboxes(targets, async (b) =>
+					b.brainId === home.brainId
+						? loadInbox(home, shared)
+						: loadInbox(await getContext({ brain: b.handle, exact: true }), shared)
+				);
+				// Resolved last, so the call is counted against the brain it named.
+				await getContext({ brain: home.activeBrain.id, exact: true });
+				if (!inboxes.length)
+					return fail('Could not load the Review inbox. Retry before drawing conclusions.');
+				return organizationInbox(inboxes, {
+					brain: home.activeBrain.id,
+					unread,
+					unlisted: list === null,
+					kind,
+					limit,
+					after
+				});
+			}
+			const ctx = await getContext({ brain, exact: !!after });
+			if (focus === 'inbox')
+				return reviewInbox(await loadInbox(ctx, deps), {
+					brain: ctx.activeBrain.id,
+					kind,
+					limit,
+					after,
+					finding
+				});
 			const {
 				store,
 				locator,
@@ -1573,7 +1667,7 @@ export function registerLibrarianTools(
 				consolidate,
 				openIndex,
 				activeBrain
-			} = await getContext({ brain, exact: !!after });
+			} = ctx;
 			const owner = { db, brainId, actorUserId };
 			if (focus === 'pending') {
 				const batches = role === 'viewer' ? [] : await draftSummary(owner);
@@ -1658,7 +1752,6 @@ export function registerLibrarianTools(
 			const imports = await readImportLedgers(store, locator, config);
 			const loadOpen = () =>
 				openFindings({
-					individualFindings: focus === 'inbox',
 					recordsPending,
 					store,
 					locator,
@@ -1675,23 +1768,6 @@ export function registerLibrarianTools(
 					imports,
 					reachable: (ids) => reachableBrains(ids, deps, openIndex)
 				});
-			if (focus === 'inbox') {
-				try {
-					return reviewInbox(await loadOpen(), {
-						brain: activeBrain.id,
-						kind,
-						limit,
-						after,
-						finding,
-						pending: count,
-						broken: broken.length,
-						truncated,
-						recordsPending
-					});
-				} catch {
-					return fail('Could not load the Review inbox. Retry before drawing conclusions.');
-				}
-			}
 			// Every link that resolved to no page (see loadResolvedGraph), reported in
 			// two sections: files that aren't there, and names that match no page.
 			const problemSections = brokenLinkReport(broken, resolved.pages);

@@ -21,11 +21,16 @@ import {
 	tokenizeQuery,
 	type SearchResult
 } from '../src/lib/search.ts';
-import { d1Index, indexFor, searchBrains } from '../src/lib/brain-index.ts';
+import { d1Index, indexFor, indexRefs, searchBrains } from '../src/lib/brain-index.ts';
 import { reachableBrains, searchTargets, type BrainContext } from '../src/tools/librarian.ts';
 import { McpServer } from '@modelcontextprotocol/server';
 import { connect } from './e2e-harness.ts';
 import { registerCoreTools } from '../src/tools/core.ts';
+import { sqlBrainStore, sqlFiles } from '../src/lib/brain-store-sql.ts';
+import { sqliteDatabase } from './sqlite-database.ts';
+import { DEFAULT_BRAIN_CONFIG } from '../src/lib/brain-policy.ts';
+import { upsertFindings, type QueueFinding } from '../src/lib/review-queue.ts';
+import type { OwnershipState } from '../src/lib/ownership.ts';
 import { registerLibrarianTools } from '../src/tools/librarian.ts';
 import { chooseBrain, type TenantOpts } from '../src/lib/orgs.ts';
 import type { AccessibleBrain } from '../src/lib/orgs.ts';
@@ -989,6 +994,226 @@ function brain(id: string, name: string): AccessibleBrain {
 		JSON.stringify(answered.hits)
 	);
 	check('wiring: a query of symbols alone finds nothing', symbols.hits.length === 0);
+}
+
+// ---------- validate, scope "org": one list of what is open ----------
+{
+	const { db: platform } = localD1();
+	const { db: index } = localD1(':memory:', INDEX_MIGRATIONS_DIR);
+	const make = (name: string, org: string, id: string) => ({
+		...brain('org/' + name, name),
+		org_id: org,
+		id: `${name}-${id}`,
+		handle: id
+	});
+	const home = make('sales', 'one', '111111');
+	const owner = make('legal', 'one', '222222');
+	const closed = make('board', 'one', '333333');
+	const foreign = make('elsewhere', 'two', '444444');
+	const stores = new Map<string, ReturnType<typeof sqlBrainStore>>();
+	const loc = { owner: 'org', repo: 'x' };
+	const rates = 'wiki/rates.md';
+	const versions = new Map<string, string>();
+	for (const b of [home, owner, closed, foreign]) {
+		const store = sqlBrainStore(sqlFiles(sqliteDatabase()));
+		stores.set(b.brain_id, store);
+		const { versions: written } = await store.write(loc, {
+			message: 'Seed',
+			writes: [
+				{ path: rates, content: `---\ntype: Rate\n---\n\n# Rates\n\n${b.id} rate.\n` },
+				{
+					path: `wiki/${b.id}-plan.md`,
+					content:
+						'---\ntype: Commitment\ncheck_at: 2026-01-05\nexpected: Signed\n---\n\n# Plan\n\nSee [rates](rates.md) and [gone](gone.md).\n'
+				}
+			]
+		});
+		versions.set(b.brain_id, written[rates]!);
+	}
+	const between = (
+		here: AccessibleBrain,
+		there: AccessibleBrain,
+		key: string,
+		linkedKey: string
+	): QueueFinding => ({
+		key,
+		kind: 'conflict',
+		paths: [rates],
+		headline: `The day rate differs (seen from ${here.id}).`,
+		evidence: [`${there.id} says otherwise`],
+		proposal: null,
+		scores: null,
+		pageShas: { [rates]: versions.get(here.brain_id)! },
+		other: { brainId: there.brain_id, path: rates, sha: versions.get(there.brain_id)! },
+		linkedKey,
+		runId: 'r1',
+		clusterId: null,
+		authorUserId: null
+	});
+	await upsertFindings(platform, home.brain_id, [
+		between(home, owner, 'conflict:from-sales', 'conflict:from-legal'),
+		between(home, closed, 'conflict:with-board', 'conflict:from-board')
+	]);
+	await upsertFindings(platform, owner.brain_id, [
+		between(owner, home, 'conflict:from-legal', 'conflict:from-sales')
+	]);
+
+	let visible: AccessibleBrain[] = [home, owner, foreign];
+	let listing = true;
+	const broken = new Set<string>();
+	const declared = new Map<string, OwnershipState>();
+	const opened: string[] = [];
+	const ownershipOf = (b: AccessibleBrain) => declared.get(b.brain_id) ?? { owns: [], watches: [] };
+	const server = new McpServer({ name: 'org-list-test', version: '1' });
+	registerLibrarianTools(
+		server,
+		async (opts?: TenantOpts) => {
+			const b = chooseBrain(visible, {
+				brain: opts?.brain,
+				exact: opts?.exact,
+				activeBrainId: home.id
+			});
+			opened.push(b.id);
+			if (broken.has(b.id)) throw new Error('private backend detail');
+			return {
+				store: stores.get(b.brain_id)!,
+				locator: loc,
+				config: { ...DEFAULT_BRAIN_CONFIG, ownership: ownershipOf(b) },
+				db: platform,
+				brainId: b.brain_id,
+				...indexRefs(d1Index(index), b.brain_id),
+				orgId: b.org_id,
+				orgRole: 'editor',
+				role: 'editor',
+				activeBrain: { id: b.id, label: b.name }
+			} as unknown as BrainContext;
+		},
+		{
+			listBrains: async () => {
+				if (!listing) throw new Error('down');
+				return visible;
+			},
+			readOwnership: async (b) => ownershipOf(b)
+		}
+	);
+	const { call, close } = await connect(server);
+	type Item = { brain: string; key?: string; otherBrain?: string; owner?: string };
+	const itemsOf = (r: { sc: Record<string, unknown> }) => (r.sc.items ?? []) as Item[];
+	// The first read of a brain indexes it, and a conflict is current only once both are.
+	await call('validate', { scope: 'org' });
+	opened.length = 0;
+
+	const list = await call('validate', { scope: 'org' });
+	const items = itemsOf(list);
+	check(
+		'org list: one call lists what is open in every brain of the organization',
+		items
+			.filter((i) => i.key?.startsWith('prediction-due:'))
+			.map((i) => i.brain)
+			.sort()
+			.join() === [owner.id, home.id].sort().join(),
+		list.text
+	);
+	check(
+		'org list: a brain in another organization is neither opened nor named',
+		!opened.includes(foreign.id) && !JSON.stringify(list).includes(foreign.id),
+		opened.join()
+	);
+	check(
+		'org list: a brain of the organization the caller cannot open is not named, nor a finding with it',
+		!JSON.stringify(list).includes('board'),
+		list.text
+	);
+	const conflicts = items.filter((i) => i.key?.startsWith('conflict:'));
+	check(
+		'org list: a conflict in both queues is one item, first, naming the other brain and no owner',
+		conflicts.length === 1 &&
+			items[0] === conflicts[0] &&
+			conflicts[0].brain === home.id &&
+			conflicts[0].otherBrain === owner.id &&
+			conflicts[0].owner === undefined,
+		list.text
+	);
+	check(
+		'org list: tidying and broken links are counted per brain, not listed',
+		items.every((i) => (i as { kind?: string }).kind !== 'structure') &&
+			(list.sc.brains as { broken: number }[]).every((b) => b.broken === 1) &&
+			list.text.includes(`- ${owner.id}: `),
+		list.text
+	);
+
+	declared.set(home.brain_id, { owns: [{ subject: 'Day rates', path: rates }], watches: [] });
+	const judged = itemsOf(await call('validate', { scope: 'org', kind: 'conflict' }));
+	check(
+		'org list: ownership puts the item in the brain holding the copy to fix, and names the owner',
+		judged.length === 1 &&
+			judged[0].brain === owner.id &&
+			judged[0].key === 'conflict:from-legal' &&
+			judged[0].owner === home.id,
+		JSON.stringify(judged)
+	);
+	declared.clear();
+
+	// Following Next reaches every item once, and each expands in its own brain.
+	const seen: string[] = [];
+	let page = await call('validate', { scope: 'org', limit: 1 });
+	for (let n = 0; n < 10; n++) {
+		seen.push(...itemsOf(page).map((i) => `${i.brain} ${i.key}`));
+		const next = page.text.match(/^Next: (.+)$/m)?.[1];
+		if (!next) break;
+		page = await call('validate', JSON.parse(next));
+	}
+	check(
+		'org list: its Next arguments reach every item exactly once',
+		seen.join() === items.map((i) => `${i.brain} ${i.key}`).join() && items.length === 3,
+		seen.join('\n')
+	);
+	const due = items.find((i) => i.brain === owner.id)!;
+	const detail = await call('validate', { focus: 'inbox', brain: due.brain, finding: due.key });
+	check(
+		'org list: an item expands with its brain and key',
+		!detail.isError && detail.sc.key === due.key,
+		detail.text
+	);
+
+	broken.add(owner.id);
+	const part = await call('validate', { scope: 'org' });
+	check(
+		'org list: a brain that fails is named as missing, and the rest still answer',
+		!part.isError &&
+			JSON.stringify(part.sc.unread) === JSON.stringify([owner.id]) &&
+			part.text.includes('incomplete') &&
+			!part.text.includes('private backend detail') &&
+			itemsOf(part).some((i) => i.brain === home.id),
+		part.text
+	);
+	broken.clear();
+	listing = false;
+	const alone = await call('validate', { scope: 'org' });
+	check(
+		'org list: when the brains cannot be listed, it says the list is incomplete',
+		alone.sc.unlisted === true && alone.text.includes('could not be listed'),
+		alone.text
+	);
+	listing = true;
+	visible = [home, foreign];
+	const revoked = await call('validate', { scope: 'org' });
+	check(
+		'org list: once access to a brain is gone, it and the conflict with it are gone',
+		!JSON.stringify(revoked).includes('legal'),
+		revoked.text
+	);
+	for (const args of [
+		{ focus: 'due' },
+		{ focus: 'ownership' },
+		{ finding: 'conflict:from-sales' },
+		{ after: 'x' }
+	])
+		check(
+			`org list: refuses ${JSON.stringify(args)}`,
+			(await call('validate', { scope: 'org', ...args })).isError === true
+		);
+	await close();
 }
 
 done();

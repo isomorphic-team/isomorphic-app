@@ -13,7 +13,7 @@ import type { D1Database } from '@cloudflare/workers-types';
 import type { BrainStore, BrainLocator, FileEntry } from './brain-repo.ts';
 import { findingKey, type Finding } from './findings.ts';
 import { roleAtLeast, type Role } from './orgs.ts';
-import { ownershipNote, type OwnershipState } from './ownership.ts';
+import { copySide, ownershipNote, type OwnershipState } from './ownership.ts';
 import { detectSensitive } from './policy-detectors.ts';
 
 export type QueueKind = 'conflict' | 'duplicate' | 'policy';
@@ -380,13 +380,15 @@ function toFinding(f: QueueFinding, other?: ReachableBrain, home?: OwnershipStat
 	const count = f.kind === 'policy' ? [`${f.scores?.detections ?? 1} detection(s).`] : [];
 	const where =
 		f.other && other ? [`The other brain is "${other.label}" (brain: "${other.handle}").`] : [];
-	const owner =
+	const sides =
 		f.other && other?.ownership && home
-			? ownershipNote(
+			? ([
 					{ state: home, path: f.paths[0] },
 					{ state: other.ownership, path: f.other.path, label: other.label }
-				)
+				] as const)
 			: null;
+	const owner = sides && ownershipNote(...sides);
+	const fix = sides && copySide(...sides);
 	return {
 		key: f.key,
 		weight: f.kind === 'policy' ? POLICY_WEIGHT : f.other ? ACROSS_WEIGHT : FINDING_WEIGHT,
@@ -394,7 +396,16 @@ function toFinding(f: QueueFinding, other?: ReachableBrain, home?: OwnershipStat
 			`- ${f.headline}`,
 			...[...count, ...f.evidence, ...where, ...(owner ? [owner] : [])].map((e) => `    ${e}`)
 		].join('\n'),
-		...(clusterOf(f) ? { cluster: clusterOf(f)! } : {})
+		...(clusterOf(f) ? { cluster: clusterOf(f)! } : {}),
+		...(f.other
+			? {
+					across: {
+						brainId: f.other.brainId,
+						...(f.linkedKey ? { key: f.linkedKey } : {}),
+						...(fix ? { fix } : {})
+					}
+				}
+			: {})
 	};
 }
 

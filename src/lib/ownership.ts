@@ -73,6 +73,18 @@ export function ownedSubjects(state: OwnershipState | undefined, path: string): 
 		.map((o) => o.subject);
 }
 
+// Which side holds the copy to fix, when exactly one of the two declares a subject at its
+// page: the other one. Undefined when neither or both do, or when either cannot be read.
+export function copySide(
+	here: { state: OwnershipState; path: string },
+	there: { state: OwnershipState; path: string }
+): 'here' | 'there' | undefined {
+	if ('problem' in here.state || 'problem' in there.state) return undefined;
+	const mine = ownedSubjects(here.state, here.path).length > 0;
+	const theirs = ownedSubjects(there.state, there.path).length > 0;
+	return mine === theirs ? undefined : mine ? 'there' : 'here';
+}
+
 // What the declarations say about a disagreement between a page here and one in another
 // brain. A declaration names a subject, not a value, so the line is conditional on the
 // disagreement being about that subject, and a person confirms the fix.
