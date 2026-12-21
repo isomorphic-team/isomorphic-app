@@ -27,6 +27,7 @@
 //      issue carries only an opaque report id. See src/lib/feedback.ts for the
 //      full reasoning.
 
+import type { D1Database } from '@cloudflare/workers-types';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import {
@@ -58,10 +59,6 @@ interface FeedbackEnv {
 	// A token with Issues: write on FEEDBACK_REPO and nothing else.
 	FEEDBACK_TOKEN?: string;
 }
-
-// A rolling-window cap, so one connection cannot turn a public tracker into a
-// firehose. High enough that nobody reporting real problems will notice it.
-const MAX_REPORTS_PER_DAY = 10;
 
 // Labels are best-effort. VERIFIED 2026-07-30 against real GitHub: a fine-grained
 // PAT with Issues: write DOES auto-create a label that does not exist yet (a report
@@ -205,24 +202,6 @@ export function registerFeedbackTools(
 
 			const identity = getIdentity();
 			const reporterKey = identity.userId ?? identity.ghLogin ?? 'anon';
-			const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-
-			// The cap is advisory rather than load-bearing: a D1 hiccup should not
-			// swallow a legitimate report, so a failed count lets the call through.
-			try {
-				const row = await env.PLATFORM_DB.prepare(
-					'SELECT COUNT(*) AS n FROM feedback_reports WHERE reporter_key = ? AND created_at > ?'
-				)
-					.bind(reporterKey, since)
-					.first<{ n: number }>();
-				if ((row?.n ?? 0) >= MAX_REPORTS_PER_DAY) {
-					return fail(
-						`That is ${MAX_REPORTS_PER_DAY} reports in the last 24 hours, which is this server's limit. Add to one of the existing issues at https://github.com/${repo}/issues instead, or try again tomorrow.`
-					);
-				}
-			} catch {
-				// fall through
-			}
 
 			let created: { number: number; html_url: string };
 			try {

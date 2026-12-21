@@ -416,7 +416,7 @@ reports go anywhere unexpected. Note the
 destination is a _public_ tracker in most setups: the tool always shows the user the exact
 issue text and requires an explicit confirmation before posting, publishes nothing about their
 account, and records the reporter privately in D1 (`feedback_reports`) keyed by the opaque
-report id printed in the issue. A per-user cap of ten reports a day bounds abuse.
+report id printed in the issue. There is no cap on how many reports a user can file.
 
 **Brains in Google Drive (optional).** A member can keep a brain in their own Google Drive
 instead of a repository: `create_brain` with `storage: "google-drive"`. `configure_brain`

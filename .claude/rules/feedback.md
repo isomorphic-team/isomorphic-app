@@ -27,4 +27,5 @@ Files a user's bug or idea as an issue on a GitHub tracker from inside the conve
   tokens, JWTs, emails) and leaves shas, paths and error text alone.
 - **Identity is read straight off the token props, not through `tenantContext`**, which throws
   for a user with no brain: that user is exactly the one with something to report. Also fail
-  open on the duplicate search and the rate-limit count.
+  open on the duplicate search.
+- **There is no per-user cap on reports.**
