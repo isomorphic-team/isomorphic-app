@@ -27,7 +27,9 @@ import { d1Index } from '../src/lib/brain-index.ts';
 import { entitlementSql } from '../ee/entitlements.ts';
 import { FEATURES } from '../src/lib/entitlements.ts';
 import {
+	addPartners,
 	comparablePages,
+	linkedStatusesOf,
 	pagePath,
 	pageTexts,
 	planStep,
@@ -35,13 +37,14 @@ import {
 	type PageText,
 	type Proposal
 } from '../ee/review/consolidation.ts';
+import { pairId } from '../ee/review/linked-status.ts';
 import type { Comparison } from '../src/lib/review-checks.ts';
 import { basename, dirname } from 'node:path';
 import { readFindings } from '../src/lib/review-queue.ts';
 import { loadDevVarsIntoEnv } from '../src/persist.ts';
 import { loadAllFields, loadResolvedGraph, loadPageContents } from '../src/lib/brain-index.ts';
 import { computeTensions, MAX_DUP_PAGES, type Tension } from '../src/lib/consolidate.ts';
-import { openFolderAsBrain } from './local-brain.ts';
+import { openFolderAsBrain, ownConfig } from './local-brain.ts';
 
 const args = process.argv.slice(2);
 const asJson = args.includes('--json');
@@ -73,13 +76,18 @@ if (!source) {
 	process.exit(2);
 }
 
-const brain = await openFolderAsBrain(source, rootArg ?? undefined);
+// A folder with its own .isomorphic.json is a brain, and is read at the brain's own paths.
+const mount = async (folder: string) => ((await ownConfig(folder)) === null ? undefined : '');
+const brain = await openFolderAsBrain(source, rootArg ?? (await mount(source)));
 // A folder named `wiki` is called by its parent, so two brains' `wiki` folders stay apart.
 const nameOf = (folder: string) =>
 	basename(folder) === 'wiki' ? basename(dirname(folder)) : basename(folder);
 const otherBrains = [];
 for (const folder of againstSources) {
-	otherBrains.push({ name: nameOf(folder), brain: await openFolderAsBrain(folder) });
+	otherBrains.push({
+		name: nameOf(folder),
+		brain: await openFolderAsBrain(folder, await mount(folder))
+	});
 }
 const against: Comparison | undefined = otherBrains.length
 	? {
@@ -135,12 +143,19 @@ async function pairPlan(others: Comparison) {
 		repo: brain.locator,
 		config: brain.config
 	};
-	const here = await pageTexts(home, (await comparablePages(home)).pages);
-	const there: PageText[] = [];
+	const listings = [await comparablePages(home)];
+	const here = await pageTexts(home, listings[0].pages);
+	const texts: PageText[][] = [here];
 	for (const b of others.brains) {
-		there.push(...(await pageTexts(b, (await comparablePages(b)).pages, b.brainId)));
+		const listing = await comparablePages(b);
+		listings.push(listing);
+		texts.push(await pageTexts(b, listing.pages, b.brainId));
 	}
-	const plan = planStep([...here, ...there], new Map(), null, Infinity, () => true, true);
+	const there = texts.slice(1).flat();
+	const linked = linkedStatusesOf(listings, texts);
+	const partners = new Map<string, string[]>();
+	addPartners(partners, linked);
+	const plan = planStep([...here, ...there], partners, null, Infinity, () => true, true);
 	const byId = new Map([...here, ...there].map((p) => [p.path, p]));
 	const names = others.brains.map((b) => `"${b.handle}"`).join(', ');
 	console.log(
@@ -149,7 +164,7 @@ async function pairPlan(others: Comparison) {
 	for (const { pair } of plan.pairs) {
 		const [a, b] = pair.map((id) => byId.get(id)!).sort((x) => (x.other ? 1 : -1));
 		console.log(
-			`  ${a.path} ("${a.title}")  <->  ${b.other?.brainId}: ${pagePath(b)} ("${b.title}")`
+			`  ${a.path} ("${a.title}")  <->  ${b.other?.brainId}: ${pagePath(b)} ("${b.title}")${linked.has(pairId(pair)) ? '  [linked, statuses differ]' : ''}`
 		);
 	}
 }
