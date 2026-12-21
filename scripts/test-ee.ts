@@ -2228,7 +2228,7 @@ console.log('\nconsolidation: status drift between linked pages');
 		'by a web address, a link that climbs out of the brain, or a link with encoded characters too',
 		pairsFor(`[MSA](https://x.example/b/legal-1a2b3c/${deal})`) === one &&
 			pairsFor(`[MSA](../../../legal/${deal}#terms)`) === one &&
-			pairsFor(`[MSA](https://x.example/b/legal-1a2b3c/${deal.replace('-', '%2D')})`) === one
+			pairsFor(`[MSA](https://x.example/b/legal-1a2b3c/${deal.replaceAll('-', '%2D')})`) === one
 	);
 	check(
 		'the pair is the same from the other side, and when the other page holds the link',
