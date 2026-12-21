@@ -34,6 +34,11 @@ export interface Finding {
 	weight: number;
 	/** Findings about one fact share this label, so a report can show them as one item. */
 	cluster?: string;
+	/**
+	 * On a finding between two brains: the other brain (`brains.brain_id`, never shown), the
+	 * key of the same finding in its queue, and the side ownership says holds the copy to fix.
+	 */
+	across?: { brainId: string; key?: string; fix?: 'here' | 'there' };
 }
 
 export interface JudgmentContext {
