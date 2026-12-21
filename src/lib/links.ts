@@ -14,7 +14,7 @@
 // harness calls it while scanning fixtures; anything else that needs to ask "what is
 // this link pointing at?" calls it too, and they cannot drift.
 
-import { isExternalHref, resolveRelative } from './wiki.ts';
+import { climbsAboveRoot, isExternalHref, resolveRelative } from './wiki.ts';
 import { isContentFilePath, isContentPath, isSourcePath, type PathPolicy } from './brain-policy.ts';
 
 export type MdLinkKind =
@@ -28,7 +28,8 @@ export type MdLinkKind =
 	// Narrowing it to the media allowlist is what forced delete_page to grow a second,
 	// parallel way to find inbound references for everything else.
 	| 'file'
-	// Points at a content page that does not exist. This is what `validate` reports.
+	// Points at a content page that does not exist, or anywhere above the brain root.
+	// This is what `validate` reports.
 	| 'broken'
 	// Everything we deliberately say nothing about: external URLs, anchors, source
 	// material (not indexed), and non-page targets we have no inventory of. Never
@@ -38,8 +39,11 @@ export type MdLinkKind =
 
 export interface MdLinkClassification {
 	kind: MdLinkKind;
-	// The resolved repo-relative path, absent for links we never resolve (external).
+	// The resolved repo-relative path, absent for links we never resolve (external) and
+	// for links that leave the brain.
 	target?: string;
+	// The link climbs above the brain root, where no viewer can follow it.
+	outside?: true;
 }
 
 // Classify one markdown link found in `sourcePath`.
@@ -54,6 +58,7 @@ export function classifyMdLink(
 	isKnownPage: (path: string) => boolean
 ): MdLinkClassification {
 	if (isExternalHref(rawTarget)) return { kind: 'ignore' };
+	if (climbsAboveRoot(sourcePath, rawTarget)) return { kind: 'broken', outside: true };
 	const target = resolveRelative(sourcePath, rawTarget);
 	if (!target) return { kind: 'ignore' };
 
