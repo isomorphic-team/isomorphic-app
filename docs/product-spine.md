@@ -336,6 +336,16 @@ Open seams:
   `validate` with `focus: "due"` includes the next seven days. Confirm with the
   person before moving or clearing a date. A separate Decision or Commitment is
   useful when there is an expectation to test and an outcome to learn from.
+- Brains can use their own date and action fields. For example, an admin can call
+  `configure_brain` with
+  `{"follow_ups":{"fields":[{"date":"callback_on","action":"call_plan"}]}}`.
+  This replaces the custom list in `review.followUps` in `.isomorphic.json`.
+  Inspect with `{"follow_ups":{}}` before replacing it. Clear with
+  `{"follow_ups":{"fields":[]}}`. Mappings apply across the brain, and both fields
+  must be indexed. The action field is optional. Existing deadline conventions
+  still work, and removing a mapping leaves page content intact. Only declare
+  dates that represent an open next step, since unrelated dates such as birthdays
+  also look like valid dates.
 - Commitments spoken in meetings are not recorded unless a person asks, because nothing senses
   them.
 

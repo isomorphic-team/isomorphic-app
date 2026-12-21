@@ -14,6 +14,7 @@ import { SOURCE_KEY_FIELD, SOURCE_KEYS_FIELD } from './brain-import.ts';
 import { type Finding, findingKey, type ReviewLedger } from './findings.ts';
 import { OKF_PAGE_STATUSES } from './page-patch.ts';
 import type { ProbeResult } from './probe.ts';
+import type { FollowUpField } from './follow-ups.ts';
 import { datePart, DUE_KEY, isFolderNoteName } from './view-directives.ts';
 import {
 	parseFrontmatter,
@@ -801,16 +802,17 @@ function capLines<T extends { path: string; key: string; date: string }>(
 
 // Routine next steps belong to the page that carries them. Keep the date
 // field so rescheduling can update that exact field without closing the page.
-export function inlineDates(fields: PageFields) {
+export function inlineDates(fields: PageFields, rules: FollowUpField[] = []) {
 	const dates = [];
 	for (const key of fields.keys()) {
-		if (!DUE_KEY.test(key) || FOLLOW_UP_DATE_KEYS.includes(key)) continue;
+		const rule = rules.find((r) => r.date === key);
+		if (!rule && (!DUE_KEY.test(key) || FOLLOW_UP_DATE_KEYS.includes(key))) continue;
 		const date = fields
 			.get(key)
 			?.map(datePart)
 			.find((d) => d !== undefined);
 		if (!date) continue;
-		const actionKey = key.replace(/[_-]due(?:[_-]date)?$/i, '');
+		const actionKey = rule?.action ?? key.replace(/[_-]due(?:[_-]date)?$/i, '');
 		const action =
 			actionKey !== key
 				? fields
@@ -839,7 +841,8 @@ export function otherDueLines(
 	pages: { path: string; title?: string }[],
 	fieldsByPath: Map<string, PageFields>,
 	today: string,
-	limit = MAX_OTHER_DUE_LINES
+	limit = MAX_OTHER_DUE_LINES,
+	rules?: FollowUpField[]
 ): DateLine[] {
 	const t = dayNumber(today);
 	const rows: {
@@ -858,7 +861,7 @@ export function otherDueLines(
 		if (has('outcome') || has(SOURCE_KEY_FIELD) || has(SOURCE_KEYS_FIELD) || hasClosedValue(get))
 			continue;
 		const mirror = mirroredDue(fields);
-		for (const { key, date, action } of inlineDates(fields)) {
+		for (const { key, date, action } of inlineDates(fields, rules)) {
 			const days = Math.round(dayNumber(date) - t);
 			if (days > COMING_DUE_DAYS) continue;
 			rows.push({
@@ -915,7 +918,8 @@ export function dueBlock(commitments: string, coming: string[], hasFollowUps = f
 // (3), so a due date outranks a missing one. Nothing is stored: the page is the state.
 export function undatedCommitmentFindings(
 	pages: { path: string; title?: string }[],
-	fieldsByPath: Map<string, PageFields>
+	fieldsByPath: Map<string, PageFields>,
+	rules?: FollowUpField[]
 ): Finding[] {
 	const out: Finding[] = [];
 	for (const p of pages) {
@@ -936,7 +940,7 @@ export function undatedCommitmentFindings(
 				!(OKF_PAGE_STATUSES as readonly string[]).includes(s.value.toLowerCase())
 		);
 		if (!open) continue;
-		if (checkDateOf(get) || inlineDates(fields).length || has('outcome') || has('revisit'))
+		if (checkDateOf(get) || inlineDates(fields, rules).length || has('outcome') || has('revisit'))
 			continue;
 		if (has(SOURCE_KEY_FIELD) || has(SOURCE_KEYS_FIELD)) continue;
 		const found = QUIET_DATE_KEYS.flatMap((k) => {

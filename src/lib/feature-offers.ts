@@ -3,6 +3,7 @@
 // ledger. The key never carries a count or a date, so a dismissal outlives edits. Pure: the
 // tool gathers the context and renders the pick.
 import { checkDateOf, COMMITMENT_TYPE_RE, inlineDates } from './advisories.ts';
+import type { FollowUpField } from './follow-ups.ts';
 import type { PageFields } from './brain-index.ts';
 import { findingKey, isCommitmentKey, type Finding } from './findings.ts';
 import { roleAtLeast, type Role } from './orgs.ts';
@@ -13,6 +14,7 @@ export interface OfferContext {
 	fields: Map<string, PageFields>;
 	/** The brain's `indexedFields` allowlist, or null when every key is indexed. */
 	indexedFields: string[] | null;
+	followUps?: FollowUpField[];
 	/** The caller may write to the brain (editor or above). */
 	canEdit: boolean;
 	/** A prediction-due or undated-commitment finding is in this run's due area. */
@@ -49,6 +51,7 @@ export function offerContext(input: {
 	pages: { path: string }[];
 	fields: Map<string, PageFields>;
 	indexedFields: string[] | null;
+	followUps?: FollowUpField[];
 	role: Role;
 	orgRole: Role | null | undefined;
 	orgId: string | undefined;
@@ -59,6 +62,7 @@ export function offerContext(input: {
 		pages: input.pages,
 		fields: input.fields,
 		indexedFields: input.indexedFields,
+		followUps: input.followUps,
 		canEdit: roleAtLeast(input.role, 'editor'),
 		commitmentFindings: input.keptKeys.some(isCommitmentKey),
 		tension: input.keptKeys.some(isTensionEvidenceKey),
@@ -76,7 +80,7 @@ const commitmentPages = (ctx: OfferContext): string[] =>
 			return (
 				fields &&
 				COMMITMENT_TYPE_RE.test(fields.get('type')?.[0] ?? '') &&
-				!inlineDates(fields).length
+				!inlineDates(fields, ctx.followUps).length
 			);
 		});
 

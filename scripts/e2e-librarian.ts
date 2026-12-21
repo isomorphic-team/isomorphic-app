@@ -3405,6 +3405,79 @@ try {
 		);
 	}
 
+	// The same workflow in a brain with its own vocabulary.
+	{
+		const path = 'docs/client.md';
+		const action = 'Call the buyer by Friday';
+		const date = inDays(-1);
+		const mapping = { fields: [{ date: 'callback_on', action: 'call_plan' }] };
+		const configure = (follow_ups: unknown) => callBrain('configure_brain', { follow_ups });
+		const declared = await configure(mapping);
+		await settledHead();
+		const inspection = await configure({});
+		const replay = await configure(mapping);
+		check(
+			'follow-up fields: declare, inspect and replay without altering the layout',
+			declared.sc.changed === true &&
+				inspection.text.includes('callback_on') &&
+				replay.sc.changed === false &&
+				JSON.parse((await fileText('.isomorphic.json')) ?? '{}').paths?.['docs/'] === 'content',
+			declared.text + inspection.text
+		);
+		const before = await commitCount();
+		for (const fields of [
+			[{ date: 'updated' }],
+			[{ date: 'check_at' }],
+			[{ date: 'bad key' }],
+			[{ date: 'callback_on' }, { date: 'callback_on' }]
+		]) {
+			const invalid = await configure({ fields });
+			check(
+				'invalid follow-up mapping refused before writing',
+				invalid.isError && (await commitCount()) === before,
+				invalid.text
+			);
+		}
+		const mixed = await callBrain('configure_brain', { follow_ups: mapping, org_checks: true });
+		check(
+			'follow-ups cannot be combined with an unrelated change',
+			mixed.isError && (await commitCount()) === before,
+			mixed.text
+		);
+		const write = await call('write_page', {
+			path,
+			title: 'Client',
+			type: 'Decision',
+			content: action,
+			fields: { state: 'open', callback_on: date, call_plan: action }
+		});
+		await settledHead();
+		const due = await call('validate', { focus: 'due' });
+		const inbox = await call('validate', { focus: 'inbox', kind: 'due' });
+		const opened = JSON.stringify((await call('view_review', {})).sc.open) ?? '';
+		check(
+			'a declared date carries the action through writing, due, inbox and Review without a second reminder',
+			!write.isError &&
+				!write.text.includes('check_at') &&
+				[due.text, inbox.text, opened].every(
+					(t) =>
+						t.includes(action) &&
+						t.includes('callback_on') &&
+						t.includes(date) &&
+						!t.includes('undated-commitment:' + path)
+				),
+			write.text + due.text + inbox.text
+		);
+		const cleared = await configure({ fields: [] });
+		await settledHead();
+		check(
+			'removing a declaration preserves the source fields',
+			cleared.sc.changed === true &&
+				!(await call('validate', { focus: 'due' })).text.includes(action) &&
+				(await fileText(path))?.includes(action) === true,
+			cleared.text
+		);
+	}
 	// Ownership is an admin declaration, independent of scheduled checks.
 	{
 		const path = 'docs/terms.md';

@@ -268,15 +268,16 @@ function datesFor(
 	pages: ResolvedGraph['pages'],
 	fields: Map<string, PageFields>,
 	today: string,
+	rules: BrainConfig['followUps'],
 	inbox = false
 ) {
 	return {
 		commitments: [
 			...predictionDueFindings(pages, fields, today),
-			...undatedCommitmentFindings(pages, fields)
+			...undatedCommitmentFindings(pages, fields, rules)
 		],
 		coming: comingDueLines(pages, fields, today),
-		otherDates: otherDueLines(pages, fields, today, inbox ? Infinity : undefined)
+		otherDates: otherDueLines(pages, fields, today, inbox ? Infinity : undefined, rules)
 	};
 }
 
@@ -298,12 +299,17 @@ export async function focusedDue({
 	config
 }: Pick<OpenFindingsInput, 'index' | 'store' | 'locator' | 'config'>): Promise<string> {
 	const pages = (await index.listPages()).filter((p) => isConceptPage(p.path, config));
-	const { commitments, coming, otherDates } = datesFor(pages, await index.allFields(), todayIso());
+	const { commitments, coming, otherDates } = datesFor(
+		pages,
+		await index.allFields(),
+		todayIso(),
+		config.followUps
+	);
 	const ledger = await readDismissals(store, locator);
 	const kept = ledger ? filterDismissed(commitments, ledger) : commitments;
 	const due = kept.filter((f) => f.check);
 	const undated = kept.filter((f) => !f.check);
-	const sections: string[] = [];
+	const sections: string[] = config.followUpProblem ? [config.followUpProblem] : [];
 	if (due.length) {
 		const lines = due
 			.slice(0, MAX_FINDINGS_SHOWN)
@@ -359,7 +365,7 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 		);
 	}
 
-	const warnings: string[] = [];
+	const warnings: string[] = config.followUpProblem ? [config.followUpProblem] : [];
 	// An unreadable queue costs this block, not the report.
 	let queued: { open: Finding[]; stale: Finding[] } = { open: [], stale: [] };
 	const rows = await readReconciledFindings({
@@ -382,7 +388,13 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 		);
 	}
 
-	const dates = datesFor(conceptPages, fieldsByPath, todayIso(), input.individualFindings);
+	const dates = datesFor(
+		conceptPages,
+		fieldsByPath,
+		todayIso(),
+		config.followUps,
+		input.individualFindings
+	);
 	const challenges = input.recordsPending
 		? []
 		: await reconsiderations(index, todayIso())
@@ -441,6 +453,7 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 					pages: conceptPages,
 					fields: fieldsByPath,
 					indexedFields: config.indexedFields,
+					followUps: config.followUps,
 					role: input.role,
 					orgRole: input.orgRole,
 					orgId: input.orgId,

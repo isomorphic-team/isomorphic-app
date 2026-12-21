@@ -483,7 +483,11 @@ async function createPageWrite(
 		withFreshSnapshots(ctx, target, composed.content),
 		store.readFile(locator, logPathOf(config), base.id)
 	]);
-	const expectation = { frontmatter: composed.frontmatter, added: [composed.body] };
+	const expectation = {
+		followUps: config.followUps,
+		frontmatter: composed.frontmatter,
+		added: [composed.body]
+	};
 	const rec = describeChange({
 		kind: 'create',
 		path: target,
@@ -552,7 +556,12 @@ async function updatePageWrite(
 	}
 
 	const log = await logPromise;
-	const expectation = { frontmatter: composed.frontmatter, patch: args.fields, added: args.added };
+	const expectation = {
+		followUps: config.followUps,
+		frontmatter: composed.frontmatter,
+		patch: args.fields,
+		added: args.added
+	};
 	const rec = describeChange({
 		kind: 'update',
 		path,
@@ -1415,7 +1424,7 @@ export function registerLibrarianTools(
 		{
 			...toolAnnotations('Check the brain for problems', 'read'),
 			description:
-				'`validate` checks a brain. For “what needs attention?” start with focus "inbox". Scan one line per finding, use the returned Next arguments to continue, or pass finding with a single key to see evidence before acting. Use resolve for a deliberate decision on a keyed finding. For an inline follow-up, confirm and update or clear its date on the existing page. Refresh after changes. Omit focus for a full audit including broken links, custom tools and check coverage. Broken links must be fixed and cannot be dismissed. For commitments use focus "due". Ask before moving dates or recording outcomes. Questions live on wiki/open-questions.md. Answer there by checking the box or striking through and linking the answer. To verify who owns a subject use focus "ownership" across accessible brains in the selected organization.',
+				'`validate` checks a brain. For “what needs attention?” start with focus "inbox". Scan one line per finding, use the returned Next arguments to continue, or pass finding with a single key to see evidence before acting. Use resolve for a deliberate decision on a keyed finding. For an inline follow-up, confirm and update or clear its date on the existing page. Refresh after changes. Omit focus for a full audit including broken links, custom tools and check coverage. Broken links must be fixed and cannot be dismissed. For follow-ups and commitments use focus "due". To recognize custom date fields, admins can use configure_brain follow_ups. Ask before moving dates or recording outcomes. Questions live on wiki/open-questions.md. Answer there by checking the box or striking through and linking the answer. To verify who owns a subject use focus "ownership" across accessible brains in the selected organization.',
 			inputSchema: z.object({
 				brain: brainArg,
 				focus: z
