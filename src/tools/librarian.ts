@@ -993,9 +993,23 @@ export async function reachableBrains(
 	try {
 		const wanted = new Set(brainIds);
 		const brains = (await deps.listBrains()).filter((b) => wanted.has(b.brain_id));
-		const shas = await Promise.all(brains.map((b) => openIndex(b.brain_id).pageShas()));
+		const read = deps.readOwnership;
+		const [shas, ownership] = await Promise.all([
+			Promise.all(brains.map((b) => openIndex(b.brain_id).pageShas())),
+			// Declarations that cannot be read cost the line about them, never the finding.
+			Promise.all(
+				brains.map(async (b) =>
+					read ? await read(b).catch(() => ({ problem: 'Unavailable.' })) : undefined
+				)
+			)
+		]);
 		brains.forEach((b, i) =>
-			out.set(b.brain_id, { label: brainLabel(b), handle: b.id, shas: shas[i] })
+			out.set(b.brain_id, {
+				label: brainLabel(b),
+				handle: b.id,
+				shas: shas[i],
+				ownership: ownership[i]
+			})
 		);
 	} catch {
 		return new Map();

@@ -8,6 +8,7 @@
 // worth reading: a brain consistently on README.md is consistent, a two-page folder
 // with no note is a shape rather than a gap, and two pages sharing a vocabulary are
 // not two pages sharing a story.
+import type { OwnershipState } from '../src/lib/ownership.ts';
 import {
 	computeTensions,
 	tensionFindings,
@@ -967,6 +968,57 @@ const of = (ts: Tension[], kind: string) => ts.filter((t) => t.kind === kind);
 		seen.open.length === 1 &&
 			seen.open[0].headline.includes('The other brain is "Handbook" (brain: "handbook-1a2b3c").'),
 		JSON.stringify(seen)
+	);
+	// Ownership says which side stands. It is read with the report, so a declaration made
+	// after the check applies to findings already in the queue.
+	const owning = (subject: string, path: string) => ({
+		owns: [{ subject, path }],
+		watches: []
+	});
+	const none = { owns: [], watches: [] };
+	const judged = (here: OwnershipState, there: OwnershipState) => {
+		const others = new Map(
+			[...handbook('ob')].map(([id, brain]) => [id, { ...brain, ownership: there }])
+		);
+		return queueReport([cross], home, { role: 'editor' }, others, here).open[0].headline;
+	};
+	const theirs = judged(none, owning('Day rates', b));
+	check(
+		'ownership: the brain that owns the subject stands, and this page is the one to fix',
+		theirs.includes('"Handbook" declares it owns "Day rates"') &&
+			theirs.includes(`the page to fix is ${a} in this brain`),
+		theirs
+	);
+	const ours = judged(owning('Day rates', a), none);
+	check(
+		'ownership: the copy in the owner’s queue sends the fix to the other brain',
+		ours.includes('This brain declares it owns "Day rates"') &&
+			ours.includes(`the page to fix is ${b} in "Handbook"`),
+		ours
+	);
+	const folder = b.slice(0, b.lastIndexOf('/') + 1);
+	check(
+		'ownership: a folder declaration covers the pages under it',
+		judged(none, owning('Day rates', folder)).includes('"Handbook" declares it owns "Day rates"')
+	);
+	const both = judged(owning('Day rates', a), owning('day  rates', b));
+	const apart = judged(owning('Rates', a), owning('Agreements', b));
+	check(
+		'ownership: when both sides own a subject, no side is preferred',
+		both.includes('Both brains') &&
+			apart.includes('Both brains') &&
+			!/page to fix/.test(both + apart),
+		both + apart
+	);
+	const unread = judged(owning('Day rates', a), { problem: 'Invalid .isomorphic.json.' });
+	check(
+		'ownership: declarations that cannot be read prefer no side, and the report says so',
+		unread.includes('could not be read') && !unread.includes('page to fix'),
+		unread
+	);
+	check(
+		'ownership: a declaration about another page changes nothing',
+		judged(none, owning('Day rates', 'wiki/elsewhere.md')) === seen.open[0].headline
 	);
 	check(
 		"a finding between two brains is listed ahead of a brain's own, so both copies are inside the cap",

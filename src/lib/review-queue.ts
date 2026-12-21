@@ -13,6 +13,7 @@ import type { D1Database } from '@cloudflare/workers-types';
 import type { BrainStore, BrainLocator, FileEntry } from './brain-repo.ts';
 import { findingKey, type Finding } from './findings.ts';
 import { roleAtLeast, type Role } from './orgs.ts';
+import { ownershipNote, type OwnershipState } from './ownership.ts';
 import { detectSensitive } from './policy-detectors.ts';
 
 export type QueueKind = 'conflict' | 'duplicate' | 'policy';
@@ -366,6 +367,8 @@ export interface ReachableBrain {
 	label: string;
 	handle: string;
 	shas: ReadonlyMap<string, string>;
+	// What it declares it owns. Absent where declarations are not read.
+	ownership?: OwnershipState;
 }
 
 // The cluster a finding is shown and answered in. A finding with a page in another brain
@@ -373,16 +376,23 @@ export interface ReachableBrain {
 // to the same people.
 const clusterOf = (f: QueueFinding) => (f.kind === 'conflict' && !f.other ? f.clusterId : null);
 
-function toFinding(f: QueueFinding, other?: ReachableBrain): Finding {
+function toFinding(f: QueueFinding, other?: ReachableBrain, home?: OwnershipState): Finding {
 	const count = f.kind === 'policy' ? [`${f.scores?.detections ?? 1} detection(s).`] : [];
 	const where =
 		f.other && other ? [`The other brain is "${other.label}" (brain: "${other.handle}").`] : [];
+	const owner =
+		f.other && other?.ownership && home
+			? ownershipNote(
+					{ state: home, path: f.paths[0] },
+					{ state: other.ownership, path: f.other.path, label: other.label }
+				)
+			: null;
 	return {
 		key: f.key,
 		weight: f.kind === 'policy' ? POLICY_WEIGHT : f.other ? ACROSS_WEIGHT : FINDING_WEIGHT,
 		headline: [
 			`- ${f.headline}`,
-			...[...count, ...f.evidence, ...where].map((e) => `    ${e}`)
+			...[...count, ...f.evidence, ...where, ...(owner ? [owner] : [])].map((e) => `    ${e}`)
 		].join('\n'),
 		...(clusterOf(f) ? { cluster: clusterOf(f)! } : {})
 	};
@@ -496,12 +506,14 @@ export const otherBrainIds = (rows: readonly QueueFinding[]): string[] => [
 
 // The queue as one viewer's `validate` reports it. A finding with a page in another brain
 // quotes that page, so it is reported only to a viewer who can open that brain too
-// (`others`, keyed by brain id).
+// (`others`, keyed by brain id). `home` is this brain's own ownership: which side of such a
+// finding stands is read here, never stored, so a new declaration needs no new check.
 export function queueReport(
 	rows: readonly QueueFinding[],
 	current: ReadonlyMap<string, string>,
 	viewer: { role: Role; userId?: string },
-	others: ReadonlyMap<string, ReachableBrain> = new Map()
+	others: ReadonlyMap<string, ReachableBrain> = new Map(),
+	home?: OwnershipState
 ): { open: Finding[]; stale: Finding[] } {
 	const visible = rows.filter(
 		(f) =>
@@ -514,7 +526,7 @@ export function queueReport(
 	const other = (f: QueueFinding) => (f.other ? others.get(f.other.brainId) : undefined);
 	const stale = (f: QueueFinding) => isStale(f, current, other(f)?.shas);
 	return {
-		open: visible.filter((f) => !stale(f)).map((f) => toFinding(f, other(f))),
+		open: visible.filter((f) => !stale(f)).map((f) => toFinding(f, other(f), home)),
 		stale: visible.filter(stale).map((f) => toFinding(f, other(f)))
 	};
 }
