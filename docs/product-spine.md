@@ -228,6 +228,18 @@ Where the vision takes it:
   and a dated observation of another brain is re-recorded when that brain moves on, never
   mirrored.
 
+For a quick scan, call `validate` with `{"focus":"inbox"}`. It returns eight
+individual findings at a time, with decisions ahead of maintenance. Use
+`{"focus":"inbox","kind":"conflict"}` to narrow the list. Follow the returned
+`Next` arguments to continue in the same brain. Expand a single item with
+`{"focus":"inbox","brain":"<handle>","finding":"<key>"}`. Read its sources before
+acting and use the same key with `resolve` for a deliberate dismissal. Restart
+after changes because each page reflects the current open list.
+
+Questions, pending harvests and broken links have their own counts outside the
+finding total. Use the questions or pending focus to follow up, the due focus for
+upcoming dates, and the full report for broken links and check coverage.
+
 Open seams:
 
 - Findings live in three places: computed on each `validate` call, stored in the review queue,

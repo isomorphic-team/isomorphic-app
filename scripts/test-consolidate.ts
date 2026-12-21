@@ -1100,8 +1100,8 @@ const of = (ts: Tension[], kind: string) => ts.filter((t) => t.kind === kind);
 	check('render: caps at the limit', r.shown === 5 && r.hidden === 7);
 	check('render: says how many it withheld', r.text.includes('and 7 more'));
 	check(
-		'render: never asks the caller to raise a limit validate does not take',
-		!/raise the limit/i.test(r.text) && r.text.includes('resolve'),
+		'render: tells the caller how to page through all findings without resolving anything',
+		r.text.includes('focus "inbox"') && !r.text.includes('Fix or resolve'),
 		r.text
 	);
 	check('render: highest weight first', r.text.indexOf('page 11') < r.text.indexOf('page 7'));
