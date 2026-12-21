@@ -1024,6 +1024,7 @@ export async function reachableBrains(
 				label: brainLabel(b),
 				handle: b.id,
 				shas: shas[i],
+				contents: (paths) => openIndex(b.brain_id).pageContents(paths),
 				ownership: ownership[i]
 			})
 		);

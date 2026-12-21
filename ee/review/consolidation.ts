@@ -46,6 +46,7 @@ import type { BrainIndex } from '../../src/lib/brain-index.ts';
 import type { BrainStore, BrainLocator } from '../../src/lib/brain-repo.ts';
 import {
 	continuePass,
+	deletePassItems,
 	readPass,
 	readPassItems,
 	passItemKey,
@@ -60,12 +61,18 @@ import { computeTensions, MAX_DUP_PAGES } from '../../src/lib/consolidate.ts';
 import { applyPageEdits } from '../../src/lib/page-patch.ts';
 import { detectSensitive } from '../../src/lib/policy-detectors.ts';
 import {
+	carryFindings,
 	conflictKey,
 	conflictPairPrefix,
+	conflictStanding,
+	deleteFindings,
+	isDeprecatedValue,
+	isStale,
 	normalizeDisputedValue,
 	normalizeFactLabel,
 	otherPageRef,
 	readFactLabels,
+	readFindings,
 	replacePairFindings,
 	upsertFindings,
 	valuesOnPages,
@@ -277,7 +284,7 @@ export function planStep(
 // Whether a page says it is no longer current (OKF `status: deprecated`). Such a page is
 // expected to disagree with what replaced it, so the pass leaves it out.
 export const isDeprecated = (fields: ReadonlyMap<string, readonly string[]> | undefined) =>
-	(fields?.get('status') ?? []).some((v) => v.trim().toLowerCase() === 'deprecated');
+	isDeprecatedValue(fields?.get('status'));
 
 // Whether a page may be sent: a high-severity detection keeps it in the deployment.
 export const sendable = (content: string) =>
@@ -580,7 +587,12 @@ export async function triageFindings(input: {
 			clusterId: normalizeFactLabel(c.fact ?? '') || null,
 			authorUserId: null,
 			other: there.other ? { ...there.other, sha: input.pageShas[there.path] ?? '' } : null,
-			linkedKey
+			linkedKey,
+			quotes: [here, there].map((p) => ({
+				path: p.other?.path ?? p.path,
+				text: quote(p),
+				...(p.other ? { other: true as const } : {})
+			}))
 		};
 		out.set(key, finding);
 		if (there.other && input.homeBrainId && linkedKey) {
@@ -603,7 +615,11 @@ export async function triageFindings(input: {
 						brainId: input.homeBrainId,
 						path: here.path,
 						sha: input.pageShas[here.path] ?? ''
-					}
+					},
+					quotes: [
+						{ path: there.other.path, text: quote(there) },
+						{ path: here.path, text: quote(here), other: true }
+					]
 				}
 			});
 		}
@@ -920,6 +936,7 @@ export async function advanceConsolidation(
 
 	const [homeShas, ...otherShas] = await Promise.all([t, ...others].map((b) => b.index.pageShas()));
 	const shas: Record<string, string> = Object.fromEntries(homeShas);
+	const shasOf = new Map(others.map((b, i) => [b.brainId, otherShas[i]]));
 	others.forEach((brain, i) => {
 		for (const [path, sha] of otherShas[i]) shas[otherPageId(brain.brainId, path)] = sha;
 	});
@@ -1004,6 +1021,20 @@ export async function advanceConsolidation(
 			]);
 		}
 	};
+	// The conflicts this pass answers for: within the brain, or between it and the brains
+	// compared. The ones of a pair the pass leaves as it is are carried into this run, so
+	// when it finishes, any other row is about a pair it no longer selects.
+	const compared = new Set(others.map((b) => b.brainId));
+	const inScope = (f: QueueFinding) =>
+		f.kind === 'conflict' && (t.against ? !!f.other && compared.has(f.other.brainId) : !f.other);
+	const queued = (await readFindings(t.db, t.brainId)).filter(inScope);
+	const carried = new Set<string>();
+	const carry = async (pair: Pair) => {
+		const [a, b] = pair.map((p) => byPath.get(p));
+		if (!queued.length || !a || !b) return;
+		const [{ prefix }] = await pairQueues(a, b);
+		for (const f of queued) if (f.key.startsWith(prefix)) carried.add(f.key);
+	};
 	// The first pair a refused gateway stopped. Pairs after it may have run in the same
 	// batch; the cursor stays before it, so the next step checks them again.
 	let firstStopped = Infinity;
@@ -1032,6 +1063,7 @@ export async function advanceConsolidation(
 		const pair = plan.pairs[index].pair;
 		if (unchanged(pair)) {
 			state.pairsUnchanged++;
+			await carry(pair);
 			return;
 		}
 		const [pa, pb] = pair;
@@ -1045,6 +1077,7 @@ export async function advanceConsolidation(
 			a.content.length + b.content.length > MAX_PAIR_CHARS
 		) {
 			state.pairsSkipped++;
+			await carry(pair);
 			return;
 		}
 		const count = (model: string, costUsd: number) => {
@@ -1112,8 +1145,9 @@ export async function advanceConsolidation(
 				firstStopped = Math.min(firstStopped, index);
 				return;
 			}
-			if (err instanceof ModelUnavailable) state.pairsSkipped++;
-			else throw err;
+			if (!(err instanceof ModelUnavailable)) throw err;
+			state.pairsSkipped++;
+			await carry(pair);
 		}
 	}
 
@@ -1137,6 +1171,7 @@ export async function advanceConsolidation(
 	// Each finding between two brains goes into the other brain's queue as well. One batch
 	// at a time: the local database runs a batch as a transaction and cannot nest them.
 	for (const [brainId, list] of copies) await upsertFindings(t.db, brainId, list, now);
+	await carryFindings(t.db, t.brainId, [...carried], state.runId);
 	await savePassItems(t.db, itemsKind, checked, now);
 	state.findings += found.length;
 
@@ -1161,8 +1196,50 @@ export async function advanceConsolidation(
 		state.status = plan.done ? 'done' : 'running';
 		state.pairsLeft = plan.done ? 0 : Math.max(0, leftBefore - costly(plan.pairs));
 	}
+	if (state.status === 'done') await removeUnselected();
 	await saveRun(t.db, scope, state, now);
 	return state;
+
+	// A finished pass speaks for every pair it selected. What is left from earlier runs goes
+	// when its quotes no longer stand, and a fresh pass inside one brain removes the rest too.
+	// Between brains a standing one is kept: the other brain's own pass may be what selects
+	// its pair. The memory of each pair goes with it, so a later pass that selects the pair
+	// checks it. One closed from the other brain is not in `readFindings`, and stays closed.
+	async function removeUnselected() {
+		const left = (await readFindings(t.db, t.brainId)).filter(
+			(f) => inScope(f) && f.runId !== state.runId
+		);
+		const text = (p: PageText) => [p.other?.path ?? p.path, p.content] as const;
+		const here = new Map(homePages.map(text));
+		const there = new Map(others.map((b, i) => [b.brainId, new Map(otherPages[i].map(text))]));
+		const gone = left.filter(
+			(f) =>
+				(state.fresh && !t.against) ||
+				// Stored before quotes were: its pages' versions are all there is to go by.
+				(f.quotes || isStale(f, homeShas, f.other ? shasOf.get(f.other.brainId) : undefined)
+					? conflictStanding(f, here, f.other ? there.get(f.other.brainId) : undefined) !== 'stands'
+					: false)
+		);
+		if (!gone.length) return;
+		await deleteFindings(
+			t.db,
+			t.brainId,
+			gone.map((f) => f.key)
+		);
+		for (const f of gone) {
+			if (f.other && f.linkedKey) await deleteFindings(t.db, f.other.brainId, [f.linkedKey]);
+		}
+		const items = gone.map((f) =>
+			f.other
+				? acrossMemory(
+						{ brainId: t.brainId, path: f.paths[0], sha: '' },
+						{ ...f.other, sha: '' },
+						''
+					)
+				: { brainId: t.brainId, item: [...f.paths].sort().join('|') }
+		);
+		await deletePassItems(t.db, itemsKind, items);
+	}
 }
 
 const STOP_TEXT: Record<string, string> = {

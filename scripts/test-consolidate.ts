@@ -16,6 +16,7 @@ import {
 	type Tension,
 	type TensionInput
 } from '../src/lib/consolidate.ts';
+import { SNAPSHOT_BEGIN, SNAPSHOT_END } from '../src/lib/view-directives.ts';
 import { parseIdentityFields, parseOrgChecks, withOrgChecks } from '../src/lib/brain-config.ts';
 import {
 	ORG_PASS_EVERY_MS,
@@ -50,7 +51,8 @@ import {
 	queueReport,
 	readFindings,
 	scrubSensitive,
-	staleNote,
+	staleConflicts,
+	conflictStanding,
 	upsertFindings,
 	clusterFindings,
 	expandClusterDecisions,
@@ -908,30 +910,111 @@ const of = (ts: Tension[], kind: string) => ts.filter((t) => t.kind === kind);
 	const editor = queueReport([row()], shas, { role: 'editor' });
 	check(
 		'queue report: an open finding carries its key and evidence',
-		editor.open.length === 1 &&
-			editor.open[0].key === rate &&
-			editor.open[0].headline.includes('a: $95') &&
-			editor.stale.length === 0
+		editor.length === 1 && editor[0].key === rate && editor[0].headline.includes('a: $95')
 	);
 	check(
 		'queue report: a viewer gets nothing',
-		queueReport([row()], shas, { role: 'viewer' }).open.length === 0
+		queueReport([row()], shas, { role: 'viewer' }).length === 0
 	);
-	const stale = queueReport([row()], new Map(), { role: 'editor' });
+	const quoted = row({
+		quotes: [
+			{ path: a, text: 'The rate is $95.' },
+			{ path: b, text: 'The rate is $120.' }
+		]
+	});
+	const edited = new Map([
+		[a, 'sa'],
+		[b, 'edited']
+	]);
+	const pagesNow = (textB?: string) =>
+		new Map([[a, 'The rate is $95.\n'], ...(textB === undefined ? [] : [[b, textB] as const])]);
+	const reads: string[][] = [];
+	const reportOf = async (f: QueueFinding, textB?: string, current = edited) =>
+		queueReport(
+			[f],
+			current,
+			{ role: 'editor' },
+			new Map(),
+			undefined,
+			await staleConflicts([f], current, async (paths) => {
+				reads.push(paths);
+				return pagesNow(textB);
+			})
+		);
+	const stands = await reportOf(quoted, 'New intro.\n\nThe rate is $120.\n');
 	check(
-		'queue report: a stale finding is not open',
-		!stale.open.length && stale.stale.length === 1
+		'queue recheck: an edit elsewhere on a page leaves the conflict as it was',
+		JSON.stringify(stands) === JSON.stringify(queueReport([quoted], shas, { role: 'editor' }))
+	);
+	const moved = await reportOf(quoted, 'The rate is $95.\n');
+	check(
+		'queue recheck: a conflict whose quote is gone is listed as needing a recheck, under its key, below the ones that stand',
+		moved.length === 1 &&
+			moved[0].key === rate &&
+			moved[0].headline.startsWith('- Needs rechecking: ') &&
+			moved[0].weight < 3 &&
+			moved[0].cluster === undefined,
+		JSON.stringify(moved)
+	);
+	const needs = (r: { headline: string }[]) =>
+		r.length === 1 && r[0].headline.startsWith('- Needs rechecking: ');
+	check('queue recheck: so is one whose page is gone', needs(await reportOf(quoted)));
+	check(
+		'queue recheck: so is one stored without its quotes',
+		needs(await reportOf(row(), 'The rate is $120.\n'))
 	);
 	check(
-		'queue report: stale findings are counted, and none is no line',
-		staleNote(2).includes('2 earlier finding(s) are stale') && staleNote(0) === ''
+		'queue recheck: a quote left only in generated view rows is not on the page',
+		needs(
+			await reportOf(
+				quoted,
+				`\`\`\`okf-view\nkind: pages\n\`\`\`\n\n${SNAPSHOT_BEGIN}\nThe rate is $120.\n${SNAPSHOT_END}\n`
+			)
+		)
+	);
+	check(
+		'queue recheck: marking a page deprecated settles the conflict',
+		(await reportOf(quoted, '---\nstatus: deprecated\n---\nThe rate is $120.\n')).length === 0
+	);
+	reads.length = 0;
+	await reportOf(quoted, 'x', shas);
+	check('queue recheck: no page is read while none has changed', reads.length === 0);
+	check(
+		'queue recheck: pages that cannot be read hide nothing',
+		needs(
+			queueReport(
+				[quoted],
+				edited,
+				{ role: 'editor' },
+				new Map(),
+				undefined,
+				await staleConflicts([quoted], edited, async () => {
+					throw new Error('index down');
+				})
+			)
+		)
+	);
+	check(
+		'queue recheck: two pages at one path in two brains are told apart',
+		conflictStanding(
+			row({
+				paths: [a],
+				other: { brainId: 'o', path: a, sha: 's' },
+				quotes: [
+					{ path: a, text: 'ours' },
+					{ path: a, text: 'theirs', other: true }
+				]
+			}),
+			new Map([[a, 'ours']]),
+			new Map([[a, 'theirs']])
+		) === 'stands'
 	);
 	const policy = row({ key: 'policy:x', kind: 'policy', authorUserId: 'u1' });
 	check(
 		'queue report: the author of a policy finding sees it, another editor does not',
-		queueReport([policy], shas, { role: 'editor', userId: 'u1' }).open.length === 1 &&
-			queueReport([policy], shas, { role: 'editor', userId: 'u2' }).open.length === 0 &&
-			queueReport([policy], shas, { role: 'editor' }).open.length === 0
+		queueReport([policy], shas, { role: 'editor', userId: 'u1' }).length === 1 &&
+			queueReport([policy], shas, { role: 'editor', userId: 'u2' }).length === 0 &&
+			queueReport([policy], shas, { role: 'editor' }).length === 0
 	);
 
 	const ssn = 'SSN 123-45-6789';
@@ -1014,8 +1097,8 @@ const of = (ts: Tension[], kind: string) => ts.filter((t) => t.kind === kind);
 	const seen = queueReport([cross], home, { role: 'editor' }, handbook('ob'));
 	check(
 		'other page: a viewer who can open both brains gets the finding, and is told which brain',
-		seen.open.length === 1 &&
-			seen.open[0].headline.includes('The other brain is "Handbook" (brain: "handbook-1a2b3c").'),
+		seen.length === 1 &&
+			seen[0].headline.includes('The other brain is "Handbook" (brain: "handbook-1a2b3c").'),
 		JSON.stringify(seen)
 	);
 	// Ownership says which side stands. It is read with the report, so a declaration made
@@ -1029,7 +1112,7 @@ const of = (ts: Tension[], kind: string) => ts.filter((t) => t.kind === kind);
 		const others = new Map(
 			[...handbook('ob')].map(([id, brain]) => [id, { ...brain, ownership: there }])
 		);
-		return queueReport([cross], home, { role: 'editor' }, others, here).open[0].headline;
+		return queueReport([cross], home, { role: 'editor' }, others, here)[0].headline;
 	};
 	const theirs = judged(none, owning('Day rates', b));
 	check(
@@ -1067,37 +1150,53 @@ const of = (ts: Tension[], kind: string) => ts.filter((t) => t.kind === kind);
 	);
 	check(
 		'ownership: a declaration about another page changes nothing',
-		judged(none, owning('Day rates', 'wiki/elsewhere.md')) === seen.open[0].headline
+		judged(none, owning('Day rates', 'wiki/elsewhere.md')) === seen[0].headline
 	);
 	check(
 		"a finding between two brains is listed ahead of a brain's own, so both copies are inside the cap",
-		seen.open[0].weight > queueReport([row()], shas, { role: 'editor' }).open[0].weight &&
-			seen.open[0].weight < 4.5,
-		String(seen.open[0]?.weight)
+		seen[0].weight > queueReport([row()], shas, { role: 'editor' })[0].weight &&
+			seen[0].weight < 4.5,
+		String(seen[0]?.weight)
+	);
+	const farQuotes = {
+		...cross,
+		quotes: [
+			{ path: a, text: '$95' },
+			{ path: b, text: '$120', other: true as const }
+		]
+	};
+	const far = async (text: string) => {
+		const [[id, brain]] = [...handbook('changed')];
+		const others = new Map([[id, { ...brain, contents: async () => new Map([[b, text]]) }]]);
+		const now = await staleConflicts([farQuotes], home, async () => new Map([[a, '$95']]), others);
+		return queueReport([farQuotes], home, { role: 'editor' }, others, undefined, now);
+	};
+	check(
+		'other page: an edit there keeps the conflict while its quote is still on that page',
+		!needs(await far('Intro. $120')) && needs(await far('$95')) && (await far('$120')).length === 1
 	);
 	const hidden = queueReport([cross], home, { role: 'admin' });
 	check(
-		'other page: a viewer who cannot open the other brain gets nothing, not even a stale count',
-		hidden.open.length === 0 && hidden.stale.length === 0
+		'other page: a viewer who cannot open the other brain gets nothing, not even a note to recheck',
+		hidden.length === 0
 	);
 	check(
 		'other page: it does not hide findings inside the brain',
-		queueReport([cross, row()], shas, { role: 'editor' }).open.length === 1
+		queueReport([cross, row()], shas, { role: 'editor' }).length === 1
 	);
 	check(
 		'other page: a change to the page in the other brain makes the finding stale',
-		queueReport([cross], home, { role: 'editor' }, handbook('changed')).stale.length === 1 &&
+		needs(queueReport([cross], home, { role: 'editor' }, handbook('changed'))) &&
 			isStale(cross, home, new Map()) &&
 			!isStale(cross, home, new Map([[b, 'ob']]))
 	);
 	check(
 		'other page: so does a change to the page in this brain',
-		queueReport([cross], new Map([[a, 'changed']]), { role: 'editor' }, handbook('ob')).stale
-			.length === 1
+		needs(queueReport([cross], new Map([[a, 'changed']]), { role: 'editor' }, handbook('ob')))
 	);
 	check(
 		'other page: the finding is never part of a cluster',
-		seen.open[0].cluster === undefined &&
+		seen[0].cluster === undefined &&
 			(await expandClusterDecisions([{ finding: 'cluster:c1' }], async () => [cross])) ===
 				'"cluster:c1" names no findings: the cluster may have been answered already.'
 	);
@@ -1388,8 +1487,8 @@ console.log('\nclusters: findings about one fact, shown as one item');
 	);
 	check(
 		'only conflict findings carry their label into the report',
-		shown.open.find((x) => x.key === 'conflict:5')?.cluster === 'pod size' &&
-			shown.open.find((x) => x.key === 'policy:b.md:us-ssn')?.cluster === undefined
+		shown.find((x) => x.key === 'conflict:5')?.cluster === 'pod size' &&
+			shown.find((x) => x.key === 'policy:b.md:us-ssn')?.cluster === undefined
 	);
 }
 
@@ -1663,7 +1762,7 @@ console.log('\nreview_brain: what may run, and what validate says about the cont
 		handle: `h-${brainId}`,
 		open: {
 			due: { commitments: [], coming: [] },
-			findings: { list: findings, silenced: 0, staleCount: 0 },
+			findings: { list: findings, silenced: 0 },
 			otherDates: [],
 			offer: null,
 			openPolicy: 0

@@ -2710,7 +2710,7 @@ try {
 		);
 
 		// The findings queue through the real tools: a stored finding reaches validate,
-		// resolve answers it by key, and a changed page makes it stale.
+		// resolve answers it by key, and it stays listed until a quoted passage changes.
 		const left = 'wiki/queue-a.md';
 		const right = 'wiki/queue-b.md';
 		await call('write_page', { path: left, content: 'The rate is $95.\n' });
@@ -2728,6 +2728,10 @@ try {
 			paths: [left, right],
 			headline: `The rate differs: ${values.join(' against ')}.`,
 			evidence: [`${left}: ${values[0]}`, `${right}: ${values[1]}`],
+			quotes: [
+				{ path: left, text: 'The rate is $95.' },
+				{ path: right, text: 'The rate is $120.' }
+			],
 			proposal: null,
 			scores: null,
 			pageShas: {
@@ -2804,9 +2808,17 @@ try {
 		await call('write_page', { path: left, append: '\nUpdated.\n' });
 		report = await call('validate', {});
 		check(
-			'a changed page makes the finding stale, and a dismissed one stays silent',
-			!report.text.includes(`[${dateKey}]`) &&
-				report.text.includes('1 earlier finding(s) are stale'),
+			'an edit elsewhere on the page keeps the finding, and a dismissed one stays silent',
+			report.text.includes(`[${dateKey}]`) &&
+				!report.text.includes('Needs rechecking') &&
+				!report.text.includes(`[${rateKey}]`),
+			report.text
+		);
+		await call('write_page', { path: left, edits: [{ find: '$95', replace: '$120' }] });
+		report = await call('validate', { focus: 'inbox', kind: 'conflict' });
+		check(
+			'once a quoted passage changes, the inbox lists it as needing a recheck',
+			report.text.includes(`[${dateKey}] Needs rechecking: `) && !report.text.includes('withheld'),
 			report.text
 		);
 
