@@ -26,17 +26,17 @@ import { reachableBrains, searchTargets, type BrainContext } from '../src/tools/
 import { McpServer } from '@modelcontextprotocol/server';
 import { connect } from './e2e-harness.ts';
 import { registerCoreTools } from '../src/tools/core.ts';
+import { sqlBrainStore, sqlFiles } from '../src/lib/brain-store-sql.ts';
+import { sqliteDatabase } from './sqlite-database.ts';
+import { DEFAULT_BRAIN_CONFIG } from '../src/lib/brain-policy.ts';
+import { upsertFindings, type QueueFinding } from '../src/lib/review-queue.ts';
+import type { OwnershipState } from '../src/lib/ownership.ts';
 import { registerLibrarianTools } from '../src/tools/librarian.ts';
 import { chooseBrain, type TenantOpts } from '../src/lib/orgs.ts';
 import type { AccessibleBrain } from '../src/lib/orgs.ts';
 import { INDEX_MIGRATIONS_DIR, localD1 } from '../src/local/d1-sqlite.ts';
 import { searchIndexFts } from '../src/lib/search-fts-index.ts';
 import { HL_CLOSE, HL_OPEN, linesFromHighlight } from '../src/lib/search-fts.ts';
-import { sqlBrainStore, sqlFiles } from '../src/lib/brain-store-sql.ts';
-import { sqliteDatabase } from './sqlite-database.ts';
-import { DEFAULT_BRAIN_CONFIG } from '../src/lib/brain-policy.ts';
-import { upsertFindings, type QueueFinding } from '../src/lib/review-queue.ts';
-import type { OwnershipState } from '../src/lib/ownership.ts';
 import { timedSearch, type SearchLog } from '../src/lib/search-engine.ts';
 
 import { checker } from './check.ts';
