@@ -361,8 +361,8 @@ is a human copying text, and nothing records that the copy happened.
 The design splits the want in two, and the split is the point. **"I need to find
 it"** is a reader who already has access to both brains, and copying is the wrong
 answer. That half is a READ feature, and its first piece shipped:
-`search_pages` with `scope: "all"` searches every brain the caller can reach, and every
-result names its brain. Cross-brain wikilinks are not built. **"Someone who cannot reach
+`search_pages` with `scope: "all"` searches every brain the caller can reach (`scope: "org"`
+keeps to one organization), and every result names its brain. Cross-brain wikilinks are not built. **"Someone who cannot reach
 my brain needs to see it"** is a client, and content genuinely has to cross into a
 repository they can read. That second half is publishing, and it is the only case where a
 copy is correct. Naming it publishing rather than sync puts the question that matters (who

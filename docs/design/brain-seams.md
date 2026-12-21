@@ -352,7 +352,8 @@ that make this safe today and are worth not breaking:
 
 ### Exact page references over MCP
 
-Use `search_pages` with `scope: "all"` to discover pages across accessible brains.
+Use `search_pages` with `scope: "all"` to discover pages across accessible brains, or
+`scope: "org"` to stay within one organization.
 Only the selected brain refreshes during search. Other hits may lag. The text
 names the brain and gives its slug in brackets. The structured reply includes
 one `references` entry per distinct brain and path in the displayed hits.

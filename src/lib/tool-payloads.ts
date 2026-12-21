@@ -468,7 +468,7 @@ export interface SearchWire {
 	terms: string[];
 	pagesMatched: number;
 	probe: unknown;
-	scope: 'all' | 'brain';
+	scope: 'all' | 'org' | 'brain';
 }
 
 export interface ReadMediaWire {
