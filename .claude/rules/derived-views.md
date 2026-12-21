@@ -1,6 +1,6 @@
 ---
 paths:
-  - "src/lib/{views,view-directives}.ts"
+  - "src/lib/{views,view-directives,view-findings}.ts"
   - "scripts/test-views.ts"
 ---
 
@@ -17,8 +17,9 @@ Plus `filter`, `group-by`, `columns`, `describe`, `sort`/`order`, `label`. `kind
 backlinks + `as: count`. A directory index is `kind: pages` + `under` + `group-by`.
 A `filter` value is equality (one value or any of a list, case-insensitive) unless it starts
 with an operator: `<`, `<=`, `>`, `>=` take a number, `YYYY-MM-DD`, `today` or a day offset
-(`-30d`, `+7d`, UTC); `!=` also takes text. A missing or non-comparable field never matches an
-operator, `!=` included. Parsed into `ViewSpec.conditions` and matched by `matchesCondition`
+(`-30d`, `+7d`, UTC); `!=` also takes text. A missing or non-comparable field never matches a
+comparison, `!=` included. `"*"` alone matches a field that is set and `"!= *"` one that is
+missing or blank; a `*` anywhere else is plain text. Parsed into `ViewSpec.conditions` and matched by `matchesCondition`
 (pure); `ViewContext.today` pins the date in tests.
 
 Rendering: column headers and lowercase group values are humanized (`next_step_due` becomes
@@ -28,6 +29,16 @@ otherwise alphabetically, with "(none)" last. In `display` only, `YYYY-MM-DD` ce
 snapshot keeps the raw value so a saved file does not change from day to day.
 `FOLDER_NOTE_NAMES` lives here as the single source of truth.
 
+- **An empty view says why** (`emptyReason` in `views.ts`), a zero count included: a field none
+  of the pages it checks has, or a value none uses, with the values in use. "No matching
+  pages" alone means every part of the filter matches something. A wildcard-looking value that
+  matches nothing as plain text is named (`plainTextPatterns`), also beside other results. A
+  filter on a key outside `indexedFields` renders as an error, since no page could match it.
+- **`validate` reports the same about a folder note's views** (`viewFindings` in
+  `view-findings.ts`): `view-error`, `view-filter`, and `view-gap` when two or more views over
+  the same pages split them by one field and a page's value is in none of them. A page another
+  view on the note shows, or that fails a filter those views all share, is not reported; one
+  missing the field is not either. Values that are merely unused are not findings.
 - **The record view.** `RECORD_VIEW` (`src/lib/view-directives.ts`) is the fence a claim's page
   carries to show dated backlinks. `record: expectations` enables the `due` fallback on
   non-imported expectations with no `check_at`, including closed ones with an outcome.

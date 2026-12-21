@@ -133,7 +133,8 @@ renders from the content index at read/display time. Required view kinds for v1:
   (Requires FR-2.) A filter value may also compare: `<`, `<=`, `>`, `>=` against a number, a
   `YYYY-MM-DD` date, `today` or a day offset (`due: "< today"`, `last_touch: "<= -30d"`), and
   `!=` against any of those or text (`stage: "!= lost"`). A missing or non-comparable field
-  never matches a comparison, `!=` included.
+  never matches a comparison, `!=` included. `"*"` matches a field that is set and `"!= *"`
+  one that is missing or blank.
 - **FR-1c Count / aggregate** — the cardinality of any of the above (replaces "N tracked
   contacts"), and simple group-by counts (e.g. orgs per sector).
 - **FR-1d Directory index** — child pages under a path prefix, optionally grouped by a

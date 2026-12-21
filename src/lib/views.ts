@@ -70,7 +70,11 @@ export interface ViewContext {
 	// The date comparison filters read as `today` (YYYY-MM-DD, UTC). Defaults to
 	// the current date; tests pin it.
 	today?: string;
+	// The brain's `indexedFields` allowlist. Absent or null: every key is indexed.
+	indexedFields?: readonly string[] | null;
 }
+
+export const viewToday = (ctx: ViewContext) => ctx.today ?? new Date().toISOString().slice(0, 10);
 
 export async function buildViewContext(
 	index: BrainIndex,
@@ -79,6 +83,7 @@ export async function buildViewContext(
 	const resolved = await index.graph(config);
 	return {
 		resolved,
+		indexedFields: config.indexedFields,
 		fieldsFor: async (paths) => {
 			// Small candidate sets (one page's backlinks): chunked IN queries. Large
 			// sets (kind: pages over the brain): one whole-brain statement, filtered
@@ -91,13 +96,17 @@ export async function buildViewContext(
 	};
 }
 
-interface ViewRow {
+export interface ViewRow {
 	path: string;
 	title: string;
 	fields: PageFields;
 }
 
-function matchesFilter(fields: PageFields, spec: ViewSpec, today: string): boolean {
+export function matchesFilter(
+	fields: PageFields,
+	spec: Pick<ViewSpec, 'filter' | 'conditions'>,
+	today: string
+): boolean {
 	for (const [key, wanted] of Object.entries(spec.filter)) {
 		const have = (fields.get(key) ?? []).map((v) => v.toLowerCase());
 		if (!wanted.some((w) => have.includes(w.toLowerCase()))) return false;
@@ -120,7 +129,7 @@ function compareRows(a: ViewRow, b: ViewRow, sort: string): number {
 
 // Resolve a directive path arg: ./-relative to the containing page, else
 // root-relative.
-function resolveArgPath(pagePath: string, arg: string): string {
+export function resolveArgPath(pagePath: string, arg: string): string {
 	return /^\.\.?\//.test(arg) ? resolveRelative(pagePath, arg) : arg.replace(/^\/+/, '');
 }
 
@@ -172,8 +181,13 @@ function folderCandidates(
 }
 
 // Run one view's query: pick the source set (backlinks of a page, or pages
-// under a scope), attach fields, filter, sort. All renderings share this.
-async function resolveRows(spec: ViewSpec, pagePath: string, ctx: ViewContext): Promise<ViewRow[]> {
+// under a scope), attach fields, filter, sort. All renderings share this. `pool` is what the
+// filter was applied to, which is how an empty result is explained.
+export async function resolveRows(
+	spec: ViewSpec,
+	pagePath: string,
+	ctx: ViewContext
+): Promise<{ rows: ViewRow[]; pool: ViewRow[] }> {
 	let candidates: { path: string; title: string }[];
 	const target = spec.of ? resolveArgPath(pagePath, spec.of) : pagePath;
 	const names = spec.record ? buildWikilinkIndex(ctx.resolved.pages) : undefined;
@@ -202,28 +216,104 @@ async function resolveRows(spec: ViewSpec, pagePath: string, ctx: ViewContext): 
 	const fieldsByPath = needFields
 		? await ctx.fieldsFor(candidates.map((c) => c.path))
 		: new Map<string, PageFields>();
-	const today = ctx.today ?? new Date().toISOString().slice(0, 10);
-	const rows = candidates
+	const today = viewToday(ctx);
+	const pool = candidates
 		.map((c) => ({
 			path: c.path,
 			title: c.title,
 			fields: fieldsByPath.get(c.path) ?? new Map<string, string[]>()
 		}))
 		.filter((r) => {
-			if (names) {
-				const check = historyDate(r.fields);
-				if (!check) return false;
-				const relationship = testsClaim(r.fields.get('tests'), names, target)
-					? 'Tests this claim'
-					: 'Linked only';
-				r.fields = new Map(r.fields).set('relationship', [relationship]);
-				if (check.key !== 'check_at') r.fields.set('check_at', [check.date]);
-			}
-			return matchesFilter(r.fields, spec, today);
+			if (!names) return true;
+			const check = historyDate(r.fields);
+			if (!check) return false;
+			const relationship = testsClaim(r.fields.get('tests'), names, target)
+				? 'Tests this claim'
+				: 'Linked only';
+			r.fields = new Map(r.fields).set('relationship', [relationship]);
+			if (check.key !== 'check_at') r.fields.set('check_at', [check.date]);
+			return true;
 		});
+	const rows = pool.filter((r) => matchesFilter(r.fields, spec, today));
 	rows.sort((a, b) => compareRows(a, b, spec.sort));
 	if (spec.order === 'desc') rows.reverse();
-	return rows;
+	return { rows, pool };
+}
+
+// ---------- why a view shows nothing ----------
+
+// Filter keys the index does not hold, so no page can be matched on them either way.
+export const unindexedKeys = (spec: ViewSpec, ctx: ViewContext): string[] =>
+	spec.record || !ctx.indexedFields
+		? []
+		: [...Object.keys(spec.filter), ...spec.conditions.map((c) => c.key)].filter(
+				(k) => !ctx.indexedFields!.includes(k)
+			);
+
+const MAX_VALUES_NAMED = 5;
+const code = (s: string) => `\`${s.replace(/[`\r\n]+/g, ' ').slice(0, 40)}\``;
+
+export const inUse = (values: readonly string[]): string => {
+	const more = values.length - MAX_VALUES_NAMED;
+	return (
+		values.slice(0, MAX_VALUES_NAMED).map(code).join(', ') + (more > 0 ? ` and ${more} more` : '')
+	);
+};
+
+const valuesOf = (rows: readonly ViewRow[], key: string) =>
+	rows.flatMap((r) => (r.fields.get(key) ?? []).filter((v) => v.trim()));
+
+// Filter values written like a wildcard or an operator the grammar does not have, and that
+// match no page as the plain text they are compared as.
+const PATTERN_RE = /\*|^[=~!]/;
+export function plainTextPatterns(
+	spec: ViewSpec,
+	pool: readonly ViewRow[]
+): { key: string; value: string }[] {
+	const written = [
+		...Object.entries(spec.filter).flatMap(([key, vs]) => vs.map((value) => ({ key, value }))),
+		...spec.conditions
+			.filter((c) => c.op === '!=')
+			.map((c) => ({ key: c.key, value: c.operand, op: '!= ' }))
+	];
+	return written
+		.filter(
+			({ key, value }) =>
+				PATTERN_RE.test(value) &&
+				!valuesOf(pool, key).some((v) => v.toLowerCase() === value.toLowerCase())
+		)
+		.map(({ key, value, ...rest }) => ({
+			key,
+			value: 'op' in rest ? `${rest.op}${value}` : value
+		}));
+}
+
+// What separates "none right now" from a filter that nothing could match: a field no page
+// has, or a value none of them uses. '' when every part of the filter matches some page.
+function emptyReason(spec: ViewSpec, pool: readonly ViewRow[]): string {
+	if (!pool.length) return '';
+	const none = `None of the ${pool.length} page(s) it checks has`;
+	const reasons: string[] = [];
+	const patterns = new Set(plainTextPatterns(spec, pool).map((p) => p.key));
+	const keys = [
+		...Object.keys(spec.filter),
+		...spec.conditions.filter((c) => c.op !== 'unset').map((c) => c.key)
+	];
+	for (const key of keys) {
+		const counts = new Map<string, number>();
+		for (const v of valuesOf(pool, key)) counts.set(v, (counts.get(v) ?? 0) + 1);
+		const wanted = spec.filter[key];
+		if (!counts.size) reasons.push(`${none} ${code(key)} set.`);
+		else if (wanted && !patterns.has(key)) {
+			const used = new Set([...counts.keys()].map((v) => v.toLowerCase()));
+			if (wanted.some((w) => used.has(w.toLowerCase()))) continue;
+			const common = [...counts].sort(([a, x], [b, y]) => y - x || a.localeCompare(b));
+			reasons.push(
+				`${none} ${code(`${key}: ${wanted.join(', ')}`)}. In use: ${inUse(common.map(([v]) => v))}.`
+			);
+		}
+	}
+	return reasons.join(' ');
 }
 
 // ---------- rendering ----------
@@ -344,13 +434,30 @@ function groupRows(rows: ViewRow[], key: string, order: string[] = []): [string,
 
 function renderRows(
 	spec: ViewSpec,
+	{ rows, pool }: { rows: ViewRow[]; pool: ViewRow[] },
+	fromPath: string,
+	opts: RenderOptions
+): string {
+	const notes = [
+		rows.length ? '' : emptyReason(spec, pool),
+		...plainTextPatterns(spec, pool).map(
+			({ key, value }) =>
+				`${code(`${key}: ${value}`)} is compared as plain text. Use ${code('"*"')} for any value or ${code('"!= *"')} for no value.`
+		)
+	].filter(Boolean);
+	const shown = renderResult(spec, rows, fromPath, opts);
+	return notes.length ? `${shown}\n\n*${notes.join(' ')}*` : shown;
+}
+
+function renderResult(
+	spec: ViewSpec,
 	rows: ViewRow[],
 	fromPath: string,
 	opts: RenderOptions
 ): string {
 	const groups = () => groupRows(rows, spec.groupBy!, spec.filter[spec.groupBy!]);
 	if (spec.as === 'count') {
-		if (spec.groupBy) {
+		if (spec.groupBy && rows.length) {
 			// Per-group tallies, e.g. orgs per sector.
 			return groups()
 				.map(([g, rs]) => `- ${escapeCell(humanizeLabel(g))}: **${rs.length}**`)
@@ -378,11 +485,15 @@ async function renderOne(
 		const note = `*This view could not be computed: ${view.error}.*`;
 		return { display: note, file: note };
 	}
-	const rows = await resolveRows(view.spec, pagePath, ctx);
-	const today = ctx.today ?? new Date().toISOString().slice(0, 10);
+	const unindexed = unindexedKeys(view.spec, ctx);
+	if (unindexed.length) {
+		const note = `*This view could not be computed: it filters on ${code(unindexed[0])}, which this brain does not index (\`index.fields\` in .isomorphic.json).*`;
+		return { display: note, file: note };
+	}
+	const result = await resolveRows(view.spec, pagePath, ctx);
 	return {
-		display: renderRows(view.spec, rows, pagePath, { today }),
-		file: renderRows(view.spec, rows, pagePath, {})
+		display: renderRows(view.spec, result, pagePath, { today: viewToday(ctx) }),
+		file: renderRows(view.spec, result, pagePath, {})
 	};
 }
 
