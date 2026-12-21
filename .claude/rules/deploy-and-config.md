@@ -108,6 +108,10 @@ Workers to their recorded ids and fails red. Migrations apply in the step before
   reads: `/health`; an unauthenticated `POST /mcp` that must be `401` with a Bearer challenge;
   both OAuth metadata documents pointing back at the serving origin; and a signed-out `GET /b/`
   that must redirect to sign-in on the same origin, or 404.
+- **Only the pre-promotion smoke waits for a version to settle** (`--settle`, `SETTLE`): 10
+  consecutive 200s from `/health`, for up to 20 minutes, because Cloudflare can serve a new
+  version only intermittently at first. Never pass it to the production smoke, where the wait
+  delays the rollback, and keep `timeout-minutes` 10 above it: a timed-out job skips its rollback.
 - **A rollback reverts CODE, never SCHEMA.** Migrations must stay additive (renames and drops go
   expand-then-contract) so the previous version is runnable at any moment. Remote migrations run
   only in CI: `deploy.yml` for production, `preview.yml` for each pull request's own preview

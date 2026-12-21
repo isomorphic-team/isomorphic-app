@@ -23,7 +23,15 @@
 import { readFileSync } from 'node:fs';
 import { register } from 'node:module';
 
-import { smokeOrigin, waitForOrigin, allPassed, type Check } from './smoke.ts';
+import {
+	smokeOrigin,
+	waitForOrigin,
+	allPassed,
+	parseArgs,
+	SETTLE,
+	type Check,
+	type WaitOptions
+} from './smoke.ts';
 
 const ORIGIN = 'https://example.workers.dev';
 
@@ -378,6 +386,90 @@ console.log('\nwaitForOrigin gives a cold start time to answer');
 	check('it used every attempt and no more', calls === 4, `calls=${calls}`);
 }
 
+console.log('\na new version that is only intermittently available has to settle');
+{
+	/** Wait on an origin whose nth request gets `answer(n, elapsed ms)`, on a fake clock. */
+	const waitOn = async (
+		answer: (call: number, elapsedMs: number) => number,
+		opts: WaitOptions,
+		requestMs = 0
+	) => {
+		let calls = 0;
+		let clock = 0;
+		const up = await waitForOrigin(ORIGIN, {
+			...opts,
+			now: () => clock,
+			sleep: async (ms) => void (clock += ms),
+			fetchImpl: async () => {
+				calls++;
+				clock += requestMs;
+				const status = answer(calls, clock);
+				if (status === 0) throw new Error('connection reset');
+				return new Response('', { status });
+			}
+		});
+		return { up, calls, clock, seen: `up=${up} calls=${calls} clock=${clock}` };
+	};
+	const MINUTE = 60_000;
+
+	const flapping = await waitOn((n) => (n % 12 === 0 ? 200 : 500), SETTLE);
+	check('one 200 in twelve never counts as settled', !flapping.up, flapping.seen);
+	const mostlyUp = await waitOn((n) => (n % SETTLE.consecutive === 0 ? 500 : 200), SETTLE);
+	check('nor do 200s that a 500 keeps interrupting', !mostlyUp.up, mostlyUp.seen);
+	const dropping = await waitOn((n) => (n % SETTLE.consecutive === 0 ? 0 : 200), SETTLE);
+	check('nor ones a dropped connection interrupts', !dropping.up, dropping.seen);
+
+	const settles = await waitOn((n, ms) => (ms >= 17 * MINUTE || n % 12 === 0 ? 200 : 500), SETTLE);
+	check(
+		'a version that settles 17 minutes after its upload passes',
+		settles.up && settles.clock >= 17 * MINUTE,
+		settles.seen
+	);
+	const healthy = await waitOn(() => 200, SETTLE);
+	check(
+		'a healthy one passes on exactly the required streak, within 30 seconds',
+		healthy.up && healthy.calls === SETTLE.consecutive && healthy.clock <= 30_000,
+		healthy.seen
+	);
+
+	const broken = await waitOn(() => 500, SETTLE);
+	check(
+		'a broken one fails at the bound, and not before it',
+		!broken.up && broken.clock <= SETTLE.timeoutMs && broken.clock > SETTLE.timeoutMs - MINUTE,
+		broken.seen
+	);
+	// Every request running to its own timeout must not stretch the wait: the bound is time.
+	const hanging = await waitOn(() => 0, SETTLE, 10_000);
+	check(
+		'requests that hang do not stretch the bound',
+		!hanging.up && hanging.clock <= SETTLE.timeoutMs + 10_000,
+		hanging.seen
+	);
+
+	// The production smoke, whose failure is what triggers the rollback.
+	const production = await waitOn(() => 500, {});
+	check(
+		'the default wait still gives up within 30 seconds',
+		!production.up && production.calls === 10 && production.clock <= 30_000,
+		production.seen
+	);
+	const first = await waitOn((n) => (n === 2 ? 200 : 500), {});
+	check('and still accepts the first 200', first.up && first.calls === 2, first.seen);
+}
+{
+	const plain = parseArgs([ORIGIN]);
+	check(
+		'without a flag the CLI uses the default wait',
+		plain?.baseUrl === ORIGIN && Object.keys(plain.wait).length === 0
+	);
+	const settle = parseArgs(['--settle', ORIGIN]);
+	check('--settle selects the longer one', settle?.baseUrl === ORIGIN && settle.wait === SETTLE);
+	check(
+		'anything else is refused, so a misspelled flag fails the step',
+		[[], ['--settle'], ['--setle', ORIGIN], [ORIGIN, '--settle']].every((a) => !parseArgs(a))
+	);
+}
+
 // ---------------------------------------------------------------------------
 // The real OAuth provider, built the way the Worker builds it.
 // ---------------------------------------------------------------------------
@@ -607,6 +699,35 @@ check('the workflow parsed into steps', steps.length > 5, `got ${steps.length}`)
 	check('the production smoke does not end the job', smoke?.continueOnError === true);
 	check('it checks the configured public origin', /PUBLIC_BASE_URL/.test(smoke?.body ?? ''));
 	check('it runs the tested script', /scripts\/smoke\.ts/.test(smoke?.body ?? ''));
+}
+
+{
+	const presmoke = byId('presmoke');
+	check(
+		'the pre-promotion smoke waits for the version to settle',
+		/scripts\/smoke\.ts --settle "\$\{\{ steps\.upload\.outputs\.preview \}\}"/.test(
+			presmoke?.body ?? ''
+		),
+		presmoke?.body
+	);
+	check(
+		'and its failure stops the job before the promote',
+		presmoke?.continueOnError === false && steps.indexOf(presmoke) < steps.indexOf(byId('promote')!)
+	);
+	// A longer wait on production is a longer outage before the rollback.
+	const settling = steps.filter((s) => /^\s*(run:.*|if .*|pnpm .*)--settle/m.test(s.body));
+	check(
+		'no other step takes the longer wait',
+		settling.length === 1 && settling[0] === presmoke,
+		settling.map((s) => s.name).join(', ')
+	);
+	// A timed-out job is cancelled, and the rollback steps do not run in a cancelled job.
+	const jobMinutes = Number(deployYml.match(/^    timeout-minutes: (\d+)$/m)?.[1]);
+	check(
+		'the job timeout leaves 10 minutes around that wait',
+		jobMinutes * 60_000 - SETTLE.timeoutMs >= 10 * 60_000,
+		`timeout-minutes ${jobMinutes}`
+	);
 }
 
 {
