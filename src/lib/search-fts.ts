@@ -1,10 +1,16 @@
 // FTS5 search: the pure half.
 //
-// Ordering keeps the coverage-first rule of search.ts (a page holding more of the query's
-// terms ranks above one holding fewer) and replaces the hand-weighted tie-breaks inside a
-// coverage band with SQLite's BM25, which adds what search.ts lacks: rare terms count for
-// more than common ones, and stemming (porter) makes `fees` find `fee`. The IO half is
+// SQLite's BM25 leads: a rare term counts for more than a common one, and stemming (porter)
+// makes `fees` find `fee`. The share of the query's terms a page holds raises its score and
+// does not decide alone, because in a long question most of the terms are filler, and pages
+// holding the filler would bury the page about the subject. The IO half is
 // src/lib/search-fts-index.ts; docs/design/brain-index-storage.md has the comparison.
+
+/**
+ * Terms one search matches on. Each is one more statement in the search's first batch.
+ * Real queries run to twenty words, and the subject is often past the sixth.
+ */
+export const MAX_SEARCH_TERMS = 12;
 
 /** Opens and closes a matched token in `highlight()` output. Control characters, never in text. */
 export const HL_OPEN = '\u0002';
@@ -27,18 +33,27 @@ export interface FtsSignal {
 	bm25: number;
 }
 
-/** Best first: coverage, then the whole phrase, then BM25, then path (stable across reads). */
-export function rankFtsPages(signals: FtsSignal[]): FtsSignal[] {
+/**
+ * Best first: the whole phrase, then BM25 raised by up to double for the share of the
+ * query's `terms` the page holds, then path (stable across reads). Two words usually name
+ * one thing, so for them a page holding both comes before any page holding one.
+ */
+export function rankFtsPages(signals: FtsSignal[], terms: number): FtsSignal[] {
+	const both = (s: FtsSignal) => Number(terms === 2 && s.covered === 2);
+	const score = (s: FtsSignal) => -s.bm25 * (1 + s.covered / terms);
 	return signals
 		.slice()
 		.sort(
 			(a, b) =>
-				b.covered - a.covered ||
 				Number(b.phrase) - Number(a.phrase) ||
-				a.bm25 - b.bm25 ||
+				both(b) - both(a) ||
+				score(b) - score(a) ||
 				(a.path < b.path ? -1 : 1)
 		);
 }
+
+// A frontmatter line's key, in `highlight()` output: a match inside it carries the markers.
+const FRONTMATTER_KEY = new RegExp(`^\\s*(?:- )?[\\w${HL_OPEN}${HL_CLOSE} -]+:(?=\\s|$)`);
 
 export interface FtsLine {
 	line: number;
@@ -50,14 +65,18 @@ export interface FtsLine {
 /**
  * The matching lines of a page, from `highlight()` output over its content: best first
  * (more distinct matched words, then earlier). Matching is the tokenizer's own, so a line
- * is found exactly when FTS5 would match it, stemming included.
+ * is found exactly when FTS5 would match it, stemming included. A match in a frontmatter
+ * key (`sources:`) does not count: the key says how the page is filed, not what it says.
  */
 export function linesFromHighlight(highlighted: string): FtsLine[] {
 	const out: FtsLine[] = [];
 	const marked = new RegExp(`${HL_OPEN}([^${HL_CLOSE}]*)${HL_CLOSE}`, 'g');
 	const strip = new RegExp(`[${HL_OPEN}${HL_CLOSE}]`, 'g');
-	highlighted.split('\n').forEach((raw, i) => {
-		const words = new Set([...raw.matchAll(marked)].map((m) => m[1].toLowerCase()));
+	const rows = highlighted.split('\n');
+	const frontmatterEnd = rows[0].trim() === '---' ? rows.indexOf('---', 1) : -1;
+	rows.forEach((raw, i) => {
+		const said = i < frontmatterEnd ? raw.replace(FRONTMATTER_KEY, '') : raw;
+		const words = new Set([...said.matchAll(marked)].map((m) => m[1].toLowerCase()));
 		if (words.size === 0) return;
 		out.push({
 			line: i + 1,

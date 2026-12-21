@@ -39,6 +39,7 @@ import { testsClaim } from './claim-record.ts';
 import { classifyMdLink } from './links.ts';
 import { BRAIN_INDEX_TABLES } from './brain-forget.ts';
 import { searchIndexFts } from './search-fts-index.ts';
+import { MAX_SEARCH_TERMS } from './search-fts.ts';
 import { timedSearch } from './search-engine.ts';
 import { type BrainConfig, CONFIG_PATH, isContentPath, loadIndexConfig } from './brain-config.ts';
 import {
@@ -1108,7 +1109,7 @@ export async function searchBrains(
 	const merged = mergeBrainResults(results, limits.total);
 	return {
 		...merged,
-		terms: results[0]?.result.terms ?? tokenizeQuery(query).terms,
+		terms: results[0]?.result.terms ?? tokenizeQuery(query, MAX_SEARCH_TERMS).terms,
 		perBrain: new Map(results.map((r) => [r.brainId, r.result]))
 	};
 }

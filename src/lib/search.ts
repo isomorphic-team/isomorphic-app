@@ -30,7 +30,8 @@ const TOKEN_SPLIT = /[^\p{L}\p{N}%_]+/u;
 const MIN_TERM_LEN = 2;
 const isUsableTerm = (t: string) => t.length >= MIN_TERM_LEN || /[%_]/.test(t);
 
-// Bounds the SQL built from a query: each term costs two LIKE evaluations per row.
+// How many terms a query keeps unless the caller asks for more (search does:
+// MAX_SEARCH_TERMS in search-fts.ts).
 const MAX_TERMS = 6;
 
 // Question words and the grammar around them. This list is what makes a
@@ -229,12 +230,12 @@ export interface QueryTerms {
  * brain full of runbooks, and answering it with "no terms" would be worse than
  * answering it literally.
  */
-export function tokenizeQuery(query: string): QueryTerms {
+export function tokenizeQuery(query: string, maxTerms = MAX_TERMS): QueryTerms {
 	const phrase = query.trim().toLowerCase();
 	const raw = phrase.split(TOKEN_SPLIT).filter(isUsableTerm);
 	const kept = raw.filter((t) => !STOPWORDS.has(t));
 	const chosen = kept.length > 0 ? kept : raw;
-	const terms = [...new Set(chosen)].slice(0, MAX_TERMS);
+	const terms = [...new Set(chosen)].slice(0, maxTerms);
 	// A query that tokenizes to nothing (punctuation, a single character, CJK text
 	// that this splitter cannot segment) still has to search for something, and the
 	// literal phrase is the natural fallback.
