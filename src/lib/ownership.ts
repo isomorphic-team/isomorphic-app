@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isContentPath, type PathPolicy } from './brain-policy.ts';
+import { tokenizeQuery } from './search.ts';
 
 // A subject is a shared name, never a free-text match or an instruction.
 export const subjectKey = (text: string) =>
@@ -71,6 +72,18 @@ export function ownedSubjects(state: OwnershipState | undefined, path: string): 
 	return state.owns
 		.filter((o) => (isFolderSource(o.path) ? path.startsWith(o.path) : o.path === path))
 		.map((o) => o.subject);
+}
+
+// `invoices`, `invoice` and `invoicing` are one word here.
+const wordStem = (word: string) =>
+	word.length > 4 ? word.replace(/(?:ing|es|ed|s|e)$/, '') : word;
+const stems = (text: string) => tokenizeQuery(text, Infinity).terms.map(wordStem);
+
+// The declared subjects a search asks about: every word of the subject is in the query.
+export function ownersAsked(state: OwnershipState, query: string): Ownership['owns'] {
+	if ('problem' in state) return [];
+	const asked = new Set(stems(query));
+	return state.owns.filter((o) => stems(o.subject).every((word) => asked.has(word)));
 }
 
 // Which side holds the copy to fix, when exactly one of the two declares a subject at its

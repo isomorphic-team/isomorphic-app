@@ -868,6 +868,8 @@ async function handleTool(name: string, args: Record<string, unknown>): Promise<
 				text: string;
 				brain: string;
 				brainLabel: string;
+				retired?: boolean;
+				owns?: string[];
 			}[] = [];
 			for (const id of targets) {
 				const label = brainsFixture.find((b) => b.id === id)?.label ?? id;
@@ -877,7 +879,15 @@ async function handleTool(name: string, args: Record<string, unknown>): Promise<
 						.split('\n')
 						.forEach((ln, i) => {
 							if (q && ln.toLowerCase().includes(q))
-								hits.push({ path: p, line: i + 1, text: ln.trim(), brain: id, brainLabel: label });
+								hits.push({
+									path: p,
+									line: i + 1,
+									text: ln.trim(),
+									brain: id,
+									brainLabel: label,
+									// Labels the server derives from `status` and from ownership declarations.
+									...(q === 'primary site' ? { retired: true, owns: ['Sites'] } : {})
+								});
 						});
 				}
 			}

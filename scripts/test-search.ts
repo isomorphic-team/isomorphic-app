@@ -22,7 +22,12 @@ import {
 	type SearchResult
 } from '../src/lib/search.ts';
 import { d1Index, indexFor, indexRefs, searchBrains } from '../src/lib/brain-index.ts';
-import { reachableBrains, searchTargets, type BrainContext } from '../src/tools/librarian.ts';
+import {
+	askedOwners,
+	reachableBrains,
+	searchTargets,
+	type BrainContext
+} from '../src/tools/librarian.ts';
 import { McpServer } from '@modelcontextprotocol/server';
 import { connect } from './e2e-harness.ts';
 import { registerCoreTools } from '../src/tools/core.ts';
@@ -90,6 +95,7 @@ const { check, done } = checker('search checks');
 
 	const shown = {
 		hits: [],
+		ranked: [],
 		terms: ['x'],
 		pagesMatched: 5,
 		pagesShown: 2,
@@ -125,9 +131,21 @@ const BRAIN = 'example-org/brain';
 //                      brain reports nothing, which reads as "the others have no
 //                      matches" rather than "we stopped looking".
 
-function result(paths: string[], budgetHit = false): SearchResult {
+// `score` is the best page's; each page after it scores a little lower.
+const signal = (path: string, score: number, over: Partial<FtsSignal> = {}): FtsSignal => ({
+	path,
+	title: null,
+	covered: 1,
+	phrase: false,
+	bm25: -score,
+	wholeWords: true,
+	retired: false,
+	...over
+});
+function result(paths: string[], budgetHit = false, score = 5): SearchResult {
 	return {
 		hits: paths.map((path, i) => ({ path, line: i + 1, text: path })),
+		ranked: paths.map((path, i) => signal(path, score - i / 100)),
 		terms: ['x'],
 		pagesMatched: paths.length,
 		pagesShown: paths.length,
@@ -140,7 +158,7 @@ function result(paths: string[], budgetHit = false): SearchResult {
 	// The loud brain has 40 hits of its own; the quiet one has 3. A ceiling of 20 taken
 	// in order would be spent entirely on the loud one.
 	const loud = result(Array.from({ length: 40 }, (_, i) => `wiki/loud-${i}.md`));
-	const quiet = result(['wiki/q1.md', 'wiki/q2.md', 'wiki/q3.md']);
+	const quiet = result(['wiki/q1.md', 'wiki/q2.md', 'wiki/q3.md'], false, 9);
 	const m = mergeBrainResults(
 		[
 			{ brainId: 'acme/wiki', result: loud },
@@ -152,13 +170,6 @@ function result(paths: string[], budgetHit = false): SearchResult {
 	check('the quiet brain keeps every one of its hits under the ceiling', nw.length === 3);
 	check('the ceiling holds', m.hits.length === 20, `${m.hits.length}`);
 	check('and hitting it is reported', m.budgetHit);
-	// Grouped for reading, in the caller's order, even though selection interleaved.
-	const ids = m.hits.map((h) => h.brainId);
-	check(
-		'hits are grouped by brain, caller order',
-		ids.lastIndexOf('acme/wiki') < ids.indexOf('northwind/wiki'),
-		JSON.stringify(ids)
-	);
 	const loudOut = m.hits.filter((h) => h.brainId === 'acme/wiki').map((h) => h.path);
 	check(
 		"within a brain the engine's rank order survives",
@@ -166,6 +177,37 @@ function result(paths: string[], budgetHit = false): SearchResult {
 		JSON.stringify(loudOut)
 	);
 	check('pagesMatched sums across brains', m.pagesMatched === 43, `${m.pagesMatched}`);
+}
+
+{
+	const at = (hits: { brainId: string; path: string }[]) =>
+		hits.map((h) => `${h.brainId} ${h.path}`);
+	const twoLines = result(['strong.md'], false, 9);
+	twoLines.hits.push({ path: 'strong.md', line: 9, text: 'again' });
+	const active = { brainId: 'active', result: result(['weak-1.md', 'weak-2.md']) };
+	const other = { brainId: 'other', result: twoLines };
+	const want = ['other strong.md', 'other strong.md', 'active weak-1.md', 'active weak-2.md'];
+	check(
+		'the best page comes first whichever brain is active, with its lines together',
+		[
+			[active, other],
+			[other, active]
+		].every((order) => at(mergeBrainResults(order, 50).hits).join() === want.join()),
+		at(mergeBrainResults([active, other], 50).hits).join()
+	);
+	const weakest = { brainId: 'weak', result: result(['only.md'], false, 1) };
+	check(
+		'a brain whose best page ranks last still has it under a full ceiling',
+		at(mergeBrainResults([other, active, weakest], 4).hits).join() ===
+			['other strong.md', 'other strong.md', 'active weak-1.md', 'weak only.md'].join()
+	);
+	const partial = result(['config-page.md'], false, 99);
+	partial.ranked = [signal('config-page.md', 99, { wholeWords: false })];
+	check(
+		'a brain that matched only the starts of words comes after one that matched the words',
+		at(mergeBrainResults([{ brainId: 'p', result: partial }, active], 50).hits).at(-1) ===
+			'p config-page.md'
+	);
 }
 
 {
@@ -349,6 +391,50 @@ function brain(id: string, name: string): AccessibleBrain {
 	} as AccessibleBrain;
 }
 
+// askedOwners: which declarations a cross-brain search shows.
+{
+	const ctx = {
+		brainId: 'here',
+		config: { ownership: { owns: [{ subject: 'Invoicing', path: 'wiki/bill.md' }], watches: [] } }
+	} as unknown as BrainContext;
+	const rows = ['there', 'down', 'slow'].map((brain_id) => ({ brain_id }) as AccessibleBrain);
+	const deps = {
+		listBrains: async () => rows,
+		readOwnership: async (b: AccessibleBrain): Promise<OwnershipState> => {
+			if (b.brain_id === 'down') throw new Error('down');
+			if (b.brain_id === 'slow') return new Promise(() => {});
+			return {
+				owns: [
+					{ subject: 'Tax filing', path: 'wiki/tax/' },
+					{ subject: 'Hiring', path: 'wiki/hire.md' }
+				],
+				watches: []
+			};
+		}
+	};
+	const { byBrain, unread } = await askedOwners(ctx, deps, 'who files tax filings and invoices?', [
+		'here',
+		'there',
+		'down',
+		'slow',
+		'closed'
+	]);
+	const owns = [...byBrain].map(
+		([k, s]) => k + ':' + ('owns' in s && s.owns.map((o) => o.subject))
+	);
+	check(
+		'only the subjects the query names are shown, and a brain that cannot be asked is counted',
+		owns.join() === 'here:Invoicing,there:Tax filing' && unread === 3,
+		`${owns.join()} ${unread}`
+	);
+	const half = await askedOwners(ctx, deps, 'tax', ['there']);
+	const state = half.byBrain.get('there');
+	check(
+		'a subject the query names only in part is not claimed',
+		!!state && 'owns' in state && state.owns.length === 0
+	);
+}
+
 {
 	const first = { ...brain('org/first', 'Same'), id: 'same-111111', handle: '111111' };
 	const second = { ...brain('org/second', 'Same'), id: 'same-222222', handle: '222222' };
@@ -405,6 +491,34 @@ function brain(id: string, name: string): AccessibleBrain {
 		refs?.length === 2 && ref?.path === path && ref.exact && found.text.includes(second.id),
 		found.text
 	);
+	const labelled = await call('search_pages', { query: 'delivery plan', scope: 'all' });
+	check(
+		'without a way to read declarations nothing is claimed',
+		!labelled.text.includes('declared source')
+	);
+	{
+		const owned = new McpServer({ name: 'owner-test', version: '1' });
+		registerLibrarianTools(owned, context, {
+			listBrains: async () => allowed,
+			readOwnership: async () => ({
+				owns: [{ subject: 'Delivery', path: 'wiki/elsewhere.md' }],
+				watches: []
+			})
+		});
+		const client = await connect(owned);
+		const r = await client.call('search_pages', { query: 'delivery plan', scope: 'all' });
+		const hits = r.sc.hits as { brain: string; owns?: string[] }[];
+		check(
+			'a hit on the declared source says so, and a declared page that was not found is named',
+			hits.find((h) => h.brain === first.id)?.owns?.[0] === 'Delivery plan' &&
+				!hits.find((h) => h.brain === second.id)?.owns &&
+				r.text.includes('declared source for "Delivery plan"') &&
+				r.text.includes('declares wiki/elsewhere.md as the source for "Delivery"') &&
+				r.text.includes(`[${second.id}] declares`),
+			r.text
+		);
+		await client.close();
+	}
 	// A third brain, in another organization, reachable by the same person.
 	allowed = [first, second, { ...second, id: 'other-333333', brain_id: 'b3', org_id: 'other-org' }];
 	searched.length = 0;
@@ -625,8 +739,8 @@ function brain(id: string, name: string): AccessibleBrain {
 		t.length === 3,
 		JSON.stringify(t.map((x) => x.handle))
 	);
-	// Leading matters twice over: the active brain wins the round-robin under the global
-	// cap, and it reads first in the output.
+	// The active brain's index is the one brought up to date, and it answers alone when the
+	// others cannot be listed.
 	check(
 		'the active brain leads',
 		t[0].handle === 'acme/wiki',
@@ -785,6 +899,8 @@ function brain(id: string, name: string): AccessibleBrain {
 	check('fts: the terms of one search are bounded', capped.terms.length === 12);
 
 	const sig = (path: string, over: Partial<FtsSignal>): FtsSignal => ({
+		wholeWords: true,
+		retired: false,
 		path,
 		title: null,
 		covered: 1,
@@ -901,6 +1017,41 @@ function brain(id: string, name: string): AccessibleBrain {
 			'sha',
 			'---\ntype: account\nowner: Dana\n---\n# Northwind\n' + 'Northwind buys widgets.\n'.repeat(20)
 		);
+	{
+		const add = (path: string, content: string, status?: string) => {
+			sqlite
+				.prepare(
+					'INSERT INTO brain_pages (brain_id, path, title, blob_sha, content) VALUES (?, ?, ?, ?, ?)'
+				)
+				.run('retired', path, path, path, content);
+			if (status)
+				sqlite
+					.prepare(
+						"INSERT INTO brain_page_fields (brain_id, path, key, value) VALUES ('retired', ?, 'status', ?)"
+					)
+					.run(path, status);
+		};
+		add('a-old.md', 'zebra template steps', 'deprecated');
+		add('b-older.md', 'zebra template steps', 'Archived');
+		add('c-now.md', 'zebra template steps', 'stable');
+		add('d-weak.md', `template ${'filler '.repeat(300)}`);
+		const r = await searchIndexFts(db, 'retired', 'zebra template', undefined, 50);
+		check(
+			'deprecated and archived pages rank after an equal current page, marked',
+			r.hits[0].path === 'c-now.md' &&
+				!r.hits[0].retired &&
+				r.hits
+					.filter((h) => h.retired)
+					.map((h) => h.path)
+					.sort()
+					.join() === 'a-old.md,b-older.md',
+			JSON.stringify(r.hits)
+		);
+		const word = await searchIndexFts(db, 'retired', 'zebra', undefined, 50);
+		check('on a single word too', word.hits[0]?.path === 'c-now.md', JSON.stringify(word.hits));
+		const only = await searchIndexFts(db, 'retired', 'zebra steps template', 'a-', 50);
+		check('and stay findable when nothing current answers', only.hits[0]?.path === 'a-old.md');
+	}
 	const owner = await searchIndexFts(fields, BRAIN, 'northwind owner', undefined, 50);
 	check(
 		'fts: a search naming a frontmatter field shows its value, on a page with many other matches',
@@ -921,6 +1072,7 @@ function brain(id: string, name: string): AccessibleBrain {
 {
 	const result: SearchResult = {
 		hits: [{ path: 'wiki/secret.md', line: 1, text: 'secret text' }],
+		ranked: [],
 		terms: ['alpha', 'beta'],
 		pagesMatched: 1,
 		pagesShown: 1,

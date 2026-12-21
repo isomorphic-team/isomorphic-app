@@ -29,27 +29,42 @@ export interface FtsSignal {
 	covered: number;
 	/** Whether the page holds the query's words as one phrase. */
 	phrase: boolean;
-	/** SQLite's bm25(): lower is better. */
+	/**
+	 * SQLite's bm25(): lower is better. Its word statistics cover the whole full-text table,
+	 * which holds every brain, so scores from two brains compare.
+	 */
 	bm25: number;
+	/** Whether the terms matched as whole words, not only as the starts of words. */
+	wholeWords: boolean;
+	/** Whether the page's own `status` says it is no longer current (RETIRED_STATUSES). */
+	retired: boolean;
 }
+
+/** `status` values that say a page is kept for history. Matched as written here. */
+export const RETIRED_STATUSES = ['deprecated', 'Deprecated', 'archived', 'Archived'];
 
 /**
  * Best first: the whole phrase, then BM25 raised by up to double for the share of the
  * query's `terms` the page holds, then path (stable across reads). Two words usually name
- * one thing, so for them a page holding both comes before any page holding one.
+ * one thing, so for them a page holding both comes before any page holding one. A retired
+ * page leads on neither and keeps half its score, so it stays findable when nothing current
+ * answers as well. Whole-word matches come before prefix matches, which only a search across
+ * brains can mix.
  */
+export function compareFtsPages(terms: number): (a: FtsSignal, b: FtsSignal) => number {
+	const phrase = (s: FtsSignal) => Number(s.phrase && !s.retired);
+	const both = (s: FtsSignal) => Number(terms === 2 && s.covered === 2 && !s.retired);
+	const score = (s: FtsSignal) => (-s.bm25 * (1 + s.covered / terms)) / (s.retired ? 2 : 1);
+	return (a, b) =>
+		Number(b.wholeWords) - Number(a.wholeWords) ||
+		phrase(b) - phrase(a) ||
+		both(b) - both(a) ||
+		score(b) - score(a) ||
+		(a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+}
+
 export function rankFtsPages(signals: FtsSignal[], terms: number): FtsSignal[] {
-	const both = (s: FtsSignal) => Number(terms === 2 && s.covered === 2);
-	const score = (s: FtsSignal) => -s.bm25 * (1 + s.covered / terms);
-	return signals
-		.slice()
-		.sort(
-			(a, b) =>
-				Number(b.phrase) - Number(a.phrase) ||
-				both(b) - both(a) ||
-				score(b) - score(a) ||
-				(a.path < b.path ? -1 : 1)
-		);
+	return signals.slice().sort(compareFtsPages(terms));
 }
 
 // A frontmatter key alone on its line, in `highlight()` output: a match inside it carries the markers.

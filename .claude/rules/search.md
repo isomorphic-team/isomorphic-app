@@ -41,6 +41,11 @@ FTS5 in `node:sqlite`.
 - **A frontmatter key with no value on its line (`sources:`) is not a shown line**
   (`linesFromHighlight`). One with a value is: `owner: Dana` answers "owner". Both count toward the
   page's rank: dropping keys from the index moved no measured result.
+- **A page whose `status` is deprecated or archived (`RETIRED_STATUSES`) keeps half its score**,
+  leads on neither the phrase nor both terms, and is marked "no longer current". It is not put
+  below every current page, so it is still found when nothing current answers as well. It is
+  read from the indexed `status` field in the first batch, so a brain whose `indexedFields`
+  leaves `status` out marks nothing.
 - **The response says what it left out** (`elisionNote`) and which terms it searched.
 - **Each search logs one `search` JSON line** (`timedSearch`, `src/lib/search-engine.ts`):
   terms, pages matched, milliseconds. Never a query, a path or a brain.
@@ -62,11 +67,19 @@ FTS5 in `node:sqlite`.
 `searchTargets` (`librarian.ts`) picks the brains, `searchBrains` runs each one's
 `index.search`, and `mergeBrainResults` (`search.ts`) folds the results.
 
-- **Ranking stays per brain**: a score is relative to its corpus.
+- **The best page comes first, whichever brain it is in.** Every brain's pages are in one
+  FTS5 table, and `bm25()` takes its word statistics from the whole table, so
+  `compareFtsPages` orders pages of two brains as it does two pages of one. Moving a brain's
+  index to a database of its own would end that. The active brain gets no preference.
+- **A page its brain declares as the source for a subject in the query is marked, not moved**
+  (`askedOwners`, `ownersAsked`): a declaration names a subject, not an answer. A declared page
+  that is not in the results is named above them. Declarations are read from the brains with
+  results, at most `MAX_OWNERSHIP_READS`, each within `OWNERSHIP_READ_MS`; the reply counts
+  the ones it could not read.
 - **Only the ACTIVE brain keeps the freshness guarantee**; the others are served from what is
   indexed and the result says so.
-- **The hit cap is per brain, filled round-robin**, never one global cap (which starves every
-  brain after the first). With one brain the merge is the identity.
+- **The hit cap is per brain, and each brain's best page has a place** under the total, so no
+  brain is left out unsaid. With one brain the merge is the identity.
 - **Every result names its brain.** Fan-out is opt-in per call, never ambient; a WRITE never
   fans out and reports the brain it `landed` in.
 - `find_inbound_links` is deliberately not fanned out.

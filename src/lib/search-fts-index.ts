@@ -17,6 +17,7 @@ import {
 	HL_CLOSE,
 	HL_OPEN,
 	MAX_SEARCH_TERMS,
+	RETIRED_STATUSES,
 	ftsQuote,
 	ftsUsable,
 	linesFromHighlight,
@@ -63,6 +64,7 @@ export async function searchIndexFts(
 	const terms = q.terms.filter(ftsUsable);
 	const empty: SearchResult = {
 		hits: [],
+		ranked: [],
 		terms: q.terms,
 		pagesMatched: 0,
 		pagesShown: 0,
@@ -88,14 +90,26 @@ export async function searchIndexFts(
 
 	// One batch, so one round trip to the database: the pages holding any term with
 	// their bm25, then, for coverage, the pages holding each term (at most MAX_SEARCH_TERMS), then the
-	// pages holding the whole phrase. Sent one by one, each would be a round trip.
+	// pages holding the whole phrase, and the pages marked as no longer current. Sent one by
+	// one, each would be a round trip.
 	const matches = terms.map(ftsQuote);
-	const [first, ...sets] = await db.batch<Scored>([
+	const retiredPages = db
+		.prepare(
+			`SELECT p.id FROM brain_page_fields f
+			 JOIN brain_pages p ON p.brain_id = f.brain_id AND p.path = f.path
+			 WHERE f.brain_id = ?1 AND f.key = 'status'
+			 AND f.value IN (${RETIRED_STATUSES.map((_, i) => `?${i + 2}`).join(', ')})`
+		)
+		.bind(brainId, ...RETIRED_STATUSES);
+	const [first, marked, ...sets] = await db.batch<Scored>([
 		scoredBy(matches.join(' OR ')),
+		retiredPages,
 		...matches.map(ids),
 		...(words.length > 1 ? [ids(ftsQuote(words.join(' ')))] : [])
 	]);
 	let scored = first.results;
+	const wholeWords = scored.length > 0;
+	const retired = idSet(marked);
 	const perTerm = sets.slice(0, terms.length).map(idSet);
 	const phrase = sets[terms.length] ? idSet(sets[terms.length]) : new Set<number>();
 
@@ -121,10 +135,13 @@ export async function searchIndexFts(
 		title: r.title,
 		covered: perTerm.filter((s) => s.has(r.id)).length,
 		phrase: phrase.has(r.id),
-		bm25: Number(r.score)
+		bm25: Number(r.score),
+		wholeWords,
+		retired: retired.has(r.id)
 	}));
 	const ranked = rankFtsPages(signals, terms.length);
-	const chosen = ranked.slice(0, MAX_FTS_CANDIDATES).map((s) => s.path);
+	const candidates = ranked.slice(0, MAX_FTS_CANDIDATES);
+	const chosen = candidates.map((s) => s.path);
 
 	const lit = await db
 		.prepare(
@@ -140,7 +157,7 @@ export async function searchIndexFts(
 	let linesElided = 0;
 	let pagesShown = 0;
 	let budgetHit = false;
-	for (const path of chosen) {
+	for (const { path, title, retired } of candidates) {
 		if (hits.length >= max) {
 			budgetHit = true;
 			break;
@@ -150,13 +167,15 @@ export async function searchIndexFts(
 		const room = Math.min(perPage, max - hits.length);
 		const taken = lines.length
 			? lines.slice(0, room).sort((a, b) => a.line - b.line)
-			: [{ line: 1, text: signals.find((s) => s.path === path)?.title ?? path, matched: 0 }];
+			: [{ line: 1, text: title ?? path, matched: 0 }];
 		linesElided += Math.max(0, lines.length - taken.length);
-		for (const t of taken) hits.push({ path, line: t.line, text: t.text });
+		for (const t of taken)
+			hits.push({ path, line: t.line, text: t.text, ...(retired ? { retired } : {}) });
 		pagesShown++;
 	}
 	return {
 		hits,
+		ranked: candidates.slice(0, pagesShown),
 		terms,
 		pagesMatched: signals.length,
 		pagesShown,
