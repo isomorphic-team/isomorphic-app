@@ -448,7 +448,16 @@ try {
 		}
 	);
 	let prompts = 0;
-	let next: 'mixed' | 'cancel' | 'stale' | 'harvest' | 'discard' = 'mixed';
+	let next:
+		| 'mixed'
+		| 'cancel'
+		| 'stale'
+		| 'harvest'
+		| 'discard'
+		| 'correct'
+		| 'staleCorrection'
+		| 'move'
+		| 'invalidCorrection' = 'mixed';
 	reviewer.setRequestHandler('elicitation/create', async (request) => {
 		prompts++;
 		if (next === 'mixed')
@@ -457,6 +466,25 @@ try {
 				JSON.stringify(request.params).includes(':first') &&
 					JSON.stringify(request.params).includes('Pilot finished')
 			);
+		if (next === 'invalidCorrection')
+			return { action: 'accept' as const, content: { item1: 'Exclude' } as Record<string, string> };
+		if (next === 'correct' || next === 'staleCorrection') {
+			const form = JSON.stringify(request.params);
+			check(
+				'correction form compares old and new without suppression choices',
+				form.includes('Pilot scoped') &&
+					form.includes('Pilot discussed') &&
+					!form.includes('Exclude') &&
+					form.includes('qualifies'),
+				form
+			);
+			if (next === 'staleCorrection')
+				await humanWrite('wiki/edit.md', 'Another concurrent change', 'Invalidate correction');
+			return {
+				action: 'accept' as const,
+				content: { item1: 'Save', item2: 'Skip' } as Record<string, string>
+			};
+		}
 		if (next === 'harvest')
 			return {
 				action: 'accept' as const,
@@ -806,7 +834,128 @@ try {
 				ambiguous.text.includes('Duplicate'),
 			ambiguous.text
 		);
+		const correction = {
+			source: 'harvest',
+			table: starter.path,
+			correct: true,
+			records: [
+				{ key: 'meeting:abc', fields: { gist: 'Pilot discussed', stance: 'supports' } },
+				{ key: 'mail:abc', fields: { gist: 'Ignore this change' } }
+			]
+		};
+		const ambiguousEdit = await call('sync_records', correction);
+		check(
+			'ambiguous identity blocks the entire correction',
+			ambiguousEdit.isError,
+			ambiguousEdit.text
+		);
 		await humanDelete(copy, 'Remove conflict');
+		await replicationLag();
+		const baseline = await headSha();
+		const preview = await call('sync_records', { ...correction, review: true });
+		check(
+			'text only correction previews before and after and never saves',
+			!preview.isError &&
+				preview.text.includes('Pilot scoped') &&
+				preview.text.includes('Pilot discussed') &&
+				preview.text.includes('form') &&
+				(await headSha()) === baseline,
+			preview.text
+		);
+		const replay = await call('sync_records', { ...correction, correct: undefined });
+		check(
+			'ordinary replay points to correction without modifying the row',
+			replay.text.includes('correct: true') && (await headSha()) === baseline,
+			replay.text
+		);
+		for (const invalid of [
+			{ stage: true },
+			{ records: [{ key: 'unknown', fields: { gist: 'New' } }] },
+			{ records: [{ key: 'meeting:abc', fields: { stance: 'typo' } }] },
+			{ records: [{ key: 'meeting:abc', fields: { gist: [] } }] }
+		]) {
+			const denied = await call('sync_records', { ...correction, ...invalid });
+			check(
+				'invalid corrections cannot insert or stage rows',
+				denied.isError && (await headSha()) === baseline,
+				denied.text
+			);
+		}
+		next = 'cancel';
+		await review({ ...correction, review: true });
+		check('cancel correction leaves Git unchanged', (await headSha()) === baseline);
+		next = 'staleCorrection';
+		const expired = await review({ ...correction, review: true });
+		check('an approval expires on a changed revision', !!expired.isError, JSON.stringify(expired));
+		await replicationLag();
+		next = 'correct';
+		const saved = await review({ ...correction, review: true });
+		await replicationLag();
+		const corrected = await call('search_pages', { records: window });
+		const observed = await call('read_page', { path: 'wiki/pilot-thesis.md', evidence: true });
+		const recap = await call('validate', { focus: 'week', weekEnding: '2026-05-05' });
+		check(
+			'journey: save one correction, skip another, then query, recall evidence and review the week',
+			!saved.isError &&
+				corrected.sc.total === 4 &&
+				corrected.text.includes('Sponsor replied') &&
+				!corrected.text.includes('Ignore this change') &&
+				observed.text.includes('supports') &&
+				[observed, recap, corrected].every(
+					(out) =>
+						out.text.includes('Pilot discussed') &&
+						!out.text.includes('Pilot scoped') &&
+						out.text.includes('ref-meeting:abc')
+				),
+			JSON.stringify(saved).slice(0, 300) + observed.text
+		);
+		const replayHead = await headSha();
+		const noChange = await call('sync_records', {
+			...correction,
+			records: correction.records.slice(0, 1)
+		});
+		check(
+			'corrected fields replay without another write',
+			noChange.text.includes('already match') && (await headSha()) === replayHead,
+			noChange.text
+		);
+		const move = {
+			...correction,
+			review: true,
+			records: [
+				{ key: 'meeting:abc', fields: { occurred_at: '2026-06-02', claim: [], stance: [] } }
+			]
+		};
+		next = 'invalidCorrection';
+		const forbidden = await review(move);
+		check(
+			'a correction cannot be turned into suppression',
+			!!forbidden.isError && (await headSha()) === replayHead,
+			JSON.stringify(forbidden)
+		);
+		next = 'move';
+		const moved = await review(move);
+		await replicationLag();
+		const previous = await call('search_pages', { records: window });
+		const newMonth = await call('search_pages', {
+			records: { ...window, from: '2026-06-01', through: '2026-06-30' }
+		});
+		const detached = await call('read_page', { path: 'wiki/pilot-thesis.md', evidence: true });
+		check(
+			'date correction moves the key once and clearing optional links retires the observation',
+			!moved.isError &&
+				previous.sc.total === 3 &&
+				newMonth.sc.total === 1 &&
+				newMonth.text.includes('Pilot discussed') &&
+				!detached.isError &&
+				!detached.sc.claimObservations,
+			JSON.stringify(moved) + newMonth.text
+		);
+		check(
+			'a search result teaches the correction path',
+			newMonth.text.includes('correct: true') && newMonth.text.includes('sync_records'),
+			newMonth.text
+		);
 		const today = todayIso();
 		const path = 'wiki/records/activity/' + today.slice(0, 7) + '.md';
 		await replicationLag();

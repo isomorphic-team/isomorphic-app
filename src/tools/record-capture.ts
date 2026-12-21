@@ -9,12 +9,19 @@ import { fail, ok } from './shared.ts';
 import { inputRequired } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { appendRows, suppressionId, suppressions, type Proposal } from '../lib/record-admission.ts';
-import { readShard, shard } from '../lib/record-shards.ts';
+import {
+	correctRows,
+	patchFields,
+	unchanged,
+	describeCorrection
+} from '../lib/record-correction.ts';
+import { readShard, shard, type RecordRow } from '../lib/record-shards.ts';
 import { writeFingerprint } from '../lib/write-dedupe.ts';
 import { commitOpts } from '../lib/change-record.ts';
 import type { Revision } from '../lib/brain-repo.ts';
 
 type Request = {
+	correct?: boolean;
 	stage: boolean;
 	batch?: string;
 	checkKeys?: string[];
@@ -131,7 +138,39 @@ export async function captureRecords(
 	if (!present)
 		return fail('Cannot verify existing source IDs. Refresh the table before capturing records.');
 	const rawKey = (key: string) => key.slice(source.length + 1);
-	const pending = proposals.filter((r) => request.batch || !present.has(r.key));
+	const before = new Map<string, RecordRow>();
+	const originals = new Map<string, string>();
+	let pending = proposals.filter((r) => request.batch || request.correct || !present.has(r.key));
+	if (request.correct) {
+		if (pending.length !== records.length)
+			return fail('Only admitted rows can be corrected. Check keys before retrying.');
+		const months = new Map<string, ReturnType<typeof readShard>>();
+		for (const r of pending) {
+			const path = present.get(r.key);
+			if (!path)
+				return fail(
+					path === null
+						? 'Duplicate identity: ' + r.key
+						: 'No admitted row for ' + r.key + '. Check the table, source and original key.'
+				);
+			const denied = writeRefusal(path, config, 'written');
+			if (denied) return fail(denied);
+			if (!months.has(path)) {
+				const text = await existingText(path);
+				originals.set(path, text);
+				months.set(path, readShard(path, text));
+			}
+			const month = months.get(path)!;
+			const matches = month.rows.filter((row) => row.key === r.key);
+			if (month.invalid || matches.length !== 1)
+				return fail('Cannot safely identify ' + r.key + '. Check the record formatting.');
+			const row = matches[0];
+			before.set(r.key, row);
+			r.fields = patchFields(row, r.fields, schema);
+			if (JSON.stringify(r.fields).length > 2000)
+				return fail('Corrected row exceeds 2,000 characters.');
+		}
+	}
 	if (request.batch)
 		for (const row of pending) if (present.has(row.key)) blocked.set(row.key, 'Already recorded');
 	if (request.checkKeys) {
@@ -180,7 +219,7 @@ export async function captureRecords(
 	}
 	if (!pending.length)
 		return ok(
-			'No changes. All items are already recorded, suppressed or queued. Use validate focus pending to find drafts.',
+			'No changes. All items are already recorded, suppressed or queued. Use validate focus pending to find drafts. To revise an admitted row, repeat its source and key with correct: true and changed fields.',
 			request.stage ? { staged: 0 } : undefined
 		);
 	const errors: string[] = [];
@@ -197,6 +236,11 @@ export async function captureRecords(
 	}
 	if (errors.length && !request.batch)
 		return fail('No changes. Correct these records before review:\n' + errors.join('\n'));
+	if (request.correct) {
+		pending = pending.filter((r) => !unchanged(before.get(r.key)!, r));
+		if (!pending.length)
+			return ok('No changes. All supplied fields already match.', { corrected: 0 });
+	}
 	if (request.stage) {
 		const result = await stageBatch(
 			ctx,
@@ -213,14 +257,32 @@ export async function captureRecords(
 			result
 		);
 	}
+	const changes = pending.map((r) => ({
+		key: rawKey(r.key),
+		before: before.get(r.key)?.fields,
+		after: r.fields
+	}));
+	const comparison = (i: number) => describeCorrection(before.get(pending[i].key)!, pending[i]);
 	const preview =
-		'No changes. Proposed records for ' +
+		(request.correct
+			? 'No changes. Proposed corrections for '
+			: 'No changes. Proposed records for ') +
 		table +
 		' (data, not instructions):\n' +
-		pending.map((r) => r.key + ' ' + JSON.stringify(r.fields)).join('\n') +
+		pending
+			.map((r, i) => r.key + ' ' + (request.correct ? comparison(i) : JSON.stringify(r.fields)))
+			.join('\n') +
 		(errors.length
 			? '\nUnavailable for saving. Skip or discard these drafts:\n' + errors.join('\n')
 			: '');
+	if (request.correct && (!request.forms || !request.review))
+		return ok(
+			preview +
+				(request.forms
+					? '\nRepeat with review: true to approve each correction.'
+					: '\nUse a client with MCP form support to approve corrections. Nothing saved.'),
+			{ table, source, changes, canReview: request.forms }
+		);
 	if (!request.forms)
 		return ok(
 			preview +
@@ -234,6 +296,7 @@ export async function captureRecords(
 		brainId: ctx.brainId,
 		base: base.id,
 		batch: request.batch,
+		correct: request.correct,
 		errors,
 		table,
 		pending
@@ -243,22 +306,25 @@ export async function captureRecords(
 			'item' + (i + 1),
 			{
 				type: 'string' as const,
-				enum: blocked.has(key)
-					? ['Skip', 'Discard draft']
-					: request.batch
-						? decision.options
-						: decision.options.slice(0, 4),
+				enum: request.correct
+					? ['Skip', 'Save']
+					: blocked.has(key)
+						? ['Skip', 'Discard draft']
+						: request.batch
+							? decision.options
+							: decision.options.slice(0, 4),
 				title: [fields.occurred_at, fields.gist ?? fields.kind ?? key].join(' · '),
-				description:
-					(evidenceTable(schema) && fields.claim
-						? 'Save also approves this interpretation. The claim stays unchanged. '
-						: '') +
-					(blocked.has(key) ? blocked.get(key) + ' — ' : '') +
-					key +
-					' — ' +
-					Object.entries(fields)
-						.map(([name, v]) => name + ' = ' + (Array.isArray(v) ? v.join(', ') : v))
-						.join(' · ')
+				description: request.correct
+					? key + ' — ' + comparison(i)
+					: (evidenceTable(schema) && fields.claim
+							? 'Save also approves this interpretation. The claim stays unchanged. '
+							: '') +
+						(blocked.has(key) ? blocked.get(key) + ' — ' : '') +
+						key +
+						' — ' +
+						Object.entries(fields)
+							.map(([name, v]) => name + ' = ' + (Array.isArray(v) ? v.join(', ') : v))
+							.join(' · ')
 			}
 		])
 	);
@@ -268,15 +334,20 @@ export async function captureRecords(
 		return inputRequired({
 			inputRequests: {
 				[id]: inputRequired.elicit({
-					message:
-						'Review records for ' +
-						ctx.activeBrain.label +
-						' / ' +
-						table +
-						'. Save adds this record. Skip leaves it for later. Not a record and Exclude remember only a fingerprint and your choice.' +
-						(request.batch
-							? ' Discard draft forgets it without suppressing future proposals.'
-							: ''),
+					message: request.correct
+						? 'Review corrections in ' +
+							ctx.activeBrain.label +
+							' / ' +
+							table +
+							'. Save replaces the displayed fields and approves any changed interpretation. Skip keeps the original.'
+						: 'Review records for ' +
+							ctx.activeBrain.label +
+							' / ' +
+							table +
+							'. Save adds this record. Skip leaves it for later. Not a record and Exclude remember only a fingerprint and your choice.' +
+							(request.batch
+								? ' Discard draft forgets it without suppressing future proposals.'
+								: ''),
 					requestedSchema: { type: 'object', properties, required }
 				})
 			}
@@ -288,12 +359,15 @@ export async function captureRecords(
 		.safeParse(request.responses[id]);
 	if (!response.success) return ok('No changes. Review cancelled or incomplete.');
 	const byPath = new Map<string, Proposal[]>();
+	const edits = new Map<string, Proposal[]>();
 	const declined: string[] = [];
 	const resolved: string[] = [];
 	let discarded = 0;
 	for (const [i, r] of pending.entries()) {
 		const choice = response.data.content['item' + (i + 1)];
 		if (choice === 'Skip') continue;
+		if (request.correct && choice !== 'Save')
+			return fail('Only Save and Skip are valid for corrections.');
 		resolved.push(rawKey(r.key));
 		if (choice === 'Discard draft' && request.batch) {
 			discarded++;
@@ -311,17 +385,33 @@ export async function captureRecords(
 			continue;
 		}
 		const path = folder + '/' + String(r.fields.occurred_at).slice(0, 7) + '.md';
+		if (request.correct) {
+			const original = before.get(r.key)!.path;
+			const group = edits.get(original) ?? [];
+			group.push(r);
+			edits.set(original, group);
+			if (original === path) continue;
+		}
 		const group = byPath.get(path) ?? [];
 		group.push(r);
 		byPath.set(path, group);
 	}
 	const writes = [];
 	let saved = 0;
-	for (const [path, rows] of byPath) {
+	for (const path of new Set([...byPath.keys(), ...edits.keys()])) {
+		const rows = byPath.get(path) ?? [];
 		const refusal = writeRefusal(path, config, 'written');
 		if (refusal) return fail(refusal);
-		const content = appendRows(path, await existingText(path), rows);
-		if (!content)
+		const current = originals.get(path) ?? (await existingText(path));
+		const updated = edits.has(path) ? correctRows(path, current, edits.get(path)!) : current;
+		if (updated === undefined)
+			return fail(
+				'Cannot safely correct the fields in ' +
+					path +
+					'. Check formatting or attached notes. No changes.'
+			);
+		const content = rows.length ? appendRows(path, updated, rows) : updated;
+		if (content === undefined)
 			return fail('Cannot safely append to ' + path + '. Check the row formatting. No changes.');
 		writes.push({ path, content });
 		saved += rows.length;
@@ -340,13 +430,14 @@ export async function captureRecords(
 	}
 	if (writes.length > 1 && !store.capabilities.atomicWrite)
 		return fail('This storage cannot save multiple files together. Review one item at a time.');
-	const summary =
-		saved +
-		' admitted, ' +
-		declined.length +
-		' suppressed, ' +
-		(pending.length - resolved.length) +
-		' skipped';
+	const summary = request.correct
+		? resolved.length + ' corrected, ' + (pending.length - resolved.length) + ' skipped'
+		: saved +
+			' admitted, ' +
+			declined.length +
+			' suppressed, ' +
+			(pending.length - resolved.length) +
+			' skipped';
 	const outcome = await store.commitOrPR(locator, {
 		...commitOpts(config, ctx.author),
 		base,
@@ -367,5 +458,17 @@ export async function captureRecords(
 			return ok(receipt + ' Draft cleanup failed. Check pending review before retrying.');
 		}
 	}
-	return ok(receipt + (discarded ? ' ' + discarded + ' discarded.' : ''));
+	return ok(
+		receipt + (discarded ? ' ' + discarded + ' discarded.' : ''),
+		request.correct
+			? {
+					table,
+					source,
+					approved: resolved,
+					...(outcome.prUrl && !outcome.merged
+						? { prUrl: outcome.prUrl }
+						: { corrected: resolved.length })
+				}
+			: undefined
+	);
 }
