@@ -213,8 +213,9 @@ Open seams:
 - A page links to one in another brain by its web address, which `read_page` returns as
   `webUrl` when the call names a brain. The page linked to does not list it as a backlink, and
   moving that page leaves the link for `validate` to report.
-- When two brains state a fact differently, search returns both with nothing to say which
-  stands. Ownership shows on the page once it is read, and in `validate`.
+- When two brains state a fact differently, search returns both. It marks the page a brain
+  declares as the source for a subject named in the query, and nothing when the query words it
+  another way.
 
 ## 3. Keep it true
 

@@ -41,6 +41,10 @@ export interface Hit {
 	// to switch first, because navigateTo resolves its path against the ACTIVE brain.
 	brain?: string;
 	brainLabel?: string;
+	/** The page's own `status` says it is no longer current. */
+	retired?: boolean;
+	/** Subjects in the query that the hit's brain declares this page the source for. */
+	owns?: string[];
 }
 
 /** The file-tree payload (one list_pages call, or an inline browse_brain result). */

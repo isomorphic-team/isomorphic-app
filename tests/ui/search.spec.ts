@@ -72,6 +72,10 @@ test('widening the search finds the other brain, and every hit names it', async 
 	// A result set that does not say which brain each line came from is how one
 	// client's material gets quoted into another client's conversation.
 	await expect(app.getByText('Northwind', { exact: true }).first()).toBeVisible();
+	// And what the server says about the page: the source its brain declares, and its age.
+	const hit = app.getByRole('button').filter({ hasText: ONLY_IN_NORTHWIND }).first();
+	await expect(hit).toContainText('Source for Sites');
+	await expect(hit).toContainText('No longer current');
 });
 
 test('opening a foreign hit switches brain before it loads the page', async ({ page }) => {

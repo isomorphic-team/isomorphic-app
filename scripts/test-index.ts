@@ -928,7 +928,8 @@ console.log('\nContent index — bounded, resumable ensureFresh\n');
 	check('fts: the index matches brain_pages after every write path', await consistent());
 
 	// Each statement sent alone is a round trip to the database, and that, not the
-	// query, is what a search costs on D1. Six terms and a phrase are nine statements.
+	// query, is what a search costs on D1. Six terms, a phrase and
+	// the pages no longer current are ten statements.
 	resetCounters();
 	const long = await searchIndexFts(
 		db,
@@ -939,7 +940,7 @@ console.log('\nContent index — bounded, resumable ensureFresh\n');
 	);
 	check(
 		'fts: a six-term search is two round trips, one for ranking and one for lines',
-		long.hits.length > 0 && roundTrips === 2 && stmtCount === 9,
+		long.hits.length > 0 && roundTrips === 2 && stmtCount === 10,
 		`roundTrips=${roundTrips} statements=${stmtCount}`
 	);
 	resetCounters();
