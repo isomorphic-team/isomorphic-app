@@ -12,14 +12,18 @@ Design record: `docs/design/brain-index-storage.md`.
 
 `searchIndexFts` (`src/lib/search-fts-index.ts`) answers every search from SQLite FTS5 in the
 index database. SQL computes the signals; the order is decided in the pure `rankFtsPages`
-(`src/lib/search-fts.ts`): coverage, then the whole phrase, then `bm25()` with title and path
-weighted, then path. `pnpm test:search` pins it on real FTS5 in `node:sqlite`.
+(`src/lib/search-fts.ts`): the whole phrase, then `bm25()` with title and path weighted, raised
+by the share of the query's terms the page holds, then path. `pnpm test:search` pins it on real
+FTS5 in `node:sqlite`.
 
 - **Terms are ORed, not ANDed.** Partial matches are worse matches, not non-matches. Coverage
-  (how many of the query's terms a page holds) dominates; ties break on path, so results are
-  stable between reads.
+  (the share of the query's terms a page holds) raises a score by up to double and does not
+  decide alone: put first, it lets pages holding a question's filler words bury the page about
+  its subject. The exception is a two-term query, where a page holding both leads. Ties break on
+  path, so results are stable between reads.
 - **The query is tokenized by `tokenizeQuery` (`src/lib/search.ts`):** filler words dropped, at
-  most six terms. Each term is quoted (`ftsQuote`), so query text is never read as FTS5 syntax.
+  most `MAX_SEARCH_TERMS` (12) terms. Each term is quoted (`ftsQuote`), so query text is
+  never read as FTS5 syntax.
 - **What matches.** Porter stemming (`fees` finds "fee"). Whole words: a match in the middle of
   a word does not count. A search no page matches as words is retried with every term as a
   prefix (`config` alone finds "configuration"), at the cost of one more round trip.
@@ -34,6 +38,9 @@ weighted, then path. `pnpm test:search` pins it on real FTS5 in `node:sqlite`.
   term with `bm25()`, each term, the phrase) go as one `db.batch` and the lines as a second
   statement: two round trips (three on the prefix retry), pinned by `pnpm test:index`. A new
   statement in a search goes in a batch.
+- **A frontmatter key with no value on its line (`sources:`) is not a shown line**
+  (`linesFromHighlight`). One with a value is: `owner: Dana` answers "owner". Both count toward the
+  page's rank: dropping keys from the index moved no measured result.
 - **The response says what it left out** (`elisionNote`) and which terms it searched.
 - **Each search logs one `search` JSON line** (`timedSearch`, `src/lib/search-engine.ts`):
   terms, pages matched, milliseconds. Never a query, a path or a brain.

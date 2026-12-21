@@ -16,6 +16,7 @@ import {
 import {
 	HL_CLOSE,
 	HL_OPEN,
+	MAX_SEARCH_TERMS,
 	ftsQuote,
 	ftsUsable,
 	linesFromHighlight,
@@ -58,7 +59,7 @@ export async function searchIndexFts(
 	max: number,
 	perPage: number = DEFAULT_SEARCH_OPTIONS.perPage
 ): Promise<SearchResult> {
-	const q = tokenizeQuery(query);
+	const q = tokenizeQuery(query, MAX_SEARCH_TERMS);
 	const terms = q.terms.filter(ftsUsable);
 	const empty: SearchResult = {
 		hits: [],
@@ -71,32 +72,32 @@ export async function searchIndexFts(
 	if (terms.length === 0) return empty;
 
 	const words = q.phrase.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-	type Scored = { path: string; title: string | null; score: number };
+	type Scored = { id: number; path: string; title: string | null; score: number };
 	const scoredBy = (match: string) =>
 		db
 			.prepare(
-				`SELECT p.path, p.title, bm25(${FTS_TABLE}, ${BM25_WEIGHTS}) AS score
+				`SELECT p.id, p.path, p.title, bm25(${FTS_TABLE}, ${BM25_WEIGHTS}) AS score
 				 FROM ${PAGES} WHERE ${FTS_TABLE} MATCH ?1 AND p.brain_id = ?2`
 			)
 			.bind(match, brainId);
-	const paths = (match: string) =>
+	const ids = (match: string) =>
 		db
-			.prepare(`SELECT p.path FROM ${PAGES} WHERE ${FTS_TABLE} MATCH ?1 AND p.brain_id = ?2`)
+			.prepare(`SELECT p.id FROM ${PAGES} WHERE ${FTS_TABLE} MATCH ?1 AND p.brain_id = ?2`)
 			.bind(match, brainId);
-	const pathSet = (r: { results: { path: string }[] }) => new Set(r.results.map((row) => row.path));
+	const idSet = (r: { results: { id: number }[] }) => new Set(r.results.map((row) => row.id));
 
 	// One batch, so one round trip to the database: the pages holding any term with
-	// their bm25, then, for coverage, the pages holding each term (at most six), then the
-	// pages holding the whole phrase. Sent one by one these were up to eight round trips.
+	// their bm25, then, for coverage, the pages holding each term (at most MAX_SEARCH_TERMS), then the
+	// pages holding the whole phrase. Sent one by one, each would be a round trip.
 	const matches = terms.map(ftsQuote);
 	const [first, ...sets] = await db.batch<Scored>([
 		scoredBy(matches.join(' OR ')),
-		...matches.map(paths),
-		...(words.length > 1 ? [paths(ftsQuote(words.join(' ')))] : [])
+		...matches.map(ids),
+		...(words.length > 1 ? [ids(ftsQuote(words.join(' ')))] : [])
 	]);
 	let scored = first.results;
-	const perTerm = sets.slice(0, terms.length).map(pathSet);
-	const phrase = sets[terms.length] ? pathSet(sets[terms.length]) : new Set<string>();
+	const perTerm = sets.slice(0, terms.length).map(idSet);
+	const phrase = sets[terms.length] ? idSet(sets[terms.length]) : new Set<number>();
 
 	// When no page holds any term as a word, the terms are retried as the starts of words,
 	// so `config` alone still finds "configuration", as it did under LIKE. Only then: it is
@@ -106,10 +107,10 @@ export async function searchIndexFts(
 		matches.forEach((m, i) => (matches[i] = `${m}*`));
 		const [rescored, ...prefixed] = await db.batch<Scored>([
 			scoredBy(matches.join(' OR ')),
-			...matches.map(paths)
+			...matches.map(ids)
 		]);
 		scored = rescored.results;
-		prefixed.forEach((r, i) => (perTerm[i] = pathSet(r)));
+		prefixed.forEach((r, i) => (perTerm[i] = idSet(r)));
 	}
 	const any = matches.join(' OR ');
 	const inScope = scored.filter((r) => !prefix || r.path.startsWith(prefix));
@@ -118,11 +119,11 @@ export async function searchIndexFts(
 	const signals: FtsSignal[] = inScope.map((r) => ({
 		path: r.path,
 		title: r.title,
-		covered: perTerm.filter((s) => s.has(r.path)).length,
-		phrase: phrase.has(r.path),
+		covered: perTerm.filter((s) => s.has(r.id)).length,
+		phrase: phrase.has(r.id),
 		bm25: Number(r.score)
 	}));
-	const ranked = rankFtsPages(signals);
+	const ranked = rankFtsPages(signals, terms.length);
 	const chosen = ranked.slice(0, MAX_FTS_CANDIDATES).map((s) => s.path);
 
 	const lit = await db

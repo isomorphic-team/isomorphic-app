@@ -31,7 +31,13 @@ import { chooseBrain, type TenantOpts } from '../src/lib/orgs.ts';
 import type { AccessibleBrain } from '../src/lib/orgs.ts';
 import { INDEX_MIGRATIONS_DIR, localD1 } from '../src/local/d1-sqlite.ts';
 import { searchIndexFts } from '../src/lib/search-fts-index.ts';
-import { HL_CLOSE, HL_OPEN, linesFromHighlight } from '../src/lib/search-fts.ts';
+import {
+	HL_CLOSE,
+	HL_OPEN,
+	linesFromHighlight,
+	rankFtsPages,
+	type FtsSignal
+} from '../src/lib/search-fts.ts';
 import { timedSearch, type SearchLog } from '../src/lib/search-engine.ts';
 
 import { checker } from './check.ts';
@@ -51,8 +57,9 @@ const { check, done } = checker('search checks');
 		q.terms.join()
 	);
 	check(
-		'tokenizeQuery keeps at most six terms',
-		tokenizeQuery('alpha bravo charlie delta echo foxtrot golf hotel').terms.length === 6
+		'tokenizeQuery keeps at most six terms unless asked for more',
+		tokenizeQuery('alpha bravo charlie delta echo foxtrot golf hotel').terms.length === 6 &&
+			tokenizeQuery('alpha bravo charlie delta echo foxtrot golf hotel', 12).terms.length === 8
 	);
 	check('tokenizeQuery lowercases the phrase', tokenizeQuery('Day Rate').phrase === 'day rate');
 
@@ -675,10 +682,10 @@ function brain(id: string, name: string): AccessibleBrain {
 
 // ------------------------------------------------------------------- FTS5 ----
 //
-// searchIndexFts answers the same contract through SQLite FTS5. Coverage still decides
-// first; BM25 (rare terms count for more, title weighted) orders within a coverage band,
-// and porter stemming lets a plural find a singular. node:sqlite ships FTS5, so this
-// runs the real thing.
+// searchIndexFts answers the same contract through SQLite FTS5. The whole phrase decides
+// first, then BM25 (rare terms count for more, title weighted) raised by the share of the
+// query's terms a page holds. Porter stemming lets a plural find a singular. node:sqlite
+// ships FTS5, so this runs the real thing.
 
 {
 	const fts = [
@@ -730,11 +737,77 @@ function brain(id: string, name: string): AccessibleBrain {
 		JSON.stringify(order)
 	);
 	check(
-		'fts: within a coverage band the rare term outranks the common one',
+		'fts: among pages holding one term, the rare term outranks the common one',
 		order.indexOf('wiki/vendors/northwind.md') <
 			order.findIndex((p) => p.startsWith('wiki/updates/')),
 		JSON.stringify(order)
 	);
+
+	// Pages of filler words beside the one page about the subject: holding more of the
+	// query's words does not beat holding the word that says what it is about.
+	const { db: filler, sqlite: fillerSql } = localD1(':memory:', INDEX_MIGRATIONS_DIR);
+	const add = (path: string, title: string, content: string) =>
+		fillerSql
+			.prepare(
+				'INSERT INTO brain_pages (brain_id, path, title, blob_sha, content) VALUES (?, ?, ?, ?, ?)'
+			)
+			.run(BRAIN, path, title, 'sha-' + path, content);
+	for (let i = 0; i < 30; i++)
+		add(`wiki/log/entry-${i}.md`, `Entry ${i}`, 'The team changed the current plan this week.');
+	add('wiki/marketplace.md', 'Marketplace', '# Marketplace\nThe marketplace opened to partners.');
+	const subject = await searchIndexFts(
+		filler,
+		BRAIN,
+		'current team plan marketplace',
+		undefined,
+		50
+	);
+	check(
+		'fts: the page about the rare term beats pages holding more of the common ones',
+		subject.hits[0]?.path === 'wiki/marketplace.md',
+		JSON.stringify(subject.hits.slice(0, 3))
+	);
+
+	const long = 'team changed current plan week entry log wiki marketplace';
+	const late = await searchIndexFts(filler, BRAIN, long, undefined, 50);
+	check(
+		'fts: a word past the sixth still counts',
+		late.terms.includes('marketplace') && late.hits[0]?.path === 'wiki/marketplace.md',
+		JSON.stringify([late.terms, late.hits[0]])
+	);
+	const many = Array.from({ length: 40 }, (_, i) => `word${i}`).join(' ');
+	const capped = await searchIndexFts(filler, BRAIN, many, undefined, 50);
+	check('fts: the terms of one search are bounded', capped.terms.length === 12);
+
+	const sig = (path: string, over: Partial<FtsSignal>): FtsSignal => ({
+		path,
+		title: null,
+		covered: 1,
+		phrase: false,
+		bm25: -1,
+		...over
+	});
+	const ranked = (terms: number, ...signals: FtsSignal[]) =>
+		rankFtsPages(signals, terms)
+			.map((s) => s.path)
+			.join();
+	check(
+		'fts rank: at equal bm25 the page holding more of the terms leads',
+		ranked(4, sig('a', { covered: 1 }), sig('b', { covered: 3 })) === 'b,a'
+	);
+	check(
+		'fts rank: the share of terms raises a score, and does not decide alone',
+		ranked(4, sig('a', { covered: 4, bm25: -1 }), sig('b', { covered: 1, bm25: -3 })) === 'b,a'
+	);
+	check(
+		'fts rank: of two terms, a page holding both comes first whatever its bm25',
+		ranked(2, sig('a', { covered: 1, bm25: -9 }), sig('b', { covered: 2 })) === 'b,a'
+	);
+	check(
+		'fts rank: the whole phrase leads',
+		ranked(4, sig('a', { covered: 4, bm25: -9 }), sig('b', { phrase: true })) === 'b,a'
+	);
+	check('fts rank: a full tie breaks on path', ranked(2, sig('b', {}), sig('a', {})) === 'a,b');
 
 	const stem = await searchIndexFts(db, BRAIN, 'fees', undefined, 50);
 	check(
@@ -792,6 +865,47 @@ function brain(id: string, name: string): AccessibleBrain {
 				{ line: 2, text: 'x and y', matched: 2 },
 				{ line: 3, text: 'b x', matched: 1 }
 			])
+	);
+	const lit = (w: string) => HL_OPEN + w + HL_CLOSE;
+	const keyed = linesFromHighlight(
+		[
+			'---',
+			`${lit('sources')}:`,
+			`  - ${lit('partner')} call`,
+			`${lit('source')}: a ${lit('source')} system`,
+			`${lit('lead')}_${lit('source')}: referral`,
+			'---',
+			`${lit('source')}: the ${lit('partner')}`
+		].join('\n')
+	);
+	check(
+		'fts: a frontmatter key with no value is not a matching line, and one with a value is',
+		keyed.map((l) => `${l.line}:${l.matched}`).join() === '5:2,7:2,3:1,4:1' &&
+			keyed[3].text === 'source: a source system',
+		JSON.stringify(keyed)
+	);
+	const { db: fields, sqlite: fieldsSql } = localD1(':memory:', INDEX_MIGRATIONS_DIR);
+	fieldsSql
+		.prepare(
+			'INSERT INTO brain_pages (brain_id, path, title, blob_sha, content) VALUES (?, ?, ?, ?, ?)'
+		)
+		.run(
+			BRAIN,
+			'wiki/northwind.md',
+			'Northwind',
+			'sha',
+			'---\ntype: account\nowner: Dana\n---\n# Northwind\n' + 'Northwind buys widgets.\n'.repeat(20)
+		);
+	const owner = await searchIndexFts(fields, BRAIN, 'northwind owner', undefined, 50);
+	check(
+		'fts: a search naming a frontmatter field shows its value, on a page with many other matches',
+		owner.hits.some((h) => h.text === 'owner: Dana'),
+		JSON.stringify(owner.hits)
+	);
+	check(
+		'fts: a page with no frontmatter keeps every line, and so does an unclosed block',
+		linesFromHighlight(`${lit('source')}: x`).length === 1 &&
+			linesFromHighlight(`---\n${lit('source')}: x`).length === 1
 	);
 }
 

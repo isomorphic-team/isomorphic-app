@@ -80,6 +80,36 @@ only when a search matches nothing as whole words.
 Tried and dropped: weighting coverage by each term's rarity. It lowered top 1 from 103 to 97
 and did not fix that case.
 
+#### Ranking, revised
+
+Coverage no longer comes first, and a search matches on up to twelve terms instead of six
+(`rankFtsPages`, `MAX_SEARCH_TERMS`). The same 270 questions over later copies of the five
+brains, through the real `searchIndexFts`:
+
+|                                 | top 1 | top 3 | found |   MRR |
+| :------------------------------ | ----: | ----: | ----: | ----: |
+| coverage first, six terms       |   115 |   165 |   224 | 0.541 |
+| BM25 raised by coverage, twelve |   162 |   209 |   238 | 0.700 |
+
+It rose on each of the five. The expected page moved up on 94 questions and down on 13.
+Shorter queries, cut from the same questions, over one index holding all five brains (as a
+deployment's does, so term rarity is counted across brains):
+
+| terms kept   | coverage first, MRR | revised, MRR |
+| :----------- | ------------------: | -----------: |
+| the first 3  |               0.439 |        0.451 |
+| the first 4  |               0.507 |        0.546 |
+| the first 6  |               0.550 |        0.650 |
+| the first 12 |               0.593 |        0.738 |
+
+Tried and dropped:
+
+- **Terms near each other** (`NEAR` over adjacent query terms). A gain with six terms, none
+  with ten or more.
+- **Frontmatter keys left out of the index.** MRR moved by under 0.01 either way, for a second
+  stored copy of nearly every page. A key with no value on its line is dropped from the shown lines instead.
+- **More than twelve terms.** No gain at sixteen.
+
 Speed, on `node:sqlite` locally, not on D1 or in a Durable Object:
 
 | brain                     | pages | `searchIndex` mean / p95 | FTS5 mean / p95 |
