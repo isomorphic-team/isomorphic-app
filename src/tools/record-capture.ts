@@ -33,14 +33,20 @@ async function existing(ctx: BrainContext, base: Revision, folder: string, keys:
 	const unchanged = new Set(
 		tree.filter((e) => versions.get(e.path) === e.version).map((e) => e.path)
 	);
-	const present = new Set(found.filter((row) => unchanged.has(row.path)).map((row) => row.key));
+	// Preserve ambiguity, including duplicate headings inside a single month.
+	const present = new Map<string, string | null>();
+	const wanted = new Set(keys);
+	function note(key: string, path: string) {
+		if (wanted.has(key)) present.set(key, present.has(key) ? null : path);
+	}
+	for (const row of found) if (unchanged.has(row.path)) note(row.key, row.path);
 	const changed = tree.filter((e) => !unchanged.has(e.path));
 	if (changed.length > 10) return;
 	if (changed.length) {
 		const { pages } = await store.fetchPages(locator, changed);
 		if (pages.length !== changed.length) return;
 		for (const page of pages)
-			for (const row of readShard(page.path, page.content).rows) present.add(row.key);
+			for (const row of readShard(page.path, page.content).rows) note(row.key, page.path);
 	}
 	return present;
 }
@@ -124,17 +130,33 @@ export async function captureRecords(
 	);
 	if (!present)
 		return fail('Cannot verify existing source IDs. Refresh the table before capturing records.');
+	const rawKey = (key: string) => key.slice(source.length + 1);
 	const pending = proposals.filter((r) => request.batch || !present.has(r.key));
 	if (request.batch)
 		for (const row of pending) if (present.has(row.key)) blocked.set(row.key, 'Already recorded');
 	if (request.checkKeys) {
-		const needed = pending.map((r) => r.key.slice(source.length + 1));
+		const needed = pending.map((r) => rawKey(r.key));
+		const recorded = proposals.filter((r) => present.get(r.key)).map((r) => rawKey(r.key));
+		const conflicts = proposals
+			.filter((r) => present.get(r.key) === null)
+			.map((r) => rawKey(r.key));
+		const waiting = request.checkKeys.filter((k) => queued.has(k));
+		const suppressedCount = request.checkKeys.length - proposals.length - waiting.length;
+		const status = [
+			recorded.length && 'Recorded: ' + JSON.stringify(recorded),
+			waiting.length && 'Queued (validate focus pending): ' + JSON.stringify(waiting),
+			conflicts.length &&
+				'Duplicate identities, inspect before editing: ' + JSON.stringify(conflicts),
+			suppressedCount && 'Suppressed: ' + suppressedCount
+		].filter(Boolean);
 		const columns = Object.fromEntries(schemaColumns);
 		return ok(
-			needed.length
-				? (request.forms
-						? 'No changes. Per-item review available. '
-						: 'No changes. Preview only for immediate review. Use stage: true for authorized unattended harvests. For a browser form, open the link from view_review. ') +
+			[
+				...status,
+				needed.length
+					? (request.forms
+							? 'No changes. Per-item review available. '
+							: 'No changes. Preview only for immediate review. Use stage: true for authorized unattended harvests. For a browser form, open the link from view_review. ') +
 						'Extract only these keys on the client: ' +
 						JSON.stringify(needed) +
 						'\nFields: ' +
@@ -143,8 +165,17 @@ export async function captureRecords(
 							? '\nFor a substantive new observation, reuse known context or search_pages once per shared topic in this brain. Follow tests links on decisions. Use read_page with evidence: true on a likely claim and compare with prior observations. Only propose direct evidence. Include its full [[path without .md]], stance and provenance. Keep gist factual. Ordinary mentions need no stance.'
 							: '') +
 						'\nKeep the same source and keys. Preview up to ten rows per call without check_keys. Omit raw source content.'
-				: 'No changes. No keys need extraction.',
-			{ needed, columns, canReview: request.forms }
+					: 'No changes. No keys need extraction.'
+			].join('\n'),
+			{
+				needed,
+				recorded,
+				queued: waiting,
+				conflicts,
+				suppressedCount,
+				columns,
+				canReview: request.forms
+			}
 		);
 	}
 	if (!pending.length)
@@ -166,7 +197,6 @@ export async function captureRecords(
 	}
 	if (errors.length && !request.batch)
 		return fail('No changes. Correct these records before review:\n' + errors.join('\n'));
-	const rawKey = (key: string) => key.slice(source.length + 1);
 	if (request.stage) {
 		const result = await stageBatch(
 			ctx,

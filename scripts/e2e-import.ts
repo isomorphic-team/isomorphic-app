@@ -532,12 +532,15 @@ try {
 	};
 	const checked = await call('sync_records', probe);
 	check(
-		'check identities before extracting fields and omit handled keys',
+		'preflight distinguishes admitted keys without disclosing declined identifiers',
 		checked.sc.canReview === false &&
 			checked.text.includes('Preview only') &&
 			JSON.stringify(checked.sc.needed) === '["later","new"]' &&
 			!checked.text.includes('private') &&
-			!checked.text.includes('first') &&
+			checked.text.includes('first') &&
+			JSON.stringify(checked.sc.recorded) === '["first"]' &&
+			checked.sc.suppressedCount === 2 &&
+			!JSON.stringify(checked.sc).includes('private') &&
 			checked.text.includes('gist') &&
 			(await headSha()) === afterCapture,
 		checked.text
@@ -646,7 +649,11 @@ try {
 		});
 		check(
 			'pending interpretations are absent from the claim',
-			!!queued.sc.pending_batch && !beforeDecision.isError && !beforeDecision.sc.claimObservations,
+			beforeDecision.text.includes('No evidence returned') &&
+				!beforeDecision.text.includes('Pilot scoped') &&
+				!!queued.sc.pending_batch &&
+				!beforeDecision.isError &&
+				!beforeDecision.sc.claimObservations,
 			queued.text
 		);
 		next = 'harvest';
@@ -662,7 +669,11 @@ try {
 		const fresh = await call('read_page', { path: 'wiki/pilot-thesis.md', evidence: true });
 		check(
 			'requesting evidence refreshes a newly saved observation',
-			Array.isArray(fresh.sc.claimObservations) && fresh.sc.claimObservations.length === 1,
+			['2026-05-01', 'qualifies', 'Pilot scoped', 'harvest:meeting:abc', 'ref-meeting:abc'].every(
+				(part) => fresh.text.includes(part)
+			) &&
+				Array.isArray(fresh.sc.claimObservations) &&
+				fresh.sc.claimObservations.length === 1,
 			JSON.stringify(fresh.sc)
 		);
 		const report = await call('validate', { focus: 'week', weekEnding: '2026-05-05' });
@@ -764,7 +775,9 @@ try {
 		});
 		check(
 			'replaying a mixed harvest needs no extraction',
-			JSON.stringify(again.sc.needed) === '[]',
+			JSON.stringify(again.sc.needed) === '[]' &&
+				again.text.includes('meeting:abc') &&
+				!again.text.includes('Pilot scoped'),
 			again.text
 		);
 		const copy = 'wiki/records/activity/2026-06.md';
@@ -779,6 +792,19 @@ try {
 			'a new identity conflict invalidates cached observations',
 			!stale.isError && !stale.sc.claimObservations,
 			JSON.stringify(stale.sc)
+		);
+		const ambiguous = await call('sync_records', {
+			table: starter.path,
+			source: 'harvest',
+			records: [],
+			check_keys: ['meeting:abc']
+		});
+		check(
+			'duplicate identities across months are neither new nor safe to update',
+			JSON.stringify(ambiguous.sc.conflicts) === '["meeting:abc"]' &&
+				JSON.stringify(ambiguous.sc.needed) === '[]' &&
+				ambiguous.text.includes('Duplicate'),
+			ambiguous.text
 		);
 		await humanDelete(copy, 'Remove conflict');
 		const today = todayIso();
@@ -880,8 +906,13 @@ try {
 			await replicationLag();
 			const affected = await call('read_page', { path: 'wiki/pilot-thesis.md', evidence: true });
 			check(
-				'evidence read identifies undated decisions testing a claim',
-				JSON.stringify(affected.sc.testingPages ?? []).includes('wiki/pilot-plan.md'),
+				'text-only journey: revisit a claim after review and discover the decision testing it',
+				affected.text.includes(reason) &&
+					affected.text.includes('ref-one') &&
+					affected.text.includes('wiki/pilot-plan.md') &&
+					affected.text.includes('challenges') &&
+					affected.sc.markdown === recalled.text &&
+					JSON.stringify(affected.sc.testingPages ?? []).includes('wiki/pilot-plan.md'),
 				JSON.stringify(affected.sc)
 			);
 			await humanWrite(path, pair + challenge('zzz', 'ref-three'), 'Record another challenge');
@@ -945,7 +976,9 @@ try {
 		const skipped = await call('sync_records', scheduledCheck);
 		check(
 			'preflight avoids repeat extraction of queued keys',
-			JSON.stringify(skipped.sc.needed) === '["unseen"]',
+			JSON.stringify(skipped.sc.needed) === '["unseen"]' &&
+				JSON.stringify(skipped.sc.queued) === '["first","later"]' &&
+				skipped.text.includes('focus pending'),
 			skipped.text
 		);
 		const replay = await call('sync_records', {

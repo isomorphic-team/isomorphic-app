@@ -49,6 +49,10 @@ Send up to 100 unique keys to `sync_records` in a read-only call.
 }
 ```
 
+Extract only keys in `needed`. The reply separates `recorded`, `queued` and
+duplicate identities (`conflicts`). Review queued drafts with `validate` using
+`focus: "pending"`. Suppressed keys contribute only to `suppressedCount`.
+
 Suppose only the document and chat are new. Extract those two from the
 connectors on the client. Send up to ten rows for one table. Only link pages
 that exist. Omit sensitive URLs, attachments and raw messages.

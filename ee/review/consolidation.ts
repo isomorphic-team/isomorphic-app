@@ -34,6 +34,7 @@
 //
 // Worker-safe: no node:* imports.
 
+import { withoutGeneratedRows } from '../../src/lib/view-directives.ts';
 import type { D1Database } from '@cloudflare/workers-types';
 import type { BrainConfig } from '../../src/lib/brain-policy.ts';
 import { isContentPath, isToolMaintained } from '../../src/lib/brain-policy.ts';
@@ -674,7 +675,11 @@ export async function pageTexts(
 ): Promise<PageText[]> {
 	const contents = await b.index.pageContents(listed.map((p) => p.path));
 	return listed.map((p) => {
-		const page = { path: p.path, title: p.title, content: contents.get(p.path) ?? '' };
+		const page = {
+			path: p.path,
+			title: p.title,
+			content: withoutGeneratedRows(contents.get(p.path) ?? '')
+		};
 		return brainId ? otherPage(brainId, page) : page;
 	});
 }

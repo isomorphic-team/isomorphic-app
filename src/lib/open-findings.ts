@@ -71,6 +71,8 @@ export interface ImportLedgers {
 }
 
 export interface OpenFindingsInput {
+	/** Inbox navigation addresses each conflict by its own resolve key. */
+	individualFindings?: boolean;
 	recordsPending?: boolean;
 	/** Only editor Review requests need versioned actions. */
 	reviewVersions?: Map<string, string>;
@@ -93,6 +95,7 @@ export interface OpenFindingsInput {
 }
 
 export interface OpenFindings {
+	warnings?: string[];
 	questions?: OpenQuestions;
 	/** The due area: commitment findings (prediction-due, undated-commitment), then the unkeyed coming-due lines. */
 	due: { commitments: Finding[]; coming: DateLine[] };
@@ -349,6 +352,7 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 		);
 	}
 
+	const warnings: string[] = [];
 	// An unreadable queue costs this block, not the report.
 	let queued: { open: Finding[]; stale: Finding[] } = { open: [], stale: [] };
 	const rows = await readReconciledFindings({
@@ -358,7 +362,10 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 		defaultBranch: config.defaultBranch,
 		brainId: input.brainId,
 		secret: input.policySecret
-	}).catch(() => []);
+	}).catch(() => {
+		warnings.push('Stored checks unavailable.');
+		return [];
+	});
 	if (rows.length) {
 		queued = queueReport(
 			rows,
@@ -372,8 +379,14 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 	const challenges = input.recordsPending
 		? []
 		: await reconsiderations(index, todayIso())
-				.then((report) => report.items)
-				.catch(() => []);
+				.then((report) => {
+					if (report.partial) warnings.push('Partial record coverage.');
+					return report.items;
+				})
+				.catch(() => {
+					warnings.push('Claim checks unavailable.');
+					return [];
+				});
 	const all: Finding[] = [
 		...challenges,
 		...imports.findings,
@@ -406,26 +419,32 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 	// Everything already decided about is dropped. A corrupt or unreadable ledger filters
 	// nothing rather than costing the caller the report.
 	const ledger = await readDismissals(store, locator);
+	if (!ledger) warnings.push('Dismissals unavailable. Previously resolved findings may appear.');
 	const kept = ledger ? filterDismissed(all, ledger) : all;
 	const keptStale = ledger ? filterDismissed(queued.stale, ledger) : queued.stale;
-	const { commitments, rest } = partitionCommitments(clusterFindings(kept));
+	const { commitments, rest } = partitionCommitments(
+		input.individualFindings ? kept : clusterFindings(kept)
+	);
 	// One offer for a feature the brain does not use, right after the due area. It is not in
 	// `all`, so it never counts in the findings intro or the cap.
-	const offer = await pickOffer(
-		offerContext({
-			pages: conceptPages,
-			fields: fieldsByPath,
-			indexedFields: config.indexedFields,
-			role: input.role,
-			orgRole: input.orgRole,
-			orgId: input.orgId,
-			keptKeys: kept.map((f) => f.key),
-			lacksEnterprise: async () =>
-				!(input.orgId && (await hasFeature(input.db, input.orgId, FEATURES.enterprise)))
-		}),
-		(offers) => (ledger ? filterDismissed(offers, ledger) : offers)
-	);
+	const offer = input.individualFindings
+		? null
+		: await pickOffer(
+				offerContext({
+					pages: conceptPages,
+					fields: fieldsByPath,
+					indexedFields: config.indexedFields,
+					role: input.role,
+					orgRole: input.orgRole,
+					orgId: input.orgId,
+					keptKeys: kept.map((f) => f.key),
+					lacksEnterprise: async () =>
+						!(input.orgId && (await hasFeature(input.db, input.orgId, FEATURES.enterprise)))
+				}),
+				(offers) => (ledger ? filterDismissed(offers, ledger) : offers)
+			);
 	return {
+		warnings,
 		questions,
 		due: { commitments, coming: dates.coming },
 		findings: { list: rest, silenced: all.length - kept.length, staleCount: keptStale.length },

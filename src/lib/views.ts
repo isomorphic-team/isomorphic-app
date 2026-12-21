@@ -408,7 +408,7 @@ export interface ViewDeps {
 	config: BrainConfig;
 }
 
-// Keep the source editable. Only the structured result carries this extra context.
+// Keep the source editable. Return separate context for the structured result and optional evidence brief.
 export async function tryClaimTests(
 	content: string,
 	path: string,

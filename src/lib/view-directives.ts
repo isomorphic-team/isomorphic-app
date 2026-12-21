@@ -367,7 +367,10 @@ export function hasViews(content: string): boolean {
 // fence inside ANOTHER fenced block is plain text (tracked via generic fence
 // state). Tolerant: an unclosed okf-view fence, or a begin marker with no end
 // marker, is left as plain text rather than eating the rest of the page.
-export function segmentViews(content: string): Segment[] {
+export function segmentViews(
+	content: string,
+	onSnapshot?: (start: number, end: number) => void
+): Segment[] {
 	const lines = content.split('\n');
 	const segments: Segment[] = [];
 	let text: string[] = [];
@@ -408,6 +411,7 @@ export function segmentViews(content: string): Segment[] {
 			if (probe < lines.length && lines[probe].trim() === SNAPSHOT_BEGIN) {
 				for (let j = probe + 1; j < lines.length; j++) {
 					if (lines[j].trim() === SNAPSHOT_END) {
+						onSnapshot?.(probe, j + 1);
 						snapshot = lines.slice(probe + 1, j).join('\n');
 						after = j + 1;
 						break;
@@ -424,6 +428,18 @@ export function segmentViews(content: string): Segment[] {
 	}
 	flush();
 	return segments;
+}
+
+// Search and review must agree on which lines came from people. Keep source
+// line numbers for search citations and retain malformed blocks as authored text.
+export function withoutGeneratedRows(content: string): string {
+	if (!content.includes(SNAPSHOT_BEGIN)) return content;
+	let lines: string[] | undefined;
+	segmentViews(content, (start, end) => {
+		lines ??= content.split('\n');
+		lines.fill('', start, end);
+	});
+	return lines?.join('\n') ?? content;
 }
 
 // The editor path: remove snapshot regions (keep the fences) so generated
