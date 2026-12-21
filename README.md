@@ -128,8 +128,7 @@ Every tool is listed, grouped by what it is for. The gate each one sits behind i
   so it stops being reported.
 - **`whoami`**: who the server thinks you are, in which org, at which roles.
 
-Indexed reads compare the branch HEAD with the derived D1 index first. The questions-only
-read goes directly to the page in the brain’s store. Neither path requires a webhook.
+Indexed reads compare the branch HEAD with the derived D1 index first, so no webhook is needed.
 
 ### Write
 
@@ -165,7 +164,7 @@ retried append does not duplicate and a retried create does not fail claiming th
 - **Record what happened.** Set `outcome` and the reply puts it beside what you expected, so
   your assistant can suggest what to revise. You decide whether the belief changes.
 - **Ask “Which questions still need answers?”** `focus: "questions"` lists the unanswered ones
-  in `wiki/open-questions.md`. Answer them on the page.
+  in `wiki/open-questions.md`, read straight from the page. Answer them there.
 - **Ask what is open everywhere.** `validate` with `scope: "org"` makes one list from every
   brain you can open in the organization.
 
