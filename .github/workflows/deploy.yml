@@ -55,8 +55,9 @@ name: Deploy Worker
 #      after recording its live version
 #   3. record the currently-live version id, which is the rollback target
 #   4. `versions upload` -> new version, serving no traffic
-#   5. smoke check its preview URL, when Cloudflare issued one, and stop here if it
-#      fails; nothing has taken traffic yet, so there is nothing to undo
+#   5. smoke check its preview URL, when Cloudflare issued one, after waiting up to 20
+#      minutes for it to answer steadily, and stop here if it fails; it has taken no
+#      traffic, so only the objects Worker has to be rolled back
 #   6. `versions deploy <id>@100%` to promote
 #   7. smoke check the production origin
 #   8. on failure: `wrangler rollback <recorded id>` for both Workers, re-check, and fail
@@ -118,8 +119,9 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     # `concurrency: deploy-worker` has cancel-in-progress false, so a job that hangs holds
-    # the group and every later merge queues behind it. Bounded well above a normal run,
-    # which is a few minutes of work.
+    # the group and every later merge queues behind it. A normal run is a few minutes of
+    # work; the pre-promotion smoke may wait 20 more for the new version to settle. Keep 10
+    # minutes above that wait: a timed-out job is cancelled, and its rollback steps skipped.
     timeout-minutes: 30
     # Secret scoping and the branch policy; see the note at the top of this file.
     # `url` makes the deployed origin a clickable link on the run and in the
@@ -346,10 +348,15 @@ jobs:
       # A preview URL of the PRODUCTION Worker shares production's bindings. That is
       # wrong for a feature preview and exactly right here: it is prod, one promotion
       # early. Every assertion in scripts/smoke.ts is an unauthenticated read.
+      #
+      # `--settle` because Cloudflare can serve a new version only intermittently for
+      # several minutes after the upload. It wants 10 consecutive 200s from /health before
+      # the checks run once, and fails after 20 minutes without them (`SETTLE` in
+      # scripts/smoke.ts). The production smoke never takes it: there the wait is an outage.
       - name: Smoke check the version before promoting it
         id: presmoke
         if: steps.guard.outputs.ready == 'true' && steps.upload.outputs.preview != ''
-        run: pnpm exec tsx scripts/smoke.ts "${{ steps.upload.outputs.preview }}"
+        run: pnpm exec tsx scripts/smoke.ts --settle "${{ steps.upload.outputs.preview }}"
 
       - name: Note that pre-promotion smoke was unavailable
         if: steps.guard.outputs.ready == 'true' && steps.upload.outputs.preview == ''
@@ -374,6 +381,9 @@ jobs:
       # `continue-on-error` so a failure does not end the job here: the rollback below
       # has to run, and then the run has to go red. A failed smoke check that merely
       # stopped the job would leave the bad version serving traffic.
+      #
+      # No `--settle`: this gives up on /health after about 30 seconds, so a bad version is
+      # rolled back promptly.
       - name: Smoke check production
         id: smoke
         if: steps.guard.outputs.ready == 'true' && steps.promote.outcome == 'success'
