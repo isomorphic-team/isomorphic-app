@@ -54,6 +54,7 @@ import {
 	TRIAGE_SYSTEM,
 	advanceConsolidation,
 	blockShape,
+	comparablePages,
 	consolidationStepText,
 	isDeprecated,
 	isOtherPage,
@@ -2157,6 +2158,41 @@ console.log('\nconsolidation: one brain against another (12)');
 		await rm(homeSrc, { recursive: true, force: true });
 		await rm(otherSrc, { recursive: true, force: true });
 	}
+}
+
+console.log('\na folder opened as a brain for a report');
+{
+	const src = await mkdtemp(join(tmpdir(), 'ee-mount-'));
+	await seed(src, 'wiki/a.md', '# A\n');
+	await seed(src, 'raw/b.md', '# B\n');
+	await seed(
+		src,
+		'.isomorphic.json',
+		JSON.stringify({ paths: { 'wiki/': 'content', 'raw/': 'source' } })
+	);
+	const paths = async (rootName?: string) => {
+		const b = await openFolderAsBrain(src, rootName);
+		try {
+			const listed = await comparablePages({
+				index: d1Index(b.indexDb as unknown as D1Database)(b.brainId),
+				store: b.store,
+				repo: b.locator,
+				config: b.config
+			});
+			return listed.pages.map((p) => p.path).join();
+		} finally {
+			await b.cleanup();
+		}
+	};
+	check(
+		"under '' its pages keep their paths and its own config decides",
+		(await paths('')) === 'wiki/a.md'
+	);
+	check(
+		'under a name every page goes in that folder',
+		(await paths('x')) === 'x/raw/b.md,x/wiki/a.md'
+	);
+	await rm(src, { recursive: true, force: true });
 }
 
 console.log('\nconsolidation: status drift between linked pages');

@@ -44,7 +44,7 @@ import { readFindings } from '../src/lib/review-queue.ts';
 import { loadDevVarsIntoEnv } from '../src/persist.ts';
 import { loadAllFields, loadResolvedGraph, loadPageContents } from '../src/lib/brain-index.ts';
 import { computeTensions, MAX_DUP_PAGES, type Tension } from '../src/lib/consolidate.ts';
-import { openFolderAsBrain } from './local-brain.ts';
+import { openFolderAsBrain, ownConfig } from './local-brain.ts';
 
 const args = process.argv.slice(2);
 const asJson = args.includes('--json');
@@ -76,13 +76,18 @@ if (!source) {
 	process.exit(2);
 }
 
-const brain = await openFolderAsBrain(source, rootArg ?? undefined);
+// A folder with its own .isomorphic.json is a brain, and is read at the brain's own paths.
+const mount = async (folder: string) => ((await ownConfig(folder)) === null ? undefined : '');
+const brain = await openFolderAsBrain(source, rootArg ?? (await mount(source)));
 // A folder named `wiki` is called by its parent, so two brains' `wiki` folders stay apart.
 const nameOf = (folder: string) =>
 	basename(folder) === 'wiki' ? basename(dirname(folder)) : basename(folder);
 const otherBrains = [];
 for (const folder of againstSources) {
-	otherBrains.push({ name: nameOf(folder), brain: await openFolderAsBrain(folder) });
+	otherBrains.push({
+		name: nameOf(folder),
+		brain: await openFolderAsBrain(folder, await mount(folder))
+	});
 }
 const against: Comparison | undefined = otherBrains.length
 	? {
