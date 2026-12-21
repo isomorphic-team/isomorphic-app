@@ -532,12 +532,15 @@ try {
 	};
 	const checked = await call('sync_records', probe);
 	check(
-		'check identities before extracting fields and omit handled keys',
+		'preflight distinguishes admitted keys without disclosing declined identifiers',
 		checked.sc.canReview === false &&
 			checked.text.includes('Preview only') &&
 			JSON.stringify(checked.sc.needed) === '["later","new"]' &&
 			!checked.text.includes('private') &&
-			!checked.text.includes('first') &&
+			checked.text.includes('first') &&
+			JSON.stringify(checked.sc.recorded) === '["first"]' &&
+			checked.sc.suppressedCount === 2 &&
+			!JSON.stringify(checked.sc).includes('private') &&
 			checked.text.includes('gist') &&
 			(await headSha()) === afterCapture,
 		checked.text
@@ -772,7 +775,9 @@ try {
 		});
 		check(
 			'replaying a mixed harvest needs no extraction',
-			JSON.stringify(again.sc.needed) === '[]',
+			JSON.stringify(again.sc.needed) === '[]' &&
+				again.text.includes('meeting:abc') &&
+				!again.text.includes('Pilot scoped'),
 			again.text
 		);
 		const copy = 'wiki/records/activity/2026-06.md';
@@ -787,6 +792,19 @@ try {
 			'a new identity conflict invalidates cached observations',
 			!stale.isError && !stale.sc.claimObservations,
 			JSON.stringify(stale.sc)
+		);
+		const ambiguous = await call('sync_records', {
+			table: starter.path,
+			source: 'harvest',
+			records: [],
+			check_keys: ['meeting:abc']
+		});
+		check(
+			'duplicate identities across months are neither new nor safe to update',
+			JSON.stringify(ambiguous.sc.conflicts) === '["meeting:abc"]' &&
+				JSON.stringify(ambiguous.sc.needed) === '[]' &&
+				ambiguous.text.includes('Duplicate'),
+			ambiguous.text
 		);
 		await humanDelete(copy, 'Remove conflict');
 		const today = todayIso();
@@ -958,7 +976,9 @@ try {
 		const skipped = await call('sync_records', scheduledCheck);
 		check(
 			'preflight avoids repeat extraction of queued keys',
-			JSON.stringify(skipped.sc.needed) === '["unseen"]',
+			JSON.stringify(skipped.sc.needed) === '["unseen"]' &&
+				JSON.stringify(skipped.sc.queued) === '["first","later"]' &&
+				skipped.text.includes('focus pending'),
 			skipped.text
 		);
 		const replay = await call('sync_records', {

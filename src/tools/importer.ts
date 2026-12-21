@@ -110,7 +110,7 @@ export function registerImportTools(
 					.max(100)
 					.optional()
 					.describe(
-						'Read-only harvest check. Pass table, source, records: [] and up to 100 stable keys. Extract fields on the client only for returned keys.'
+						'Read-only harvest check. Pass table, source, records: [] and up to 100 stable keys. Extract only needed keys. Recorded, queued and duplicate keys need no extraction. Suppressed keys are counted only.'
 					),
 				source_owned: z
 					.array(z.string())
