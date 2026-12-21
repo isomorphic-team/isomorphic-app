@@ -104,6 +104,16 @@ export function findingKey(kind: string, identity: string | string[]): string {
 	return `${kind}:${parts.join('|')}`;
 }
 
+/**
+ * About the whole brain, not a set of pages: a key naming every folder note would change,
+ * and lose its dismissal, whenever one is added.
+ */
+export const FOLDER_NOTE_CONVENTION_KEY = findingKey('folder-note-convention', 'brain');
+
+/** The key a decision is stored under now, for one that may name the folder notes instead. */
+const currentKey = (key: string): string =>
+	key.startsWith('folder-note-convention:') ? FOLDER_NOTE_CONVENTION_KEY : key;
+
 export const isDueKey = (key: string): boolean => key.startsWith('prediction-due:');
 
 /** Whether a finding key is a commitment: a check date has come, or a decision has none. */
@@ -166,7 +176,7 @@ export function parseReviewLedger(raw: string | null): ReviewLedger {
 		dismissed: dismissed
 			.filter((d): d is ReviewLedger['dismissed'][number] => !!d && typeof d.key === 'string')
 			.map((d) => ({
-				key: d.key,
+				key: currentKey(d.key),
 				why: String(d.why ?? ''),
 				at: String(d.at ?? ''),
 				...(d.key.startsWith('reconsider:') &&
@@ -191,11 +201,12 @@ export function serializeReviewLedger(ledger: ReviewLedger): string {
  */
 export function dismissFinding(
 	ledger: ReviewLedger,
-	key: string,
+	raisedKey: string,
 	why: string,
 	at: string,
 	judgment?: JudgmentContext
 ): ReviewLedger {
+	const key = currentKey(raisedKey);
 	if (ledger.dismissed.some((d) => d.key === key)) return ledger;
 	return {
 		...ledger,
@@ -205,7 +216,7 @@ export function dismissFinding(
 
 /** Forget a decision, so the finding is raised again if it still holds. */
 export function undismissFinding(ledger: ReviewLedger, key: string): ReviewLedger {
-	return { ...ledger, dismissed: ledger.dismissed.filter((d) => d.key !== key) };
+	return { ...ledger, dismissed: ledger.dismissed.filter((d) => d.key !== currentKey(key)) };
 }
 
 /**

@@ -100,7 +100,8 @@ are in the list, with keys.
 - **`src/lib/findings.ts`** owns the `Finding` type, keys, and the dismissal ledger at
   `.isomorphic/review.json` in the brain. **Keys are an interface:** derived from kind plus
   the paths involved, never from the headline, so rewording or retitling never resurrects a
-  dismissal. Import findings route to the importer's per-source ledger instead.
+  dismissal. A finding about the whole brain names no paths (`FOLDER_NOTE_CONVENTION_KEY`), so
+  adding a page does not either; `parseReviewLedger` reads older keys as the current one. Import findings route to the importer's per-source ledger instead.
 - **`src/lib/advisories.ts`** (pure) produces the structure findings: `folderNoteSuggestions`
   (a note-less folder holding an overview-shaped page; silent otherwise),
   `inlinedConceptSuggestions` (a folder note with 4+ prose sections that should be pages,
@@ -187,7 +188,7 @@ are in the list, with keys.
 - **`src/lib/consolidate.ts`** (pure, `pnpm test:consolidate`) detects where a brain's cheap
   surface disagrees with its content: islands, orphans, note-less and hollow folder notes,
   mixed conventions, folder-echo pages, near-duplicates (bigram Jaccard with each folder's
-  template removed, paired through an inverted index, skipped above `MAX_DUP_PAGES`, and the
+  template and generated view rows removed, paired through an inverted index, skipped above `MAX_DUP_PAGES`, and the
   report says so), and `same-identifier` (pages sharing a value in `identityFields`: `email`
   plus `"review": {"identityFields": [...]}`). Computed, never generated: deciding costs tokens
   in the caller's session. `pnpm consolidate:report <folder>` runs it offline.
