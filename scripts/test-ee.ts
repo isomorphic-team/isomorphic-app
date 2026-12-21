@@ -1510,6 +1510,36 @@ console.log('\nconsolidation: one brain against another (12)');
 			JSON.stringify([[otherPageId('brain-b', 'acme.md'), 'acme.md'].sort().join('|')]),
 		JSON.stringify(hubPairs)
 	);
+	// Two brains with much to say about a title, and one that states it once, differently.
+	const rate = page('rate.md', 'Day rate', 'The day rate is 1500.');
+	const contract = otherPage('legal', page('msa.md', 'Acme contract', 'The day rate is 1800.'));
+	const crowd = ['ops', 'sales'].flatMap((brain) =>
+		[1, 2, 3, 4].map((i) =>
+			otherPage(
+				brain,
+				page(`rate-${i}.md`, `Day rate history ${i}`, 'Day rate, day rate, day rate.')
+			)
+		)
+	);
+	const rateHits = (others: PageText[]) =>
+		planStep([rate, ...others], new Map(), null, 48, () => true, true)
+			.pairs.filter(({ pair }) => pair.includes(rate.path))
+			.map(({ pair }) => pair.find((id) => id !== rate.path)!);
+	const crowded = rateHits([contract, ...crowd]);
+	check(
+		'against several brains, every pair a check against one of them plans is planned',
+		rateHits([contract]).join() === contract.path && crowded.includes(contract.path),
+		JSON.stringify(crowded)
+	);
+	check(
+		'and each brain still gives a page at most its three best hits',
+		['ops', 'sales'].every(
+			(brain) =>
+				crowded.filter((id) => crowd.some((p) => p.path === id && p.other?.brainId === brain))
+					.length === 3
+		),
+		JSON.stringify(crowded)
+	);
 	check(
 		'inside a brain one shared word is still enough',
 		relatedPages(hub[0], [hub[1], { ...hub[2], path: 't.md' }]).includes('t.md')

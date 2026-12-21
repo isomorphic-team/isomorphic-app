@@ -58,7 +58,8 @@ Licensed under `ee/LICENSE`, not the AGPL. Placement rule and history:
   can open for `AGAINST_ALL` (`brainsToCompare`); `resolveComparison` turns what the caller
   passed into the brains to compare. Every brain's pages go in one list (`comparablePages`,
   `pageTexts`), another brain's as an `otherPage` carrying its brain and its path there, and `planStep` pairs a page of the first
-  brain only with pages of the others that hold every word of its title, and the reverse.
+  brain only with pages of the others that hold every word of its title, and the reverse. It
+  takes the three best in each brain, never across them all, so no brain hides another.
   Two other brains are never paired. A page is also paired with one it names by path or web
   address, whatever their titles, when both have a lifecycle field (`stage`, `state` or
   `status`, less the OKF page statuses) and share no value

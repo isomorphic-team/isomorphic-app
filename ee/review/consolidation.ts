@@ -9,9 +9,10 @@
 // (the auto tier is off).
 //
 // Stages per pair:
-//   1. Candidates: each page's RELATED_PER_PAGE best search hits on its title, plus the
-//      near-duplicate and same-identifier tensions. Between brains, also a page and one it
-//      links whose status fields differ (linked-status.ts).
+//   1. Candidates: each page's RELATED_PER_PAGE best search hits on its title, in each
+//      brain it is compared with, plus the near-duplicate and same-identifier tensions.
+//      Between brains, also a page and one it links whose status fields differ
+//      (linked-status.ts).
 //      A page marked `status: deprecated` is no candidate and has none.
 //   2. Pre-scan: a page with a high-severity detection never reaches the gateway.
 //   3. Screen, when the gateway has Jev: a pair Jev scores under JEV_GATE for contradiction
@@ -222,10 +223,19 @@ export function planStep(
 	// Lowered once: ranking lowercases every body it scores, and a step ranks many times.
 	const lowered = sorted.map((p) => ({ ...p, content: p.content.toLowerCase() }));
 	const byPath = new Map(lowered.map((p) => [p.path, p]));
-	const sides = acrossOnly
-		? { home: lowered.filter((p) => !p.other), away: lowered.filter((p) => p.other) }
-		: null;
-	const candidates = (page: PageText) => (!sides ? lowered : page.other ? sides.home : sides.away);
+	// The groups of pages a page takes its RELATED_PER_PAGE hits from, each on its own. Every
+	// other brain is a group: taken together, the brains that say most about a title would hide
+	// the one that disagrees, and the reply would count it as nothing left to check.
+	const byBrain = new Map<string | undefined, PageText[]>();
+	for (const p of acrossOnly ? lowered : []) {
+		const group = byBrain.get(p.other?.brainId);
+		if (group) group.push(p);
+		else byBrain.set(p.other?.brainId, [p]);
+	}
+	const home = byBrain.get(undefined) ?? [];
+	byBrain.delete(undefined);
+	const away = [...byBrain.values()];
+	const candidates = (page: PageText) => (!acrossOnly ? [lowered] : page.other ? [home] : away);
 	const related = new Map<string, Set<string>>();
 	const partnersOf = (path: string) => {
 		let set = related.get(path);
@@ -234,7 +244,9 @@ export function planStep(
 			set = new Set([
 				// Between brains the other brain is not about the same things, so one shared word
 				// pairs a long page with everything: the title's every word is required there.
-				...(page ? relatedPages(page, candidates(page), RELATED_PER_PAGE, acrossOnly) : []),
+				...(page
+					? candidates(page).flatMap((g) => relatedPages(page, g, RELATED_PER_PAGE, acrossOnly))
+					: []),
 				...(partners.get(path) ?? [])
 			]);
 			related.set(path, set);

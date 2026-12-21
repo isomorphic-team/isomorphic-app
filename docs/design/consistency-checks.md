@@ -344,10 +344,13 @@ Roadmap step 2 extends the `validate` / `resolve` pattern into one findings queu
   one, until a page or the check itself changes. `fresh` ignores the memory.
 - **Against every other brain.** `against: "all"` runs one pass between a brain and every
   other brain of its organization the caller can open (`brainsToCompare`, at most
-  `MAX_COMPARED_BRAINS`). A page of the first brain takes its three best hits across all the
-  others pooled, so its cost does not grow with the number of brains; a page of another
+  `MAX_COMPARED_BRAINS`). A page of the first brain takes its three best hits in each other
+  brain, so the pass covers every pair a pass against one of them would; a page of another
   brain takes its hits in the first brain only, and two other brains are never compared with
-  each other. Each finding names the brain its other page is in. A brain that cannot be
+  each other. Three hits across all the others together cost less and hid conflicts: the
+  brains that say most about a title took every place. On one organization's four brains
+  (2026-12-21) three per brain planned 241 pairs for the largest, against 221, and covered the
+  7 of 204 pairs with one other brain that were left out before. Each finding names the brain its other page is in. A brain that cannot be
   opened is left out and named in the reply. The pass keeps one cursor
   (`consolidation:all`), all brains together stay under `MAX_DUP_PAGES`, and every brain's
   pages are still loaded whole on each call. Each pass row and remembered pair names the
