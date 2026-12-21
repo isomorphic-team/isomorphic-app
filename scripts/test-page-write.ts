@@ -1107,18 +1107,13 @@ console.log('\nwrite_page: the deadline-phrase note');
 		})()
 	);
 	check(
-		'deadline: the note states the consequence and the remedy',
-		[
-			'will not appear in validate',
-			'its own page',
-			'Create it now',
-			'keep your own follow-up field'
-		].every((t) => note(['by Friday']).includes(t)),
+		'deadline: prefer updating an existing follow-up over duplicating it',
+		note(['by Friday']).includes('existing') && !note(['by Friday']).includes('Create it now'),
 		note(['by Friday'])
 	);
 	check(
-		'deadline: the note tells an agent that already made the page to ignore it',
-		note(['by Friday']).endsWith(' (If you already made it, ignore this.)')
+		'deadline: a tracked next action needs no second page',
+		note(['by Friday'], { ...MEETING, next_step_due: '2027-05-01' }) === ''
 	);
 	check(
 		'deadline and update notes do not carry the record offer',

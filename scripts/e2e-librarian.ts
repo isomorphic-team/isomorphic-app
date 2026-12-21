@@ -1109,9 +1109,7 @@ try {
 	r = await call('validate', {});
 	check(
 		'validate says nothing is due when nothing is',
-		r.text.includes(
-			'Nothing due or coming due. Tell the person that dates kept under other field names (not `check_at`, `due`, `stale_after`, or a key ending in `_due`, `-due`, `_due_date` or `-due-date`) are not read.'
-		),
+		r.text.includes('Nothing due or coming due.') && !r.text.includes('other field names'),
 		r.text
 	);
 	r = await call('write_page', {
@@ -1187,10 +1185,9 @@ try {
 		r.text
 	);
 	check(
-		'the due block header is the instruction, with what is not read',
-		r.text.includes(
-			'Due and coming due. Answer from these lines first, give the findings further down one line, and tell the person that dates kept under other field names (not `check_at`, `due`, `stale_after`, or a key ending in `_due`, `-due`, `_due_date` or `-due-date`) are not read. For each open one with no date, ask the person which: set a check date, record what was decided, or dismiss it.'
-		),
+		'the due block leads with dates without field-name boilerplate',
+		r.text.includes('Due and coming due.') && !r.text.includes('other field names'),
+
 		r.text
 	);
 	check(
@@ -1380,37 +1377,57 @@ try {
 	for (const path of crowd) await call('delete_page', { path });
 	await settledHead();
 
-	await call('write_page', {
-		path: 'wiki/deals/northwind.md',
+	const clientPath = 'wiki/deals/northwind.md';
+	const step = 'Call the buyer by Friday';
+	const written = await call('write_page', {
+		path: clientPath,
 		title: 'Northwind renewal',
 		type: 'Deal',
-		content: 'Renewal.',
-		fields: { next_step_due: inDays(-4) }
+		content: step,
+		fields: { next_step: step, next_step_due: inDays(-4) }
 	});
-	await settledHead();
-	r = await call('validate', {});
-	const otherAt = r.text.indexOf('Dates in other deadline-named fields');
 	check(
-		'validate lists a next-step date after the due block and before the findings',
-		otherAt > r.text.indexOf('Due and coming due') &&
-			otherAt > r.text.indexOf('Nothing due or coming due') &&
-			(!r.text.includes('need a decision') || otherAt < r.text.indexOf('need a decision')) &&
-			r.text.includes('wiki/deals/northwind.md): next_step_due ' + inDays(-4) + ' (4 days ago).') &&
-			r.text.includes('{key: YYYY-MM-DD}') &&
-			r.text.includes('read the page first') &&
-			r.text.includes('ask the person what comes next') &&
-			r.text.includes('{key: null}') &&
-			!r.text.includes('If the step moved'),
-		r.text
+		'inline deadline stays on the client without a parallel commitment',
+		!written.isError && !written.text.includes('reads like a commitment'),
+		written.text
 	);
+	await settledHead();
+	const followUp = () => call('validate', { focus: 'due' });
+	const scanDue = () => call('validate', { focus: 'inbox', kind: 'due' });
+	r = await call('validate', {});
+	const dueNow = await followUp();
+	const dueInbox = await scanDue();
+	const reviewDates = JSON.stringify((await call('view_review', {})).sc.open);
+	check(
+		'a client action and date appear once across all four Review reads',
+		[r.text, dueNow.text, dueInbox.text, reviewDates].every(
+			(text) => text.split(step).length === 2 && text.includes(inDays(-4))
+		) &&
+			!r.text.includes('deadline-named') &&
+			!r.text.includes('Nothing due or coming due'),
+		r.text.slice(0, 500) + dueInbox.text
+	);
+	await call('write_page', { path: clientPath, fields: { next_step_due: inDays(2) } });
+	await settledHead();
+	const rescheduled = await followUp();
+	check(
+		'moving a follow-up keeps its action and retires the old date',
+		rescheduled.text.includes(step) &&
+			rescheduled.text.includes(inDays(2)) &&
+			!(await scanDue()).text.includes(step),
+		rescheduled.text
+	);
+	await call('write_page', { path: clientPath, fields: { next_step_due: null } });
+	await settledHead();
+	check(
+		'clearing a completed follow-up needs no outcome or extra page',
+		!(await followUp()).text.includes(step)
+	);
+	await call('write_page', { path: clientPath, fields: { next_step_due: inDays(-4) } });
 	await call('write_page', { path: 'wiki/deals/northwind.md', fields: { stage: 'lost' } });
 	await settledHead();
 	r = await call('validate', {});
-	check(
-		'a closed stage removes it from the block',
-		!r.text.includes('wiki/deals/northwind.md): next_step_due'),
-		r.text
-	);
+	check('a closed stage removes it from the block', !r.text.includes(step), r.text);
 
 	// ══ feature offers: one line after the due area, dismissed through resolve ═══
 	// The earlier sections leave dated decisions behind; clear them so the brain is the
@@ -1423,7 +1440,7 @@ try {
 			title: `Offer decision ${i}`,
 			type: 'Decision',
 			content: `Decision ${i}.`,
-			fields: { next_step_due: inDays(90) }
+			fields: { owner: 'Pat' }
 		});
 	await settledHead();
 	const OFFER_KEY = '[feature-offer:commitments]';
@@ -1459,10 +1476,10 @@ try {
 	await settledHead();
 	r = await call('validate', {});
 	check(
-		'commitment findings suppress the offer and the due header says what a check date gets',
+		'commitment findings suppress the offer and keep the header short',
 		r.text.includes('[undated-commitment:wiki/offers/open.md]') &&
 			!r.text.includes('[feature-offer:') &&
-			r.text.includes('A check date puts a commitment in this list when it comes due.'),
+			!r.text.includes('A check date puts a commitment in this list when it comes due.'),
 		r.text
 	);
 	await call('delete_page', { path: 'wiki/offers/open.md' });

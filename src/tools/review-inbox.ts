@@ -3,6 +3,7 @@
 import { isCommitmentKey, isImportKey, type Finding } from '../lib/findings.ts';
 import type { OpenFindings } from '../lib/open-findings.ts';
 import { isPolicyKey } from '../lib/review-queue.ts';
+import { todayIso } from '../lib/wiki.ts';
 import { fail, ok } from './shared.ts';
 
 export const inboxKinds = [
@@ -17,7 +18,7 @@ export const inboxKinds = [
 type Kind = (typeof inboxKinds)[number];
 
 function kindOf(key: string): Kind {
-	if (isCommitmentKey(key)) return 'due';
+	if (key.startsWith('follow-up:') || isCommitmentKey(key)) return 'due';
 	if (isImportKey(key)) return 'import';
 	if (isPolicyKey(key)) return 'policy';
 	if (key.startsWith('conflict:')) return 'conflict';
@@ -57,6 +58,17 @@ export function reviewInbox(
 	// Keep decisions and policy ahead of cleanup in the conversational list.
 	const maintenance = (f: Finding) => Number(kindOf(f.key) === 'structure');
 	const unique = new Map([...open.due.commitments, ...open.findings.list].map((f) => [f.key, f]));
+	// The cursor for an inline date is navigation only. Do not hand it
+	// to the client as a finding key for resolve.
+	const today = todayIso();
+	const reminders = new Map<string, { sourcePath: string; field: string; date: string }>();
+	for (const row of open.otherDates) {
+		if (!('sourcePath' in row) || row.date > today) continue;
+		const { sourcePath, field, date } = row;
+		const key = 'follow-up:' + JSON.stringify([date, sourcePath, field]);
+		reminders.set(key, { sourcePath, field, date });
+		unique.set(key, { key, sourcePath, weight: 3, headline: row.headline });
+	}
 	const ranked = [...unique.values()].sort(
 		(a, b) =>
 			maintenance(a) - maintenance(b) ||
@@ -71,7 +83,8 @@ export function reviewInbox(
 	].filter((s): s is string => !!s);
 	if (finding) {
 		const item = ranked.find((f) => f.key === finding);
-		if (!item) return fail('This finding is no longer open or visible. Refresh the inbox.');
+		if (!item || reminders.has(finding))
+			return fail('This finding is no longer open or visible. Refresh the inbox.');
 		return ok([`[${item.key}] ${brain}`, item.headline, ...warnings].join('\n'), {
 			brain,
 			key: item.key,
@@ -91,9 +104,15 @@ export function reviewInbox(
 	const start = after ? matches.findIndex((f) => f.key === after) + 1 : 0;
 	if (after && !start)
 		return fail('This position is no longer in the inbox. Restart without after.');
-	const items = matches
-		.slice(start, start + limit)
-		.map((f) => ({ key: f.key, kind: kindOf(f.key), summary: summary(f) }));
+	const page = matches.slice(start, start + limit);
+	const items = page.map((f) => {
+		const reminder = reminders.get(f.key);
+		return {
+			kind: kindOf(f.key),
+			summary: reminder ? f.headline.replace(/^- /, '').replace(/\s+/g, ' ') : summary(f),
+			...(reminder ? { followUp: reminder } : { key: f.key })
+		};
+	});
 	const end = start + items.length;
 	const next =
 		end < matches.length
@@ -102,7 +121,7 @@ export function reviewInbox(
 					focus: 'inbox',
 					...(kind ? { kind } : {}),
 					limit,
-					after: items[items.length - 1].key
+					after: page[page.length - 1].key
 				}
 			: undefined;
 	const questions = open.questions?.total ?? 0;
@@ -112,12 +131,16 @@ export function reviewInbox(
 		args.broken && `${args.broken} broken links (full report)`
 	].filter(Boolean);
 	const lines = [
-		`${brain} · ${kind ?? 'Inbox'} · ${items.length ? start + 1 + '–' + end + ' of ' : ''}${matches.length} findings`,
+		`${brain} · ${kind ?? 'Inbox'} · ${items.length ? start + 1 + '–' + end + ' of ' : ''}${matches.length} items`,
 		!kind &&
 			Object.entries(counts)
 				.map(([k, n]) => n + ' ' + k)
 				.join(' · '),
-		...items.map((i) => `[${i.key}] ${kind ? '' : i.kind + ' · '}${i.summary}`),
+		...items.map((i) =>
+			'followUp' in i
+				? 'Follow-up · ' + i.summary
+				: `[${i.key}] ${kind ? '' : i.kind + ' · '}${i.summary}`
+		),
 		next && 'Next: ' + JSON.stringify(next),
 		!kind && !after && related.join(' · '),
 		...warnings

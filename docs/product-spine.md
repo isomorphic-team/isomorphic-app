@@ -229,7 +229,7 @@ Where the vision takes it:
   mirrored.
 
 For a quick scan, call `validate` with `{"focus":"inbox"}`. It returns eight
-individual findings at a time, with decisions ahead of maintenance. Use
+items at a time, with decisions ahead of maintenance. Use
 `{"focus":"inbox","kind":"conflict"}` to narrow the list. Follow the returned
 `Next` arguments to continue in the same brain. Expand a single item with
 `{"focus":"inbox","brain":"<handle>","finding":"<key>"}`. Read its sources before
@@ -331,9 +331,11 @@ Open seams:
   the active brain's past-due count (dismissals excluded, as in `validate`) and the first few
   pages, and is dropped when the index is not current or the lookup is late. Nothing reminds a
   person outside a session.
-- Dates under other deadline-named keys are listed in the same reply but are not expectations
-  and cannot be closed with an outcome, so the due area holds two kinds of date with two ways to
-  clear them.
+- Routine follow-ups stay on the page where the work happens. Pair an action such as
+  `next_step` with its date `next_step_due`. The inbox shows reached dates, and
+  `validate` with `focus: "due"` includes the next seven days. Confirm with the
+  person before moving or clearing a date. A separate Decision or Commitment is
+  useful when there is an expectation to test and an outcome to learn from.
 - Commitments spoken in meetings are not recorded unless a person asks, because nothing senses
   them.
 

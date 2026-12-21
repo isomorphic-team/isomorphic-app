@@ -10,7 +10,7 @@
 // changelog is a file in the brain's own repository that people read, so its
 // wording is a contract, and this is where it is kept.
 
-import { checkDateOf, COMMITMENT_TYPE_RE } from './advisories.ts';
+import { checkDateOf, COMMITMENT_TYPE_RE, inlineDates } from './advisories.ts';
 import type { BrainConfig } from './brain-policy.ts';
 import { logPathOf } from './brain-policy.ts';
 import type { CommitAuthor, CommitOrPROpts, FileWrite } from './brain-repo.ts';
@@ -113,6 +113,7 @@ export function expectationNote(input: ExpectationInput): string {
 	const compare = compareNote(input);
 	if (compare) return compare;
 	if (hasValue(fm, 'check_at') || checkDateOf((k) => listOf(fm[k]))) return '';
+	if (inlineDates(new Map(Object.entries(fm).map(([k, v]) => [k, listOf(v)]))).length) return '';
 	const commitmentPage = COMMITMENT_TYPE_RE.test(listOf(fm.type)[0] ?? '');
 	if (input.kind === 'create') {
 		if (commitmentPage) return hasValue(fm, 'outcome') ? '' : `${EXPECTATION_TEXT} ${RECORD_TEXT}`;
@@ -158,7 +159,7 @@ const EXPECTATION_TEXT =
 	'If the person gave a date, use it as check_at; otherwise ask. Tell the person the check date you set. One commitment per page: a second gets its own page. write_page fields {expected, check_at: YYYY-MM-DD}.';
 
 const DEADLINE_TEXT =
-	'This reads like a commitment. Left on this page it will not appear in validate or in a what-is-due answer. Create it now as its own page (write_page, type Commitment, fields {expected, check_at: YYYY-MM-DD}), linked from here, and keep your own follow-up field too. Tell the person the check date you set. (If you already made it, ignore this.)';
+	'This reads like a commitment. Use the existing follow-up field on this page if available. Only for a separate commitment, offer a linked page (write_page, type Commitment, fields {expected, check_at: YYYY-MM-DD}).';
 
 export const MAX_REFS_LISTED = 20;
 
