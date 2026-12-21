@@ -71,7 +71,7 @@ export function registerImportTools(
 		{
 			...toolAnnotations('Sync records from an external source', 'destructive'),
 			description:
-				'For dated occurrences, read the Record Table declaration and pass its path as table, a stable source id and up to ten records with key and fields. For unattended harvests use stage: true to hold drafts privately. Find them via validate focus pending. Preview first. Pass review: true for per-item confirmation in a supported MCP form. Never turn a skipped or declined item into a page. Omit source_owned. For page imports, non-destructively upsert a batch of keyed records from an external source (spreadsheet, CRM…) into the brain. Creates new pages, updates ONLY the declared source-owned frontmatter on existing pages (found by source_key, wherever they moved), and never touches human-written prose, human-added fields, or pages. Deletions are only ever PROPOSED (pass the full key manifest to detect them). Send large imports in batches; include `manifest` on the final call. Re-running with unchanged data is a no-op.',
+				'For dated occurrences, read the Record Table declaration and pass its path as table, a stable source id and up to ten records with key and fields. For unattended harvests use stage: true to hold drafts privately. Find them via validate focus pending. Preview first. Pass review: true for per-item confirmation in a supported MCP form. To correct admitted rows, reuse table, source and original keys with correct: true and changed fields only. Never turn a skipped or declined item into a page. Omit source_owned. For page imports, non-destructively upsert a batch of keyed records from an external source (spreadsheet, CRM…) into the brain. Creates new pages, updates ONLY the declared source-owned frontmatter on existing pages (found by source_key, wherever they moved), and never touches human-written prose, human-added fields, or pages. Deletions are only ever PROPOSED (pass the full key manifest to detect them). Send large imports in batches; include `manifest` on the final call. Re-running with unchanged data is a no-op.',
 			inputSchema: z.object({
 				brain: brainArg,
 				table: z
@@ -131,6 +131,12 @@ export function registerImportTools(
 					.describe(
 						'Bind records to EXISTING unclaimed pages at their paths (merge source-owned fields, add the key, keep the body) instead of erroring. For adopting a brain that predates import keys. Default false.'
 					),
+				correct: z
+					.boolean()
+					.optional()
+					.describe(
+						'Patch existing table rows only. Keep omitted fields. Clear an optional field with []. Preview before review: true. No staging or insertion.'
+					),
 				stage: z
 					.boolean()
 					.optional()
@@ -158,6 +164,7 @@ export function registerImportTools(
 				table,
 				source,
 				records,
+				correct,
 				stage,
 				pending_batch,
 				check_keys,
@@ -178,6 +185,10 @@ export function registerImportTools(
 					'This brain declares sourceOfTruth: "source", which is not supported yet — the importer only implements app-authored semantics (curation wins). Remove the declaration to import.'
 				);
 			}
+			if (correct && (!table || !records.length || stage || pending_batch || check_keys))
+				return fail(
+					'Correct existing table rows separately. Supply table, source and keyed field patches only.'
+				);
 			if ((stage !== undefined || pending_batch) && !table)
 				return fail('Drafts require a record table.');
 			if (stage && (pending_batch || review || check_keys || !records.length))
@@ -193,6 +204,7 @@ export function registerImportTools(
 				const caps = envelope?.['io.modelcontextprotocol/clientCapabilities'] as
 					{ elicitation?: { form?: unknown } } | undefined;
 				return captureRecords(ctx, table, source, records, {
+					correct: !!correct,
 					stage: !!stage && !dry_run,
 					batch: pending_batch,
 					checkKeys: check_keys,

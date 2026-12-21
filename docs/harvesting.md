@@ -93,6 +93,40 @@ rechecks the keys and schema. Save records the event, Skip leaves it eligible,
 and Not a record or Exclude remembers a fingerprint and decision. A key check
 never reserves a row. Preview text may remain in client history.
 
+## Correct an admitted observation
+
+If the person says “We discussed the pilot but never approved it,” find the
+original row with `search_pages` using `records`. Split a captured key such as
+`harvest:meeting:e1` at its first colon. Preview the correction with `sync_records`.
+
+```json
+{
+	"brain": "team",
+	"table": "wiki/records/activity.md",
+	"source": "harvest",
+	"correct": true,
+	"records": [
+		{
+			"key": "meeting:e1",
+			"fields": { "gist": "The team discussed a pilot. Approval remains open." }
+		}
+	]
+}
+```
+
+Send only changed fields. Omitted fields stay intact. Use `[]` to remove an
+optional field, including both `claim` and `stance` to withdraw an interpretation.
+Check the comparison, then repeat with `review: true` for a person to save or
+skip each change in an MCP form. A client without forms can preview only.
+Corrections cannot be staged or insert new rows. Ordinary replays leave
+admitted rows alone. If the brain changes during approval, preview again.
+
+A corrected date can move the row to another month on storage supporting atomic
+writes. Attached prose blocks a month move. Ambiguous identities and unsafe
+formatting require inspection. After saving, check the record and revisit any
+affected claim with `read_page` using `evidence: true`. A correction changes the
+observation and leaves the claim itself alone.
+
 ## Relate an observation to a claim
 
 When an event bears directly on an existing claim, search for and read that page
