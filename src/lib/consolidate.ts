@@ -11,9 +11,9 @@
 //
 // Everything below is computed, never generated. Deciding whether a tension is real,
 // and what the right shape is, costs model tokens in the caller's session.
-import { isFolderNoteName, FOLDER_NOTE_NAMES } from './view-directives.ts';
+import { isFolderNoteName, FOLDER_NOTE_NAMES, withoutGeneratedRows } from './view-directives.ts';
 import { parseFrontmatter } from './wiki.ts';
-import { findingKey, type Finding } from './findings.ts';
+import { findingKey, FOLDER_NOTE_CONVENTION_KEY, type Finding } from './findings.ts';
 
 export type TensionKind =
 	| 'island'
@@ -303,7 +303,6 @@ export function computeTensions(input: TensionInput): Tension[] {
 		if (isFolderNoteName(b)) noteNamesUsed.set(b, [...(noteNamesUsed.get(b) ?? []), p.path]);
 	}
 	if (noteNamesUsed.size > 1) {
-		const paths = [...noteNamesUsed.values()].flat();
 		const counts = [...noteNamesUsed.entries()]
 			.map(([name, ps]) => `${name} x${ps.length}`)
 			.join(', ');
@@ -314,7 +313,7 @@ export function computeTensions(input: TensionInput): Tension[] {
 			.filter(([name]) => name !== preferred)
 			.flatMap(([, ps]) => ps);
 		out.push({
-			key: tensionKey('folder-note-convention', paths),
+			key: FOLDER_NOTE_CONVENTION_KEY,
 			kind: 'folder-note-convention',
 			paths: minority,
 			headline: `This brain uses both folder-note names (${counts}).`,
@@ -394,7 +393,7 @@ export function computeTensions(input: TensionInput): Tension[] {
 		const all = new Map<string, Set<string>>();
 		for (const p of content) {
 			const c = input.contents.get(p.path);
-			if (c) all.set(p.path, shingles(c));
+			if (c) all.set(p.path, shingles(withoutGeneratedRows(c)));
 		}
 		const sets = withoutTemplates(all);
 		const titles = new Map(content.map((p) => [p.path, p.title]));

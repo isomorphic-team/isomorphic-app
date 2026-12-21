@@ -28,6 +28,7 @@ import {
 	orgPassTotals,
 	orgPassStart
 } from '../src/lib/org-pass.ts';
+import { SNAPSHOT_BEGIN, SNAPSHOT_END } from '../src/lib/view-directives.ts';
 import {
 	parseReviewLedger,
 	serializeReviewLedger,
@@ -245,6 +246,28 @@ const of = (ts: Tension[], kind: string) => ts.filter((t) => t.kind === kind);
 		JSON.stringify(conv[0]?.paths)
 	);
 
+	const grown = of(
+		computeTensions({
+			pages: [page('wiki/a/index.md'), page('wiki/b/README.md'), page('wiki/c/index.md')],
+			edges: []
+		}),
+		'folder-note-convention'
+	).map((t) => ({ key: t.key, weight: 1, headline: '' }));
+	check(
+		'folder-note-convention: adding a folder note keeps its dismissal',
+		filterDismissed(grown, dismissFinding(parseReviewLedger(null), conv[0].key, 'fine', 'd'))
+			.length === 0 && grown.length === 1
+	);
+	const listed = 'folder-note-convention:wiki/a/index.md|wiki/b/README.md';
+	const stored = parseReviewLedger(JSON.stringify({ dismissed: [{ key: listed, why: 'fine' }] }));
+	check(
+		'folder-note-convention: a dismissal stored under a list of notes still holds, and either key restores it',
+		filterDismissed(grown, stored).length === 0 &&
+			[listed, conv[0].key].every(
+				(k) => filterDismissed(grown, undismissFinding(stored, k)).length === 1
+			)
+	);
+
 	const consistent = computeTensions({
 		pages: [page('wiki/a/README.md'), page('wiki/b/README.md')],
 		edges: []
@@ -295,6 +318,30 @@ const of = (ts: Tension[], kind: string) => ts.filter((t) => t.kind === kind);
 		])
 	});
 	check('near-duplicate: the same story twice fires', of(dup, 'near-duplicate').length === 1);
+
+	// Two indexes of the same pages, each with its own words.
+	const listing = `\`\`\`okf-view\nkind: pages\n\`\`\`\n\n${SNAPSHOT_BEGIN}\n${shared}\n${SNAPSHOT_END}\n`;
+	const own = {
+		'wiki/a.md':
+			'# Suppliers\n\nWho we buy laptops, monitors and cabling from, with account numbers and renewal months for each contract.',
+		'wiki/b.md':
+			'# Venues\n\nRooms that seat forty people or more, what they charge on weekends, and whom to call about catering there.'
+	};
+	const indexes = (tail: string) =>
+		of(
+			computeTensions({
+				pages: [page('wiki/a.md'), page('wiki/b.md')],
+				edges: [],
+				contents: new Map(Object.entries(own).map(([p, text]) => [p, `${text}\n\n${tail}`]))
+			}),
+			'near-duplicate'
+		).length;
+	const long = [listing, listing.replace(shared, dupA), listing.replace(shared, dupB)].join('\n');
+	check(
+		'silent: pages whose views list the same rows are not duplicates',
+		indexes(long) === 0 && indexes(`${shared}\n${dupA}\n${dupB}`) === 1,
+		`${indexes(long)} ${indexes(`${shared}\n${dupA}\n${dupB}`)}`
+	);
 
 	const distinct = computeTensions({
 		pages: [page('wiki/a.md'), page('wiki/b.md')],
