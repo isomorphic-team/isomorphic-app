@@ -12,7 +12,7 @@
 
 import type { D1Database } from '@cloudflare/workers-types';
 import type { BrainIndex } from './brain-index.ts';
-import { readPass, type PassStatus } from './brain-pass.ts';
+import type { PassStatus } from './brain-pass.ts';
 import type { BrainConfig, PolicyMode } from './brain-policy.ts';
 import type { BrainLocator, BrainStore } from './brain-repo.ts';
 import { roleAtLeast, type Role } from './orgs.ts';
@@ -182,36 +182,71 @@ export interface ContradictionPass {
 	status: PassStatus;
 	finishedAt: number | null;
 	pairsChecked: number;
+	// Pairs the pass left alone because neither page changed since an earlier check.
+	pairsUnchanged?: number;
 	findings: number;
+	// For a pass against other brains: every other brain, or one named brain.
+	against?: 'all' | 'one';
 }
 
 // The pass kinds the consolidation pass saves under (ee/review/consolidation.ts): the
-// brain's own pages, and the brain against every other brain of its organization, which
-// is also the organization's checks.
+// brain's own pages, and the brain against other brains of its organization, under
+// `consolidation:all` or `consolidation:<other brain id>`.
 const CONTRADICTIONS_KIND = 'consolidation';
 const CONTRADICTIONS_ALL_KIND = `${CONTRADICTIONS_KIND}:${AGAINST_ALL}`;
 
-async function readContradictionKind(
-	db: D1Database,
-	brainId: string,
-	kind: string
-): Promise<ContradictionPass | null> {
-	const pass = await readPass(db, brainId, kind, { pairsChecked: 0, findings: 0 });
-	return (
-		pass && {
-			status: pass.status,
-			finishedAt: pass.finishedAt,
-			pairsChecked: pass.counters.pairsChecked,
-			findings: pass.counters.findings
-		}
-	);
+interface ContradictionRow {
+	kind: string;
+	status: PassStatus;
+	finished_at: number | null;
+	counters: string;
 }
 
-export const readContradictionPass = (db: D1Database, brainId: string) =>
-	readContradictionKind(db, brainId, CONTRADICTIONS_KIND);
+function contradictionPass(r: ContradictionRow | null): ContradictionPass | null {
+	if (!r) return null;
+	let counters: { pairsChecked?: number; pairsUnchanged?: number; findings?: number } = {};
+	try {
+		counters = JSON.parse(r.counters);
+	} catch {
+		// Unreadable counters read as zero.
+	}
+	return {
+		status: r.status,
+		finishedAt: r.finished_at,
+		pairsChecked: counters.pairsChecked ?? 0,
+		pairsUnchanged: counters.pairsUnchanged ?? 0,
+		findings: counters.findings ?? 0,
+		...(r.kind === CONTRADICTIONS_KIND
+			? {}
+			: { against: r.kind === CONTRADICTIONS_ALL_KIND ? 'all' : 'one' })
+	};
+}
 
-export const readContradictionPassAcross = (db: D1Database, brainId: string) =>
-	readContradictionKind(db, brainId, CONTRADICTIONS_ALL_KIND);
+const CONTRADICTION_COLUMNS = 'kind, status, finished_at, counters';
+
+export const readContradictionPass = async (db: D1Database, brainId: string) =>
+	contradictionPass(
+		await db
+			.prepare(
+				`SELECT ${CONTRADICTION_COLUMNS} FROM brain_passes WHERE brain_id = ?1 AND kind = ?2`
+			)
+			.bind(brainId, CONTRADICTIONS_KIND)
+			.first<ContradictionRow>()
+	);
+
+// The latest pass between this brain and others: its own against all or one brain, or
+// another brain's pass against this one, whose pairs and findings it shares.
+export const readContradictionPassAcross = async (db: D1Database, brainId: string) =>
+	contradictionPass(
+		await db
+			.prepare(
+				`SELECT ${CONTRADICTION_COLUMNS} FROM brain_passes
+				 WHERE kind LIKE ?2 AND (brain_id = ?1 OR other_brain_id = ?1)
+				 ORDER BY updated_at DESC LIMIT 1`
+			)
+			.bind(brainId, `${CONTRADICTIONS_KIND}:%`)
+			.first<ContradictionRow>()
+	);
 
 // The line `validate` adds about the contradictions pass: only for brain admins, and only
 // where the check can run, since anyone else could not act on it.
@@ -227,11 +262,21 @@ export function contradictionCoverage(
 	const run = 'review_brain with check "contradictions"';
 	const day = (p: ContradictionPass) =>
 		p.finishedAt ? new Date(p.finishedAt).toISOString().slice(0, 10) : 'earlier';
+	// What a finished pass covered: the pairs it checked and those it left unchanged.
+	const over = (p: ContradictionPass) => {
+		const unchanged = p.pairsUnchanged ?? 0;
+		const left = unchanged ? `, ${unchanged} unchanged since an earlier check` : '';
+		return `over ${p.pairsChecked + unchanged} page pair(s)${left}, ${p.findings} finding(s) raised`;
+	};
+	const scope =
+		across?.against === 'one'
+			? 'Against another brain of the organization'
+			: "Against the organization's other brains";
 	const other = !across
 		? ''
 		: across.status !== 'done'
-			? ` Against the organization's other brains: in progress, ${across.pairsChecked} page pair(s) checked so far.`
-			: ` Against the organization's other brains: last finished ${day(across)} over ${across.pairsChecked} page pair(s), ${across.findings} finding(s) raised.`;
+			? ` ${scope}: in progress, ${across.pairsChecked} page pair(s) checked so far.`
+			: ` ${scope}: last finished ${day(across)} ${over(across)}.`;
 	if (!pass) {
 		const own = across ? "not run on this brain's own pages yet" : 'not run on this brain yet';
 		return `\n\nContradiction check: ${own}. ${run} has a model compare related pages (an enterprise feature that spends model credits).${other}`;
@@ -239,5 +284,5 @@ export function contradictionCoverage(
 	if (pass.status !== 'done') {
 		return `\n\nContradiction check: in progress, ${pass.pairsChecked} page pair(s) checked so far. ${run} continues it.${other}`;
 	}
-	return `\n\nContradiction check: last finished ${day(pass)} over ${pass.pairsChecked} page pair(s), ${pass.findings} finding(s) raised. ${run} checks pages edited since, and only those.${other}`;
+	return `\n\nContradiction check: last finished ${day(pass)} ${over(pass)}. ${run} checks pages edited since, and only those.${other}`;
 }

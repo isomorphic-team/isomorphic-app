@@ -71,10 +71,12 @@ import {
 	unopenedNote,
 	type ComparedBrain,
 	contradictionCoverage,
+	readContradictionPassAcross,
 	reviewCheckRefusal,
 	orgChecksRefusal,
 	againstIs
 } from '../src/lib/review-checks.ts';
+import { savePass } from '../src/lib/brain-pass.ts';
 import { checker } from './check.ts';
 
 const { check, done } = checker('consolidate checks');
@@ -1476,6 +1478,64 @@ console.log('\nreview_brain: what may run, and what validate says about the cont
 					contradictionCoverage('admin', true, done, { ...across, status: 'running' })
 				) &&
 				contradictionCoverage('editor', true, null, across) === ''
+		);
+	}
+	// Issue #312: a pass that found every pair unchanged covered them all, not none.
+	check(
+		'pairs left unchecked because nothing changed count toward what a pass covered',
+		contradictionCoverage('admin', true, null, {
+			...done,
+			pairsChecked: 0,
+			pairsUnchanged: 234,
+			findings: 0
+		}).endsWith(
+			" Against the organization's other brains: last finished 2026-11-02 over 234 page pair(s), 234 unchanged since an earlier check, 0 finding(s) raised."
+		)
+	);
+	check(
+		'a pass against one other brain is named as such',
+		contradictionCoverage('admin', true, null, { ...done, against: 'one' }).includes(
+			' Against another brain of the organization: last finished 2026-11-02 over 157 page pair(s)'
+		)
+	);
+	{
+		const pdb = localD1(':memory:').db as unknown as D1Database;
+		const run = (pairsChecked: number, finishedAt: number) => ({
+			runId: `r${finishedAt}`,
+			status: 'done' as const,
+			cursor: null,
+			counters: { pairsChecked, pairsUnchanged: 0, findings: 1 },
+			stoppedReason: null,
+			startedAt: finishedAt,
+			finishedAt
+		});
+		await savePass(pdb, { brainId: 'a', kind: 'consolidation:all', orgId: 'o' }, run(0, 1000), 1000);
+		await savePass(
+			pdb,
+			{ brainId: 'a', kind: 'consolidation:b', orgId: 'o', otherBrainId: 'b' },
+			run(220, 2000),
+			2000
+		);
+		const latest = await readContradictionPassAcross(pdb, 'a');
+		check(
+			'validate reads the latest pass against other brains, a targeted one included',
+			latest?.pairsChecked === 220 && latest.against === 'one',
+			JSON.stringify(latest)
+		);
+		const fromOther = await readContradictionPassAcross(pdb, 'b');
+		check(
+			'and the brain it was run against reads it too',
+			fromOther?.pairsChecked === 220 && fromOther.against === 'one',
+			JSON.stringify(fromOther)
+		);
+		await savePass(pdb, { brainId: 'a', kind: 'consolidation:all', orgId: 'o' }, run(5, 3000), 3000);
+		check(
+			'a later pass against all brains replaces it',
+			(await readContradictionPassAcross(pdb, 'a'))?.against === 'all'
+		);
+		check(
+			"the brain's own pass is not read as one against others",
+			(await readContradictionPassAcross(pdb, 'c')) === null
 		);
 	}
 	check(
