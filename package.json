@@ -114,36 +114,36 @@
 		"zod": "^4.6.7"
 	},
 	"devDependencies": {
-		"@cloudflare/workers-types": "^5.20261209.1",
-		"@playwright/test": "^1.66.0",
+		"@cloudflare/workers-types": "^5.20261217.1",
+		"@playwright/test": "^1.66.1",
 		"@tailwindcss/cli": "^4.3.5",
 		"@types/node": "^26.6.12",
 		"class-variance-authority": "^0.7.1",
 		"clsx": "^2.1.1",
 		"esbuild": "^0.28.2",
-		"lucide-preact": "^1.90.0",
-		"markdown-it": "^15.0.3",
+		"lucide-preact": "^1.94.0",
+		"markdown-it": "^15.1.0",
 		"preact": "^11.3.0",
-		"prettier": "^3.10.2",
+		"prettier": "^3.10.3",
 		"prosemirror-commands": "^1.7.2",
 		"prosemirror-history": "^1.5.3",
 		"prosemirror-inputrules": "^1.7.0",
 		"prosemirror-keymap": "^1.2.3",
-		"prosemirror-markdown": "^1.14.1",
+		"prosemirror-markdown": "^1.14.3",
 		"prosemirror-model": "^1.25.13",
 		"prosemirror-schema-list": "^1.6.1",
 		"prosemirror-state": "^1.4.4",
 		"prosemirror-tables": "^1.8.5",
-		"prosemirror-view": "^1.44.3",
+		"prosemirror-view": "^1.44.4",
 		"tailwind-merge": "^3.7.3",
 		"tailwindcss": "^4.3.5",
-		"tsx": "^4.23.15",
-		"typescript": "^7.0.2",
-		"wrangler": "^4.173.1"
+		"tsx": "^4.23.16",
+		"typescript": "^7.1.2",
+		"wrangler": "^4.176.0"
 	},
 	"pnpm": {
 		"overrides": {
-			"markdown-it": "^15.0.3"
+			"markdown-it": "^15.1.0"
 		},
 		"onlyBuiltDependencies": [
 			"esbuild",
