@@ -403,6 +403,55 @@ console.log('\nLink resolution — how a [[wikilink]] finds its page\n');
 	// A hidden file is not content anyone links to on purpose, and treating
 	// `.gitkeep` as a reference would make every scaffolded folder look load-bearing.
 	check('a dotfile is not a file reference', kindOf('./.gitkeep') === 'ignore');
+
+	// Issue #316: a link that climbs above the brain root reaches nothing in any viewer,
+	// so it is broken, wherever it would land if the climb were clamped at the root.
+	const outside = classifyMdLink(src, '../../../other-brain/decisions/x.md', cfg, known);
+	check(
+		'a link that leaves the brain is broken',
+		outside.kind === 'broken',
+		JSON.stringify(outside)
+	);
+	check('and says it leaves the brain', outside.outside === true, JSON.stringify(outside));
+	check(
+		'climbing above the root from a top-level page is broken too',
+		classifyMdLink('index.md', '../wiki/index.md', cfg, known).kind === 'broken'
+	);
+	check('a rooted link that climbs out is broken', kindOf('/../wiki/index.md') === 'broken');
+	check(
+		'a link that climbs to the root and back down still resolves',
+		kindOf('../../wiki/index.md') === 'page'
+	);
+	check(
+		'a non-page file outside the brain is broken as well',
+		kindOf('../../../other-brain/logo.png') === 'broken'
+	);
+}
+
+// ---- links that leave the brain, through the index and validate (#316) ----
+{
+	console.log('\nlinks that leave the brain');
+	const g = await indexAndResolve([
+		page(
+			'wiki/decisions/terms.md',
+			'# Terms\n\nSee the [ownership structure](../../../brain-b/decisions/ownership.md).'
+		),
+		page('wiki/index.md', '# Index')
+	]);
+	const escaped = g.broken.filter((b) => b.outside);
+	check(
+		'validate counts a link out of the brain as broken',
+		escaped.length === 1 && escaped[0].source === 'wiki/decisions/terms.md',
+		JSON.stringify(g.broken)
+	);
+	const report = brokenLinkReport(g.broken, g.pages).join('\n');
+	check(
+		'the report says the link leaves the brain, not which page is missing',
+		report.includes('../../../brain-b/decisions/ownership.md') &&
+			report.includes('outside this brain') &&
+			!report.includes('no page at'),
+		report
+	);
 }
 
 // ---- attachments in the link graph ----

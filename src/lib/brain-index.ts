@@ -732,6 +732,7 @@ export interface BrokenLink {
 	rawTarget: string;
 	kind: 'md' | 'wiki';
 	target?: string; // md only: where the (missing) link resolved to
+	outside?: true; // md only: the link climbs above the brain root
 }
 export interface ResolvedGraph {
 	pages: { path: string; title: string }[];
@@ -782,6 +783,10 @@ export async function loadResolvedGraph(
 			// The rule itself lives in links.ts, pure, so the dev harness resolves links
 			// exactly the way this does.
 			const c = classifyMdLink(l.source, l.raw_target, config, (p) => pathSet.has(p));
+			if (c.outside) {
+				broken.push({ source: l.source, rawTarget: l.raw_target, kind, outside: true });
+				continue;
+			}
 			const target = c.target!;
 			if (c.kind === 'page') edges.push({ source: l.source, target, kind, cnt: l.cnt });
 			// Non-page files are kept out of `edges` (see ResolvedGraph). move_page

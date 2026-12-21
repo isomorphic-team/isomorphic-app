@@ -554,6 +554,22 @@ export function resolveRelative(fromPath: string, href: string): string {
 	return out.join('/');
 }
 
+// Whether a link climbs above the brain root on its way to its target.
+// `resolveRelative` clamps such a climb at the root, so its result alone cannot tell.
+export function climbsAboveRoot(fromPath: string, href: string): boolean {
+	const clean = decodePath(href.split('#')[0].split('?')[0]);
+	const parts = clean.startsWith('/')
+		? clean.slice(1).split('/')
+		: [...fromPath.split('/').slice(0, -1), ...clean.split('/')];
+	let depth = 0;
+	for (const part of parts) {
+		if (part === '' || part === '.') continue;
+		if (part !== '..') depth++;
+		else if (--depth < 0) return true;
+	}
+	return false;
+}
+
 // The relative path from one repo path to another, as plain text.
 export function relativePath(fromPath: string, toPath: string): string {
 	const from = fromPath.split('/').slice(0, -1);

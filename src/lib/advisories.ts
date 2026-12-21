@@ -326,7 +326,11 @@ export function brokenLinkReport(
 	if (md.length) {
 		const lines = md
 			.slice(0, MAX_REPORT_LINES)
-			.map((b) => `- ${b.source}: "${b.rawTarget}" — no page at ${b.target}.`);
+			.map((b) =>
+				b.outside
+					? `- ${b.source}: "${b.rawTarget}" — climbs outside this brain, where no link can reach.`
+					: `- ${b.source}: "${b.rawTarget}" — no page at ${b.target}.`
+			);
 		const more = md.length > MAX_REPORT_LINES ? `\n…and ${md.length - MAX_REPORT_LINES} more.` : '';
 		sections.push(
 			`${md.length} markdown link(s) point at a file that isn't there:\n${lines.join('\n')}${more}`
