@@ -24,6 +24,8 @@ export interface Finding {
 	summary?: string;
 	/** Page to open in this brain when the item has a single source. */
 	sourcePath?: string;
+	/** The `owner` values of the source page, on a commitment. */
+	owners?: string[];
 	/** Present only on a commitment whose check date has arrived. */
 	check?: { label: string; date: string; expected?: string };
 	/** Namespaced and stable: `<kind>:<identity>`. Never derived from the headline. */
@@ -246,7 +248,7 @@ export function renderFindings(
 	const lines = shown.map((f) => `${f.headline}\n  [${f.key}]`);
 	const more =
 		hidden > 0
-			? `\n\n…and ${hidden} more, lower priority. Use validate with focus "inbox" to page through all findings.`
+			? `\n\n…and ${hidden} more, lower priority. Use validate with focus "inbox" to page through them, adding kind "structure" for tidying.`
 			: '';
 	return { text: `${lines.join('\n')}${more}`, shown: shown.length, hidden };
 }

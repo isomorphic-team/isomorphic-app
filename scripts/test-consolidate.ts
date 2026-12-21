@@ -80,7 +80,14 @@ import {
 	againstIs
 } from '../src/lib/review-checks.ts';
 import { savePass } from '../src/lib/brain-pass.ts';
-import { organizationInbox, readInboxes, type BrainInbox } from '../src/tools/review-inbox.ts';
+import { datedItems, ownerMatches } from '../src/lib/dated-items.ts';
+import { todayIso } from '../src/lib/wiki.ts';
+import {
+	organizationInbox,
+	readInboxes,
+	reviewInbox,
+	type BrainInbox
+} from '../src/tools/review-inbox.ts';
 import type { Finding } from '../src/lib/findings.ts';
 import { checker } from './check.ts';
 
@@ -1777,7 +1784,13 @@ console.log('\nreview_brain: what may run, and what validate says about the cont
 		...(across ? { across } : {})
 	});
 	const listed = (inboxes: BrainInbox[], args = {}) => {
-		const r = organizationInbox(inboxes, { brain: 'h-a', unread: [], limit: 20, ...args });
+		const r = organizationInbox(inboxes, {
+			brain: 'h-a',
+			unread: [],
+			limit: 20,
+			days: 30,
+			...args
+		});
 		const sc = 'structuredContent' in r ? r.structuredContent : undefined;
 		return ((sc as { items?: { brain: string; key: string }[] })?.items ?? []).map(
 			(i) => `${i.brain} ${i.key}`
@@ -1820,6 +1833,157 @@ console.log('\nreview_brain: what may run, and what validate says about the cont
 		listed([inbox('a', [finding('import:s:1'), finding('island:y')])], {
 			kind: 'structure'
 		}).join() === 'h-a island:y'
+	);
+
+	// The dates of a brain as data, then the list built from them.
+	const today = todayIso();
+	const day = (n: number) =>
+		new Date(Date.parse(today + 'T00:00:00Z') + n * 86_400_000).toISOString().slice(0, 10);
+	const dated = (
+		pages: Record<string, Record<string, string>>,
+		links: string[][] = [],
+		ahead = 30
+	) =>
+		datedItems(
+			Object.keys(pages).map((path) => ({ path, title: path.slice(0, -3) })),
+			new Map(
+				Object.entries(pages).map(([p, f]) => [
+					p,
+					new Map(Object.entries(f).map(([k, v]) => [k, [v]]))
+				])
+			),
+			links.map(([source, target]) => ({ source, target })),
+			today,
+			ahead
+		);
+	const fieldsOf = (f: Record<string, string>, ahead?: number) =>
+		dated({ 'p.md': f }, [], ahead)
+			.map((i) => i.field)
+			.sort()
+			.join();
+	check(
+		'dates: any field still ahead is listed, and a passed one only when it is a deadline',
+		fieldsOf({ renewal: day(10), signed: day(-10), next_step_due: day(-3), check_at: day(4) }) ===
+			'check_at,next_step_due,renewal'
+	);
+	check(
+		'dates: the window is the caller’s, and dates about the page are left out',
+		fieldsOf({ option_ends: day(40) }) === '' &&
+			fieldsOf({ option_ends: day(40) }, 40) === 'option_ends' &&
+			fieldsOf({ stale_after: day(5), updated: day(1), created: day(1) }) === ''
+	);
+	check(
+		'dates: a won customer still renews, a lost one does not, and an import is not asked about',
+		fieldsOf({ stage: 'Won', renewal: day(5), next_step_due: day(2) }) === 'renewal' &&
+			fieldsOf({ stage: 'lost', renewal: day(5) }) === '' &&
+			fieldsOf({ source_key: 'x:1', starts: day(5) }) === ''
+	);
+	const about = (links: string[][]) =>
+		dated(
+			{
+				'northwind.md': { type: 'Customer', renewal: day(9) },
+				'acme.md': { type: 'Customer', renewal: day(20) },
+				'terms.md': { type: 'Decision', check_at: day(-2) }
+			},
+			links
+		).find((i) => i.path === 'terms.md')?.under;
+	check(
+		'dates: a decision goes under the one dated page it is linked with, either way round',
+		about([['terms.md', 'northwind.md']]) === 'northwind.md' &&
+			about([['northwind.md', 'terms.md']]) === 'northwind.md' &&
+			about([
+				['terms.md', 'northwind.md'],
+				['terms.md', 'acme.md']
+			]) === undefined
+	);
+	check(
+		'owner: a first name and a full name match, two different people do not',
+		ownerMatches('Dana Reyes', ['dana']) &&
+			ownerMatches('dana', ['Dana Reyes']) &&
+			ownerMatches('[[people/dana-reyes|Dana Reyes]]', ['Dana Reyes']) &&
+			ownerMatches('[[people/dana-reyes]]', ['Dana']) &&
+			ownerMatches('Sam Lee, Dana Reyes', ['Dana Reyes']) &&
+			!ownerMatches('Dana Smith', ['Dana Reyes']) &&
+			!ownerMatches('Danae', ['Dana']) &&
+			!ownerMatches('', ['Dana'])
+	);
+	const working = (brainId: string, pages: Parameters<typeof dated>[0], links?: string[][]) => {
+		const box = inbox(brainId, [finding('conflict:z', 9), finding('island:y', 9)]);
+		const items = dated(pages, links);
+		return {
+			...box,
+			open: {
+				...box.open,
+				dated: items,
+				due: {
+					commitments: items.flatMap((i) => (i.key ? [{ ...finding(i.key, 3) }] : [])),
+					coming: []
+				}
+			}
+		};
+	};
+	const one = working(
+		'a',
+		{
+			'northwind.md': { type: 'Customer', renewal: day(9), owner: 'Dana' },
+			'terms.md': { type: 'Decision', check_at: day(-2), owner: 'Dana Reyes' },
+			'old.md': { next_step_due: day(-80) }
+		},
+		[['terms.md', 'northwind.md']]
+	);
+	const two = working('b', {
+		'soon.md': { due: day(1), owner: 'Sam' },
+		'today.md': { due: day(0), owner: 'Sam' }
+	});
+	type Row = { key?: string; followUp?: { sourcePath: string }; when?: string; with?: Row[] };
+	const rowsOf = (r: unknown) =>
+		(r as { structuredContent: { items: Row[] } }).structuredContent.items;
+	const name = (r: Row): string => r.followUp?.sourcePath ?? r.key ?? '';
+	const names = (rows: Row[]) =>
+		rows.map((r) => [name(r), ...(r.with ?? []).map(name)].join('+')).join(' ');
+	const org = organizationInbox([one, two], { brain: 'h-a', unread: [], days: 30 });
+	check(
+		'org list: overdue first, newest first, then by date across brains, then decisions; no tidying',
+		names(rowsOf(org)) ===
+			`prediction-due:terms.md@${day(-2)}+northwind.md old.md prediction-due:today.md@${day(0)} soon.md conflict:z conflict:z`,
+		names(rowsOf(org))
+	);
+	const text = (r: unknown) => (r as { content: { text: string }[] }).content[0].text;
+	check(
+		'org list: it counts each stretch of time and heads each section',
+		text(org).includes('2 overdue · 2 in the next 7 days · 1 later, within 30 days') &&
+			['Overdue:', 'Next 7 days:', 'To decide:'].every((h) => text(org).includes(`\n${h}\n`)),
+		text(org)
+	);
+	const filter = { owner: 'me', ownerNames: ['Dana Reyes', 'dana'], days: 30 };
+	const hers = organizationInbox([one, two], { brain: 'h-a', unread: [], limit: 1, ...filter });
+	check(
+		'org list: an owner sees only their own items, and is told what names nobody',
+		names(rowsOf(hers)) === `prediction-due:terms.md@${day(-2)}+northwind.md` &&
+			text(hers).includes('1 dated item(s) name no owner'),
+		text(hers)
+	);
+	const single = reviewInbox(one, { brain: 'h-a', limit: 1, days: 45 });
+	check(
+		'one brain: the same order, and Next repeats the window',
+		names(rowsOf(single)).startsWith('prediction-due:terms.md') &&
+			text(single).includes('"days":45') &&
+			text(single).includes('kind structure'),
+		text(single)
+	);
+	const sams = organizationInbox([one, two], {
+		brain: 'h-a',
+		unread: [],
+		limit: 1,
+		days: 30,
+		owner: 'Sam',
+		ownerNames: ['Sam']
+	});
+	check('org list: Next repeats the owner', text(sams).includes('"owner":"Sam"'), text(sams));
+	const settled = { ...one, open: { ...one.open, due: { commitments: [], coming: [] } } };
+	check(
+		'one brain: a dismissed check does not come back through the dates',
+		!text(reviewInbox(settled, { brain: 'h-a', days: 30 })).includes('terms.md')
 	);
 
 	let running = 0;

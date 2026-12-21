@@ -70,6 +70,7 @@ import {
 import { isMediaPath, mediaTypeOf } from '../lib/media.ts';
 import { draftCount, draftSummary } from '../lib/pending-records.ts';
 import { recordSearch, searchRecords } from './record-search.ts';
+import { INBOX_DAYS_AHEAD } from '../lib/dated-items.ts';
 import { reconsiderations, reconsiderReport } from '../lib/reconsider.ts';
 import { ownershipReport } from './ownership-report.ts';
 import {
@@ -1112,8 +1113,15 @@ async function linksBetweenBrains(
 	}
 }
 
+const NO_CALLER =
+	'This connection does not say who is asking. Pass owner with the name the pages use.';
+
 // Everything a brain's inbox lists, read from its live revision with this caller's role on it.
-async function loadInbox(ctx: BrainContext, deps: LibrarianDeps | undefined): Promise<BrainInbox> {
+async function loadInbox(
+	ctx: BrainContext,
+	deps: LibrarianDeps | undefined,
+	days: number
+): Promise<BrainInbox> {
 	const { store, locator, config, db, brainId, index, role, actorUserId, openIndex } = ctx;
 	// A temporary queue failure must not block an unrelated validation.
 	const pending =
@@ -1122,7 +1130,7 @@ async function loadInbox(ctx: BrainContext, deps: LibrarianDeps | undefined): Pr
 	const graph = await index.graph(config);
 	const across = await linksBetweenBrains(ctx, graph.pages, deps);
 	const open = await openFindings({
-		individualFindings: true,
+		inboxDays: days,
 		recordsPending,
 		store,
 		locator,
@@ -1572,7 +1580,7 @@ export function registerLibrarianTools(
 		{
 			...toolAnnotations('Check the brain for problems', 'read'),
 			description:
-				'`validate` checks a brain. For “what needs attention?” start with focus "inbox". Scan one line per finding, use the returned Next arguments to continue, or pass finding with a single key to see evidence before acting. For what is open or on someone\'s plate across their whole organization pass scope "org": one list over every brain they can open, each item naming its brain. Use resolve for a deliberate decision on a keyed finding. For an inline follow-up, confirm and update or clear its date on the existing page. Refresh after changes. Omit focus for a full audit including broken links, custom tools and check coverage. Broken links must be fixed and cannot be dismissed. For follow-ups and commitments use focus "due". To recognize custom date fields, admins can use configure_brain follow_ups. Ask before moving dates or recording outcomes. Questions live on wiki/open-questions.md. Answer there by checking the box or striking through and linking the answer. To verify who owns a subject use focus "ownership" across accessible brains in the selected organization.',
+				'`validate` checks a brain. For “what needs attention?” start with focus "inbox". It lists dated work first (overdue, the next 7 days, then later), then what needs a decision, and counts tidying (kind "structure" lists it). Scan one line per item, use the returned Next arguments to continue, or pass finding with a single key to see evidence before acting. For “what do I owe?” or “get me ready for the week” pass scope "org": one list over every brain they can open, each item naming its brain. Add owner "me" for only their own items. Use resolve for a deliberate decision on a keyed finding. For an inline follow-up, confirm and update or clear its date on the existing page. Refresh after changes. Omit focus for a full audit including broken links, custom tools and check coverage. Broken links must be fixed and cannot be dismissed. For follow-ups and commitments use focus "due". To recognize custom date fields, admins can use configure_brain follow_ups. Ask before moving dates or recording outcomes. Questions live on wiki/open-questions.md. Answer there by checking the box or striking through and linking the answer. To verify who owns a subject use focus "ownership" across accessible brains in the selected organization.',
 			inputSchema: z.object({
 				brain: brainArg,
 				scope: z
@@ -1606,6 +1614,24 @@ export function registerLibrarianTools(
 					.min(1)
 					.optional()
 					.describe('With inbox, expand one current key without brackets. Omit paging and kind.'),
+				owner: z
+					.string()
+					.trim()
+					.min(1)
+					.max(100)
+					.optional()
+					.describe(
+						'With inbox, also with scope "org": only items whose page names this owner. Pass "me" for the person you are working with, or a name as the pages write it.'
+					),
+				days: z
+					.number()
+					.int()
+					.min(1)
+					.max(366)
+					.optional()
+					.describe(
+						`With inbox, how many days ahead to list dates. Default ${INBOX_DAYS_AHEAD}. Includes any date field still ahead, such as a renewal or a meeting.`
+					),
 				subject: ownershipSubject
 					.optional()
 					.describe(
@@ -1633,7 +1659,9 @@ export function registerLibrarianTools(
 			kind,
 			limit,
 			after,
-			finding
+			finding,
+			owner,
+			days: asked_days
 		}) => {
 			// Only the inbox reads across brains, so asking for the organization means it.
 			const focus = asked ?? (scope === 'org' ? 'inbox' : undefined);
@@ -1641,11 +1669,23 @@ export function registerLibrarianTools(
 				return fail('Use scope "org" with focus inbox, or name one brain for this focus.');
 			if (scope === 'org' && finding)
 				return fail('Expand a finding with its own brain, without scope.');
-			if (focus !== 'inbox' && (kind || limit || after || finding))
-				return fail('Use kind, limit, after and finding only with focus inbox.');
+			if (focus !== 'inbox' && (kind || limit || after || finding || owner || asked_days))
+				return fail('Use kind, limit, after, finding, owner and days only with focus inbox.');
 			if (focus === 'inbox' && weekEnding) return fail('Use weekEnding only with focus week.');
-			if (finding && (kind || limit || after))
-				return fail('Expand one finding without kind, limit or after.');
+			if (finding && (kind || limit || after || owner || asked_days))
+				return fail('Expand one finding without kind, limit, after, owner or days.');
+			const days = asked_days ?? INBOX_DAYS_AHEAD;
+			const mine = owner?.toLowerCase() === 'me';
+			// "me" is the signed-in person's name, or the part of their address that names them.
+			const ownerNames = ({ author }: BrainContext) =>
+				!owner
+					? {}
+					: {
+							owner,
+							ownerNames: mine
+								? [author?.name, author?.email?.split('@')[0]].filter((n): n is string => !!n)
+								: [owner]
+						};
 			if (after && !brain) return fail('Use the complete Next arguments including brain.');
 			if (focus === 'ownership') {
 				if (weekEnding) return fail('Use weekEnding only with focus week.');
@@ -1662,6 +1702,7 @@ export function registerLibrarianTools(
 				return fail('Use subject and ownership_offset with focus ownership.');
 			if (scope === 'org') {
 				const home = await getContext({ brain, exact: !!after });
+				if (mine && !home.author) return fail(NO_CALLER);
 				// One read of the caller's brain list serves every brain's report.
 				const list = await deps?.listBrains?.().catch(() => null);
 				const shared = { ...deps, listBrains: list ? async () => list : undefined };
@@ -1671,8 +1712,8 @@ export function registerLibrarianTools(
 				}));
 				const { inboxes, unread } = await readInboxes(targets, async (b) =>
 					b.brainId === home.brainId
-						? loadInbox(home, shared)
-						: loadInbox(await getContext({ brain: b.handle, exact: true }), shared)
+						? loadInbox(home, shared, days)
+						: loadInbox(await getContext({ brain: b.handle, exact: true }), shared, days)
 				);
 				// Resolved last, so the call is counted against the brain it named.
 				await getContext({ brain: home.activeBrain.id, exact: true });
@@ -1683,15 +1724,20 @@ export function registerLibrarianTools(
 					unread,
 					unlisted: list === null,
 					kind,
+					days,
+					...ownerNames(home),
 					limit,
 					after
 				});
 			}
 			const ctx = await getContext({ brain, exact: !!after });
+			if (mine && !ctx.author) return fail(NO_CALLER);
 			if (focus === 'inbox')
-				return reviewInbox(await loadInbox(ctx, deps), {
+				return reviewInbox(await loadInbox(ctx, deps, days), {
 					brain: ctx.activeBrain.id,
 					kind,
+					days,
+					...ownerNames(ctx),
 					limit,
 					after,
 					finding
@@ -1712,9 +1758,9 @@ export function registerLibrarianTools(
 				openIndex,
 				activeBrain
 			} = ctx;
-			const owner = { db, brainId, actorUserId };
+			const caller = { db, brainId, actorUserId };
 			if (focus === 'pending') {
-				const batches = role === 'viewer' ? [] : await draftSummary(owner);
+				const batches = role === 'viewer' ? [] : await draftSummary(caller);
 				if (!batches.length) return ok('No pending harvests for you in this brain.', { batches });
 				return ok(
 					'Your pending harvests (unapproved). Preview via sync_records with records: [] and the arguments below. Add review: true for per-item decisions or open the browser link from view_review.\n' +
@@ -1762,7 +1808,7 @@ export function registerLibrarianTools(
 			}
 			// A temporary queue failure must not block an unrelated validation.
 			const count =
-				focus === 'due' || role === 'viewer' ? 0 : await draftCount(owner).catch(() => 0);
+				focus === 'due' || role === 'viewer' ? 0 : await draftCount(caller).catch(() => 0);
 			const draftHint = count
 				? '\n\nYou have ' +
 					count +

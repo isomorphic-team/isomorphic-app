@@ -577,9 +577,15 @@ const CLOSED_STATUSES = new Set([
 ]);
 
 // Whether any of a page's `status`, `state` or `stage` values is a closed one.
-const hasClosedValue = (get: (key: string) => string[] | undefined): boolean =>
+// `except` names closed values the caller treats as open.
+export const hasClosedValue = (
+	get: (key: string) => string[] | undefined,
+	except: readonly string[] = []
+): boolean =>
 	['status', 'state', 'stage'].some((k) =>
-		(get(k) ?? []).some((v) => CLOSED_STATUSES.has(v.trim().toLowerCase()))
+		(get(k) ?? [])
+			.map((v) => v.trim().toLowerCase())
+			.some((v) => CLOSED_STATUSES.has(v) && !except.includes(v))
 	);
 
 /**
@@ -618,7 +624,10 @@ export function checkDateOf(
 
 // How a line names a page: "<title> (<path>), owner <x>", or the bare path with no title.
 // The owner is the first non-empty `owner` value, left out when there is none.
-function pageLabel(page: { path: string; title?: string }, fields: PageFields | undefined): string {
+export function pageLabel(
+	page: { path: string; title?: string },
+	fields: PageFields | undefined
+): string {
 	const owner = fields
 		?.get('owner')
 		?.map((v) => v.trim())
@@ -629,7 +638,7 @@ function pageLabel(page: { path: string; title?: string }, fields: PageFields | 
 
 // Collapse a mirrored workstream deadline only for an ordinary next action.
 // An explicit outcome check retains its own identity even on the same date.
-function mirroredDue(fields: PageFields, check = checkDateOf((k) => fields.get(k))) {
+export function mirroredDue(fields: PageFields, check = checkDateOf((k) => fields.get(k))) {
 	if (
 		check?.key !== 'due' ||
 		fields.get('expected')?.some((v) => v.trim()) ||
@@ -645,7 +654,7 @@ function mirroredDue(fields: PageFields, check = checkDateOf((k) => fields.get(k
 }
 
 // The expectation text and check date of a page with no recorded outcome, or null.
-function openCheck(
+export function openCheck(
 	fields: PageFields | undefined
 ): { date: string; shown: string | undefined; key: string } | null {
 	if (!fields) return null;
@@ -953,6 +962,7 @@ export function undatedCommitmentFindings(
 		});
 		out.push({
 			sourcePath: p.path,
+			owners: (get('owner') ?? []).filter((v) => v.trim()),
 			key: findingKey('undated-commitment', p.path),
 			summary: `${pageLabel(p, fields)} · No check date`,
 			weight: 2,
