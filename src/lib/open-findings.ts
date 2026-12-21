@@ -27,6 +27,7 @@ import { isContentPath, isToolMaintained, type BrainConfig } from './brain-confi
 import type { BrainIndex, PageFields, ResolvedGraph } from './brain-index.ts';
 import { parseLedger } from './brain-import.ts';
 import { computeTensions, MAX_DUP_PAGES, tensionFindings } from './consolidate.ts';
+import { datedItems, type DatedItem } from './dated-items.ts';
 import { FEATURES, hasFeature } from './entitlements.ts';
 import { offerContext, pickOffer } from './feature-offers.ts';
 import {
@@ -72,8 +73,11 @@ export interface ImportLedgers {
 }
 
 export interface OpenFindingsInput {
-	/** Inbox navigation addresses each conflict by its own resolve key. */
-	individualFindings?: boolean;
+	/**
+	 * Set for the inbox: each conflict keeps its own resolve key, and `dated` holds the dates up
+	 * to this many days ahead.
+	 */
+	inboxDays?: number;
 	recordsPending?: boolean;
 	/** Only editor Review requests need versioned actions. */
 	reviewVersions?: Map<string, string>;
@@ -104,6 +108,8 @@ export interface OpenFindings {
 	findings: { list: Finding[]; silenced: number };
 	/** Dates under other deadline-named keys, nearest first, at most `MAX_OTHER_DUE_LINES`. */
 	otherDates: DateLine[];
+	/** Every open date in the inbox's window (`datedItems`). Only with `inboxDays`. */
+	dated?: DatedItem[];
 	/** The one feature offer, or null. */
 	offer: Finding | null;
 	/** Open policy findings, for the admin section. */
@@ -268,8 +274,7 @@ function datesFor(
 	pages: ResolvedGraph['pages'],
 	fields: Map<string, PageFields>,
 	today: string,
-	rules: BrainConfig['followUps'],
-	inbox = false
+	rules: BrainConfig['followUps']
 ) {
 	return {
 		commitments: [
@@ -277,7 +282,7 @@ function datesFor(
 			...undatedCommitmentFindings(pages, fields, rules)
 		],
 		coming: comingDueLines(pages, fields, today),
-		otherDates: otherDueLines(pages, fields, today, inbox ? Infinity : undefined, rules)
+		otherDates: otherDueLines(pages, fields, today, undefined, rules)
 	};
 }
 
@@ -392,13 +397,8 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 		);
 	}
 
-	const dates = datesFor(
-		conceptPages,
-		fieldsByPath,
-		todayIso(),
-		config.followUps,
-		input.individualFindings
-	);
+	const dates = datesFor(conceptPages, fieldsByPath, todayIso(), config.followUps);
+	const forInbox = input.inboxDays !== undefined;
 	const challenges = input.recordsPending
 		? []
 		: await reconsiderations(index, todayIso())
@@ -453,12 +453,10 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 	const ledger = await readDismissals(store, locator);
 	if (!ledger) warnings.push('Dismissals unavailable. Previously resolved findings may appear.');
 	const kept = ledger ? filterDismissed(all, ledger) : all;
-	const { commitments, rest } = partitionCommitments(
-		input.individualFindings ? kept : clusterFindings(kept)
-	);
+	const { commitments, rest } = partitionCommitments(forInbox ? kept : clusterFindings(kept));
 	// One offer for a feature the brain does not use, right after the due area. It is not in
 	// `all`, so it never counts in the findings intro or the cap.
-	const offer = input.individualFindings
+	const offer = forInbox
 		? null
 		: await pickOffer(
 				offerContext({
@@ -481,6 +479,17 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 		due: { commitments, coming: dates.coming },
 		findings: { list: rest, silenced: all.length - kept.length },
 		otherDates: dates.otherDates,
+		dated:
+			input.inboxDays === undefined
+				? undefined
+				: datedItems(
+						conceptPages,
+						fieldsByPath,
+						resolved.edges,
+						todayIso(),
+						input.inboxDays,
+						config.followUps
+					),
 		offer,
 		openPolicy: kept.filter((f) => isPolicyKey(f.key)).length
 	};

@@ -1318,14 +1318,13 @@ try {
 	// Text-only journey: walk past the full report cap without dismissing anything.
 	{
 		const overview = await call('validate', { focus: 'inbox' });
-		const rows = overview.sc.items as { key: string; kind: string }[] | undefined;
+		const rows = overview.sc.items as { key?: string; kind: string }[] | undefined;
 		check(
-			'inbox: the first eight fit in a short reply with commitments ahead of maintenance and a next page',
-			rows?.length === 8 &&
-				!!overview.sc.next &&
-				rows[0].kind !== 'structure' &&
-				rows.some((row) => row.kind === 'due') &&
-				rows.every((row) => overview.text.includes('[' + row.key + ']')) &&
+			'inbox: dated work comes first in a short reply, and tidying is counted, not listed',
+			rows?.[0].key?.startsWith('prediction-due:wiki/decisions/ship.md@') === true &&
+				rows.every((row) => row.kind !== 'structure') &&
+				rows.every((row) => !row.key || overview.text.includes('[' + row.key + ']')) &&
+				(overview.sc.counts as { structure: number }).structure > 12 &&
 				overview.text.length < r.text.length,
 			overview.text
 		);
@@ -1415,7 +1414,8 @@ try {
 		'moving a follow-up keeps its action and retires the old date',
 		rescheduled.text.includes(step) &&
 			rescheduled.text.includes(inDays(2)) &&
-			!(await scanDue()).text.includes(step),
+			(await scanDue()).text.split(step).length === 2 &&
+			!(await scanDue()).text.includes(inDays(-4)),
 		rescheduled.text
 	);
 	await call('write_page', { path: clientPath, fields: { next_step_due: null } });

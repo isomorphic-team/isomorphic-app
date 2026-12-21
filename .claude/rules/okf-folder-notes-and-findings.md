@@ -1,6 +1,6 @@
 ---
 paths:
-  - "src/lib/{advisories,findings,consolidate,probe,wiki,view-directives,server-instructions,review-checks}.ts"
+  - "src/lib/{advisories,dated-items,findings,consolidate,probe,wiki,view-directives,server-instructions,review-checks}.ts"
   - "src/tools/{librarian,importer,review-inbox}.ts"
   - "brain-template/**"
   - "app/core/util.ts"
@@ -88,7 +88,22 @@ reads each brain at its live revision, because dismissals live in the store: `re
 reads a few at a time within `ORG_INBOX_MS` and the reply names any brain it did not reach.
 `organizationInbox` keeps one copy of a finding between two listed brains (`Finding.across`),
 decided from the pair: the copy in the brain `copySide` says holds the page to fix, else the
-first brain's. `structure` items are counted and listed only by `kind`.
+first brain's.
+
+The inbox, for one brain or an organization, is ordered by when a person has to act
+(`SECTIONS`, `byUrgency`): overdue, newest first; the next 7 days; later, up to `days`
+(`INBOX_DAYS_AHEAD`, 30); then findings to decide, by weight. `structure` items are counted
+and listed only by `kind`. Its dates come from `datedItems` (`src/lib/dated-items.ts`, pure),
+not from the capped lines of the due area:
+
+- A deadline-named or configured field is listed past or ahead. **Any other field holding a
+  date is listed while the date is ahead** (`renewal`, `option_ends`), so a brain declares
+  nothing for it, and never once it has passed, because it is then history.
+- A date that is not a `prediction-due` finding has no key to dismiss, only a cursor.
+- A page's dates are one item, and a Decision or Commitment joins the one dated page it is
+  linked with (`under`). With two candidates it joins neither.
+- `owner` filters by the page's `owner` (`ownerMatches`). `"me"` is the signed-in person and is
+  refused without one. The reply counts the dated items it left out for naming no owner.
 
 Without a focus, `validate` reports two things. **Defects** (broken links, `brokenLinkReport`) have one right
 answer, carry no key, and cannot be silenced. **Findings** are advisory, carry a stable

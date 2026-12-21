@@ -1023,8 +1023,7 @@ function brain(id: string, name: string): AccessibleBrain {
 				{ path: rates, content: `---\ntype: Rate\n---\n\n# Rates\n\n${b.id} rate.\n` },
 				{
 					path: `wiki/${b.id}-plan.md`,
-					content:
-						'---\ntype: Commitment\ncheck_at: 2026-01-05\nexpected: Signed\n---\n\n# Plan\n\nSee [rates](rates.md) and [gone](gone.md).\n'
+					content: `---\ntype: Commitment\n${b === home ? 'owner: Dana\n' : ''}check_at: 2026-01-05\nexpected: Signed\n---\n\n# Plan\n\nSee [rates](rates.md) and [gone](gone.md).\n`
 				}
 			]
 		});
@@ -1060,6 +1059,7 @@ function brain(id: string, name: string): AccessibleBrain {
 
 	let visible: AccessibleBrain[] = [home, owner, foreign];
 	let listing = true;
+	let signedIn = true;
 	const broken = new Set<string>();
 	const declared = new Map<string, OwnershipState>();
 	const opened: string[] = [];
@@ -1085,6 +1085,7 @@ function brain(id: string, name: string): AccessibleBrain {
 				orgId: b.org_id,
 				orgRole: 'editor',
 				role: 'editor',
+				author: signedIn ? { name: 'Dana Reyes', email: 'dana@example.com' } : undefined,
 				activeBrain: { id: b.id, label: b.name }
 			} as unknown as BrainContext;
 		},
@@ -1126,9 +1127,9 @@ function brain(id: string, name: string): AccessibleBrain {
 	);
 	const conflicts = items.filter((i) => i.key?.startsWith('conflict:'));
 	check(
-		'org list: a conflict in both queues is one item, first, naming the other brain and no owner',
+		'org list: a conflict in both queues is one item, after the dated work, naming the other brain and no owner',
 		conflicts.length === 1 &&
-			items[0] === conflicts[0] &&
+			items.at(-1) === conflicts[0] &&
 			conflicts[0].brain === home.id &&
 			conflicts[0].otherBrain === owner.id &&
 			conflicts[0].owner === undefined,
@@ -1174,6 +1175,20 @@ function brain(id: string, name: string): AccessibleBrain {
 		'org list: an item expands with its brain and key',
 		!detail.isError && detail.sc.key === due.key,
 		detail.text
+	);
+
+	const mine = await call('validate', { scope: 'org', owner: 'me' });
+	const named = await call('validate', { scope: 'org', owner: 'Nobody' });
+	signedIn = false;
+	const unknown = await call('validate', { scope: 'org', owner: 'me' });
+	signedIn = true;
+	check(
+		'org list: "me" is the signed-in person, and refused when nobody is',
+		itemsOf(mine).length === 1 &&
+			itemsOf(mine)[0].brain === home.id &&
+			itemsOf(named).length === 0 &&
+			!!unknown.isError,
+		mine.text
 	);
 
 	broken.add(owner.id);

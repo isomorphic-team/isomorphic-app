@@ -166,7 +166,9 @@ retried append does not duplicate and a retried create does not fail claiming th
 - **Ask “Which questions still need answers?”** `focus: "questions"` lists the unanswered ones
   in `wiki/open-questions.md`, read straight from the page. Answer them there.
 - **Ask what is open everywhere.** `validate` with `scope: "org"` makes one list from every
-  brain you can open in the organization.
+  brain you can open in the organization: what is overdue, the next seven days, what comes
+  later, then what needs a decision. `owner: "me"` keeps only your own items, and `days`
+  sets how far ahead it looks.
 
 ### Records of what happened
 

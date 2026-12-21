@@ -240,7 +240,10 @@ Where the vision takes it:
   mirrored.
 
 For a quick scan, call `validate` with `{"focus":"inbox"}`. It returns eight
-items at a time, with decisions ahead of maintenance. Use
+items at a time: what is overdue, the next seven days, what comes later (30 days ahead unless
+`days` says otherwise), then what needs a decision. Tidying is a count. `owner` keeps one
+person's items, and `"me"` is the person signed in. A decision and the customer or project page
+it is linked with are one item when both have dates. Use
 `{"focus":"inbox","kind":"conflict"}` to narrow the list. Follow the returned
 `Next` arguments to continue in the same brain. Expand a single item with
 `{"focus":"inbox","brain":"<handle>","finding":"<key>"}`. Read its sources before
@@ -249,7 +252,7 @@ after changes because each page reflects the current open list.
 
 For the whole organization, call `validate` with `{"scope":"org"}`. It reads the inbox of every
 brain the person can open in that organization and returns one list, each item naming its brain.
-Due reminders are in it. A conflict between two of those brains is one item, in the brain that
+Dated work leads, by date whichever brain it is in. A conflict between two of those brains is one item, in the brain that
 holds the copy to fix when ownership says which. Tidying, questions, drafts and broken links
 are counts per brain. A brain that could not be read in time is named, and one the person
 cannot open never is. There is no screen for it.
