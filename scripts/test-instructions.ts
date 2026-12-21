@@ -77,8 +77,8 @@ console.log('\ncommitments');
 	const line =
 		SERVER_INSTRUCTIONS.split('\n').find((l) => l.startsWith('- DECISIONS AND COMMITMENTS')) ?? '';
 	check(
-		'a commitment is its own page',
-		/own page/.test(line) && /Decision or Commitment/.test(line)
+		'keep routine follow-ups inline and use decisions for outcomes',
+		/follow-ups.*existing/.test(line) && /Decision or Commitment/.test(line)
 	);
 	check(
 		'it says a commitment is dated by check_at, or a dated due when it has none',

@@ -2,7 +2,7 @@
 // `Finding` (`feature-offer:<id>`), so `resolve` with "dismiss" silences it through the review
 // ledger. The key never carries a count or a date, so a dismissal outlives edits. Pure: the
 // tool gathers the context and renders the pick.
-import { checkDateOf, COMMITMENT_TYPE_RE } from './advisories.ts';
+import { checkDateOf, COMMITMENT_TYPE_RE, inlineDates } from './advisories.ts';
 import type { PageFields } from './brain-index.ts';
 import { findingKey, isCommitmentKey, type Finding } from './findings.ts';
 import { roleAtLeast, type Role } from './orgs.ts';
@@ -71,7 +71,14 @@ export function offerContext(input: {
 const commitmentPages = (ctx: OfferContext): string[] =>
 	ctx.pages
 		.map((p) => p.path)
-		.filter((path) => COMMITMENT_TYPE_RE.test(ctx.fields.get(path)?.get('type')?.[0] ?? ''));
+		.filter((path) => {
+			const fields = ctx.fields.get(path);
+			return (
+				fields &&
+				COMMITMENT_TYPE_RE.test(fields.get('type')?.[0] ?? '') &&
+				!inlineDates(fields).length
+			);
+		});
 
 const nonEmpty = (values: string[] | undefined): boolean =>
 	(values ?? []).some((v) => v.trim() !== '');

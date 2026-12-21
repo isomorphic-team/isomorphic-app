@@ -1315,20 +1315,10 @@ console.log('\nfolder-note advisory: a note-less folder holding its own overview
 
 	// the block validate opens with
 	{
-		const NOT_READ =
-			'dates kept under other field names (not `check_at`, `due`, `stale_after`, or a key ending in `_due`, `-due`, `_due_date` or `-due-date`) are not read.';
-		const nothing = dueBlock('', []);
+		check('empty due block stays compact', dueBlock('', []) === '\n\nNothing due or coming due.');
 		check(
-			'due block: nothing due is one imperative sentence naming what is not read',
-			nothing === `\n\nNothing due or coming due. Tell the person that ${NOT_READ}`,
-			nothing
-		);
-		const coming1 = dueBlock('', ['- a.md: due 2026-11-25 (from `due`, in 2 days).']);
-		check(
-			'due block: the header is the imperative and the coming lines sit under it',
-			coming1 ===
-				`\n\nDue and coming due. Answer from these lines first, give the findings further down one line, and tell the person that ${NOT_READ} For each open one with no date, ask the person which: set a check date, record what was decided, or dismiss it.\n- a.md: due 2026-11-25 (from \`due\`, in 2 days).`,
-			coming1
+			'due block skips implementation instructions',
+			dueBlock('', ['- a.md: due tomorrow']) === '\n\nDue and coming due.\n- a.md: due tomorrow'
 		);
 		const withFindings = dueBlock('- b.md: finding\n  [prediction-due:b.md@2026-11-01]', [
 			'- a.md: coming'
@@ -1513,6 +1503,25 @@ console.log('\nfolder-note advisory: a note-less folder holding its own overview
 			);
 		const one = other({ next_step_due: ['2026-11-20'] });
 		check(
+			'a mirrored workstream due date is a single actionable reminder',
+			due({ due: ['2026-11-20'], next_move: ['Call Pat'], next_move_due: ['2026-11-20'] })
+				.length === 0 &&
+				other({
+					due: ['2026-11-20'],
+					next_move: ['Call Pat'],
+					next_move_due: ['2026-11-20']
+				})[0]?.includes('Call Pat')
+		);
+		check(
+			'an independent expectation on that date still gets a check',
+			due({
+				due: ['2026-11-20'],
+				expected: ['Win renewal'],
+				next_move: ['Call Pat'],
+				next_move_due: ['2026-11-20']
+			}).length === 1
+		);
+		check(
 			'other due: a past next_step_due is listed with its key to reset',
 			one.length === 1 && one[0] === '- deals/northwind.md: next_step_due 2026-11-20 (3 days ago).',
 			one.join('\n')
@@ -1649,16 +1658,8 @@ console.log('\nfolder-note advisory: a note-less folder holding its own overview
 		check(
 			'other due: the block is empty when nothing is listed, and headed otherwise',
 			otherDueBlock([]) === '' &&
-				otherDueBlock(one).startsWith(
-					'\n\nDates in other deadline-named fields (keys ending in _due, -due, _due_date or -due-date), nearest first.'
-				) &&
-				otherDueBlock(one).includes('ask the person') &&
-				otherDueBlock(one).includes('once per client or owner and not per page') &&
-				otherDueBlock(one).includes('never decide for them') &&
-				otherDueBlock(one).includes('write_page fields {key: YYYY-MM-DD}') &&
-				otherDueBlock(one).includes('read the page first') &&
-				otherDueBlock(one).includes('ask the person what comes next') &&
-				otherDueBlock(one).includes('write_page fields {key: null}') &&
+				otherDueBlock(one).includes('Follow-ups') &&
+				otherDueBlock(one).length < 250 &&
 				otherDueBlock(one).endsWith(
 					'\n- deals/northwind.md: next_step_due 2026-11-20 (3 days ago).'
 				)
@@ -1926,7 +1927,11 @@ console.log('\nfeature offers: one line for a feature the brain does not use');
 	const keepAll = (o: Finding[]) => o;
 
 	// the motivating shape: many decisions, no check date, hand-tracked due-named keys
-	const shape = ctxOf(six({ next_step_due: ['2026-12-01'] }));
+	check(
+		'existing follow-up dates suppress a parallel commitment offer',
+		(await pickOffer(ctxOf(six({ next_step_due: ['2026-12-01'] })), keepAll)) === null
+	);
+	const shape = ctxOf(six());
 	const offer = await pickOffer(shape, keepAll);
 	check(
 		'commitments: fires on many decisions with no check_at, expected or outcome',
@@ -2010,12 +2015,8 @@ console.log('\nfeature offers: one line for a feature the brain does not use');
 		(await pickOffer(ctxOf(six(), { commitmentFindings: true }), keepAll)) === null
 	);
 	check(
-		'commitments: dueBlock says what a check date gets when it lists commitment findings, not otherwise',
-		dueBlock('- b.md: finding', []).includes(
-			'A check date puts a commitment in this list when it comes due.'
-		) &&
-			!dueBlock('', ['- a.md: coming']).includes('A check date puts') &&
-			!dueBlock('', []).includes('A check date puts')
+		'commitments: keep guidance out of the header',
+		!dueBlock('- b.md: finding', []).includes('A check date puts')
 	);
 
 	// dismissal, the cap and the order

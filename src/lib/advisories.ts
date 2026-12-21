@@ -622,6 +622,23 @@ function pageLabel(page: { path: string; title?: string }, fields: PageFields | 
 	return `${title ? `${title} (${page.path})` : page.path}${owner ? `, owner ${owner}` : ''}`;
 }
 
+// Collapse a mirrored workstream deadline only for an ordinary next action.
+// An explicit outcome check retains its own identity even on the same date.
+function mirroredDue(fields: PageFields, check = checkDateOf((k) => fields.get(k))) {
+	if (
+		check?.key !== 'due' ||
+		fields.get('expected')?.some((v) => v.trim()) ||
+		COMMITMENT_TYPE_RE.test(fields.get('type')?.[0] ?? '')
+	)
+		return;
+	return inlineDates(fields).find(
+		(row) =>
+			row.action &&
+			row.date === check.date &&
+			/^next[_-](step|move)[_-]due(?:[_-]date)?$/i.test(row.key)
+	)?.key;
+}
+
 // The expectation text and check date of a page with no recorded outcome, or null.
 function openCheck(
 	fields: PageFields | undefined
@@ -630,6 +647,7 @@ function openCheck(
 	if (fields.get('outcome')?.some((v) => v.trim() !== '')) return null;
 	const found = checkDateOf((k) => fields.get(k));
 	if (!found) return null;
+	if (mirroredDue(fields, found)) return null;
 	const expected = fields
 		.get('expected')
 		?.map((v) => v.trim())
@@ -781,6 +799,32 @@ function capLines<T extends { path: string; key: string; date: string }>(
 	return lines;
 }
 
+// Routine next steps belong to the page that carries them. Keep the date
+// field so rescheduling can update that exact field without closing the page.
+export function inlineDates(fields: PageFields) {
+	const dates = [];
+	for (const key of fields.keys()) {
+		if (!DUE_KEY.test(key) || FOLLOW_UP_DATE_KEYS.includes(key)) continue;
+		const date = fields
+			.get(key)
+			?.map(datePart)
+			.find((d) => d !== undefined);
+		if (!date) continue;
+		const actionKey = key.replace(/[_-]due(?:[_-]date)?$/i, '');
+		const action =
+			actionKey !== key
+				? fields
+						.get(actionKey)
+						?.find((v) => v.trim())
+						?.trim()
+						.replace(/\s+/g, ' ')
+						.slice(0, 180)
+				: undefined;
+		dates.push({ key, date, action });
+	}
+	return dates;
+}
+
 /** The most lines `otherDueLines` returns. */
 export const MAX_OTHER_DUE_LINES = 40;
 
@@ -794,10 +838,18 @@ export const MAX_OTHER_DUE_LINES = 40;
 export function otherDueLines(
 	pages: { path: string; title?: string }[],
 	fieldsByPath: Map<string, PageFields>,
-	today: string
+	today: string,
+	limit = MAX_OTHER_DUE_LINES
 ): DateLine[] {
 	const t = dayNumber(today);
-	const rows: { path: string; label: string; key: string; date: string; days: number }[] = [];
+	const rows: {
+		path: string;
+		label: string;
+		key: string;
+		date: string;
+		days: number;
+		action?: string;
+	}[] = [];
 	for (const p of pages) {
 		const fields = fieldsByPath.get(p.path);
 		if (!fields) continue;
@@ -805,18 +857,23 @@ export function otherDueLines(
 		const has = (k: string) => (get(k) ?? []).some((v) => v.trim() !== '');
 		if (has('outcome') || has(SOURCE_KEY_FIELD) || has(SOURCE_KEYS_FIELD) || hasClosedValue(get))
 			continue;
-		for (const key of fields.keys()) {
-			if (!DUE_KEY.test(key) || FOLLOW_UP_DATE_KEYS.includes(key)) continue;
-			const date = (get(key) ?? []).map(datePart).find((d) => d !== undefined);
-			if (date === undefined) continue;
+		const mirror = mirroredDue(fields);
+		for (const { key, date, action } of inlineDates(fields)) {
 			const days = Math.round(dayNumber(date) - t);
 			if (days > COMING_DUE_DAYS) continue;
-			rows.push({ path: p.path, label: pageLabel(p, fields), key, date, days });
+			rows.push({
+				path: p.path,
+				label: pageLabel(p, fields),
+				key,
+				date,
+				days,
+				action: mirror === key ? action + ' (also in `due`)' : action
+			});
 		}
 	}
 	return capLines(
 		rows,
-		MAX_OTHER_DUE_LINES,
+		limit,
 		(a, b) =>
 			Number(a.days < 0) - Number(b.days < 0) ||
 			(a.days >= 0 ? a.days - b.days : b.days - a.days) ||
@@ -829,7 +886,7 @@ export function otherDueLines(
 					: r.days > 0
 						? `in ${r.days} day${r.days === 1 ? '' : 's'}`
 						: `${-r.days} day${r.days === -1 ? '' : 's'} ago`;
-			return `- ${r.label}: ${r.key} ${r.date} (${when}).`;
+			return `- ${r.label}: ${r.action ? r.action + ' · ' : ''}${r.key} ${r.date} (${when}).`;
 		},
 		(rest) => `...and ${rest.length} more, further from today than these.`
 	);
@@ -838,28 +895,17 @@ export function otherDueLines(
 /** The block after the due block: `otherDueLines` under a header, or nothing when empty. */
 export function otherDueBlock(lines: string[]): string {
 	if (lines.length === 0) return '';
-	return `\n\nDates in other deadline-named fields (keys ending in _due, -due, _due_date or -due-date), nearest first. Some of these may be finished: ask the person which are still live before removing any date, once per client or owner and not per page, and never decide for them. Moved: read the page first; if its next step describes something already past, ask the person what comes next and write that, then set the new date (write_page fields {key: YYYY-MM-DD}). No longer applies: write_page fields {key: null}.\n${lines.join('\n')}`;
+	return (
+		'\n\nFollow-ups · Confirm before moving or clearing the date on the existing page.\n' +
+		lines.join('\n')
+	);
 }
 
-/**
- * The block `validate` opens with, and the one place the due area is built. `commitments` is
- * the rendered commitment findings (`prediction-due` and `undated-commitment`, each with its
- * key so it can be dismissed; empty when there are none), `coming` is `comingDueLines`. The
- * header is the instruction the reader acts on: answer from these lines, give the findings
- * further down one line, and say what is not read.
- */
-export function dueBlock(commitments: string, coming: string[]): string {
-	if (commitments === '' && coming.length === 0)
-		return `\n\nNothing due or coming due. Tell the person that ${NOT_READ}`;
-	const lines = [...(commitments === '' ? [] : [commitments]), ...coming];
-	const gets = commitments === '' ? '' : ` ${CHECK_DATE_GETS}`;
-	return `\n\nDue and coming due. Answer from these lines first, give the findings further down one line, and tell the person that ${NOT_READ} For each open one with no date, ask the person which: set a check date, record what was decided, or dismiss it.${gets}\n${lines.join('\n')}`;
+export function dueBlock(commitments: string, coming: string[], hasFollowUps = false): string {
+	const lines = [commitments, ...coming].filter(Boolean);
+	if (!lines.length) return hasFollowUps ? '' : '\n\nNothing due or coming due.';
+	return '\n\nDue and coming due.\n' + lines.join('\n');
 }
-
-const CHECK_DATE_GETS = 'A check date puts a commitment in this list when it comes due.';
-
-const NOT_READ =
-	'dates kept under other field names (not `check_at`, `due`, `stale_after`, or a key ending in `_due`, `-due`, `_due_date` or `-due-date`) are not read.';
 
 // A decision or commitment page that is still open by its own status field and has no date to
 // check it by. Raised only when the page says it is open: a `state` value, or a `status`
@@ -890,7 +936,8 @@ export function undatedCommitmentFindings(
 				!(OKF_PAGE_STATUSES as readonly string[]).includes(s.value.toLowerCase())
 		);
 		if (!open) continue;
-		if (checkDateOf(get) || has('outcome') || has('revisit')) continue;
+		if (checkDateOf(get) || inlineDates(fields).length || has('outcome') || has('revisit'))
+			continue;
 		if (has(SOURCE_KEY_FIELD) || has(SOURCE_KEYS_FIELD)) continue;
 		const found = QUIET_DATE_KEYS.flatMap((k) => {
 			const d = (get(k) ?? []).map(datePart).find((x) => x !== undefined);

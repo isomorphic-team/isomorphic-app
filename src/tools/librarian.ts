@@ -1415,7 +1415,7 @@ export function registerLibrarianTools(
 		{
 			...toolAnnotations('Check the brain for problems', 'read'),
 			description:
-				'`validate` checks a brain. For “what needs attention?” start with focus "inbox". Scan one line per finding, use the returned Next arguments to continue, or pass finding with a single key to see evidence before acting. Use resolve for a deliberate decision and refresh after changes. Omit focus for a full audit including broken links, custom tools and check coverage. Broken links must be fixed and cannot be dismissed. For commitments use focus "due". Ask before moving dates or recording outcomes. Questions live on wiki/open-questions.md. Answer there by checking the box or striking through and linking the answer. To verify who owns a subject use focus "ownership" across accessible brains in the selected organization.',
+				'`validate` checks a brain. For “what needs attention?” start with focus "inbox". Scan one line per finding, use the returned Next arguments to continue, or pass finding with a single key to see evidence before acting. Use resolve for a deliberate decision on a keyed finding. For an inline follow-up, confirm and update or clear its date on the existing page. Refresh after changes. Omit focus for a full audit including broken links, custom tools and check coverage. Broken links must be fixed and cannot be dismissed. For commitments use focus "due". Ask before moving dates or recording outcomes. Questions live on wiki/open-questions.md. Answer there by checking the box or striking through and linking the answer. To verify who owns a subject use focus "ownership" across accessible brains in the selected organization.',
 			inputSchema: z.object({
 				brain: brainArg,
 				focus: z

@@ -125,7 +125,8 @@ export function renderOpenFindings(open: OpenFindings): {
 		comingDueText:
 			dueBlock(
 				rendered.due,
-				open.due.coming.map((r) => r.headline)
+				open.due.coming.map((r) => r.headline),
+				open.otherDates.length > 0
 			) +
 			(open.offer ? `\n\n${renderFindings([open.offer], 1).text}` : '') +
 			otherDueBlock(open.otherDates.map((r) => r.headline))
@@ -263,14 +264,19 @@ export async function pastDueLine(input: {
 }
 
 // The focused read and the full report share eligibility, date windows and dismissal keys.
-function datesFor(pages: ResolvedGraph['pages'], fields: Map<string, PageFields>, today: string) {
+function datesFor(
+	pages: ResolvedGraph['pages'],
+	fields: Map<string, PageFields>,
+	today: string,
+	inbox = false
+) {
 	return {
 		commitments: [
 			...predictionDueFindings(pages, fields, today),
 			...undatedCommitmentFindings(pages, fields)
 		],
 		coming: comingDueLines(pages, fields, today),
-		otherDates: otherDueLines(pages, fields, today)
+		otherDates: otherDueLines(pages, fields, today, inbox ? Infinity : undefined)
 	};
 }
 
@@ -312,7 +318,8 @@ export async function focusedDue({
 	}
 	if (coming.length)
 		sections.push('Coming due in the next week\n' + coming.map((r) => r.headline).join('\n'));
-	if (!sections.length) sections.push('No dated commitments due or coming up in the next week.');
+	if (!sections.length && !otherDates.length)
+		sections.push('No dated commitments due or coming up in the next week.');
 	if (undated.length)
 		sections.push('Missing a check date\n' + renderFindings(undated, MAX_FINDINGS_SHOWN).text);
 	return (
@@ -375,7 +382,7 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 		);
 	}
 
-	const dates = datesFor(conceptPages, fieldsByPath, todayIso());
+	const dates = datesFor(conceptPages, fieldsByPath, todayIso(), input.individualFindings);
 	const challenges = input.recordsPending
 		? []
 		: await reconsiderations(index, todayIso())
