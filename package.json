@@ -106,7 +106,7 @@
 		"@modelcontextprotocol/ext-apps": "^2.0.4",
 		"@modelcontextprotocol/server": "2.5.0",
 		"fflate": "^0.8.4",
-		"hono": "^4.13.16",
+		"hono": "^5.0.3",
 		"marked": "^18.4.1",
 		"octokit": "^5.0.7",
 		"open": "^11.0.4",
