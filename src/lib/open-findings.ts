@@ -55,7 +55,7 @@ import {
 	otherBrainIds,
 	queueReport,
 	readReconciledFindings,
-	staleNote,
+	staleConflicts,
 	type ReachableBrain
 } from './review-queue.ts';
 import { isFolderNoteName } from './view-directives.ts';
@@ -100,7 +100,7 @@ export interface OpenFindings {
 	/** The due area: commitment findings (prediction-due, undated-commitment), then the unkeyed coming-due lines. */
 	due: { commitments: Finding[]; coming: DateLine[] };
 	/** The kept findings validate lists, clustered, apart from the commitments above. */
-	findings: { list: Finding[]; silenced: number; staleCount: number };
+	findings: { list: Finding[]; silenced: number };
 	/** Dates under other deadline-named keys, nearest first, at most `MAX_OTHER_DUE_LINES`. */
 	otherDates: DateLine[];
 	/** The one feature offer, or null. */
@@ -120,8 +120,7 @@ export function renderOpenFindings(open: OpenFindings): {
 		MAX_FINDINGS_SHOWN
 	);
 	return {
-		findingsText:
-			rendered.list + staleNote(open.findings.staleCount) + questionBlock(open.questions),
+		findingsText: rendered.list + questionBlock(open.questions),
 		comingDueText:
 			dueBlock(
 				rendered.due,
@@ -367,7 +366,7 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 
 	const warnings: string[] = config.followUpProblem ? [config.followUpProblem] : [];
 	// An unreadable queue costs this block, not the report.
-	let queued: { open: Finding[]; stale: Finding[] } = { open: [], stale: [] };
+	let queued: Finding[] = [];
 	const rows = await readReconciledFindings({
 		db: input.db,
 		store,
@@ -380,12 +379,15 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 		return [];
 	});
 	if (rows.length) {
+		const shas = input.reviewVersions ?? (await index.pageShas());
+		const others = await input.reachable(otherBrainIds(rows));
 		queued = queueReport(
 			rows,
-			input.reviewVersions ?? (await index.pageShas()),
+			shas,
 			{ role: input.role, userId: input.actorUserId },
-			await input.reachable(otherBrainIds(rows)),
-			config.ownership
+			others,
+			config.ownership,
+			await staleConflicts(rows, shas, (paths) => index.pageContents(paths), others)
 		);
 	}
 
@@ -410,7 +412,7 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 	const all: Finding[] = [
 		...challenges,
 		...imports.findings,
-		...queued.open,
+		...queued,
 		...inlinedConceptSuggestions(
 			[...noteContents].map(([path, content]) => ({ path, content })),
 			resolved.pages
@@ -441,7 +443,6 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 	const ledger = await readDismissals(store, locator);
 	if (!ledger) warnings.push('Dismissals unavailable. Previously resolved findings may appear.');
 	const kept = ledger ? filterDismissed(all, ledger) : all;
-	const keptStale = ledger ? filterDismissed(queued.stale, ledger) : queued.stale;
 	const { commitments, rest } = partitionCommitments(
 		input.individualFindings ? kept : clusterFindings(kept)
 	);
@@ -468,7 +469,7 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 		warnings,
 		questions,
 		due: { commitments, coming: dates.coming },
-		findings: { list: rest, silenced: all.length - kept.length, staleCount: keptStale.length },
+		findings: { list: rest, silenced: all.length - kept.length },
 		otherDates: dates.otherDates,
 		offer,
 		openPolicy: kept.filter((f) => isPolicyKey(f.key)).length

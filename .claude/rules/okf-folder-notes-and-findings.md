@@ -194,16 +194,19 @@ are in the list, with keys.
 - **`src/lib/review-queue.ts`** (`pnpm test:consolidate`) is the findings queue: D1
   `review_findings` (migration 0019), for findings that take work to produce. It is derived
   state, and a decision stays a dismissal in the ledger. Visibility is per kind
-  (`canSeeFinding`), a row whose page shas no longer match is stale and only counted, and
-  `upsertFindings` scrubs every row through the detectors. A conflict's key is the page pair
+  (`canSeeFinding`), and `upsertFindings` scrubs every row through the detectors. A conflict
+  whose page shas no longer match is judged by the passages it quotes (`staleConflicts`,
+  `conflictStanding`; `quotes`, migration 0033): listed as before while each is still on its
+  page outside generated view rows, dropped when a cited page is now `deprecated`, and
+  otherwise listed as "Needs rechecking" under the same key, at `RECHECK_WEIGHT` and outside
+  any cluster. No conflict is withheld as a bare count. A conflict's key is the page pair
   plus a fingerprint of the disputed values (`conflictKey`), never the cluster. A cluster is a
   fact label for display (`clusterFindings` groups two or more in `validate`); `cluster:<label>`
   in `resolve` expands to one decision per member (`expandClusterDecisions`). A finding
   between two brains sits in the queue of the brain the check ran from, with that brain's page
   in `paths` and the other brain's in `other`. It quotes both, so `queueReport` shows it only
-  to a viewer who can open the other brain (`reachableBrains` in `librarian.ts`), a change to
-  either page makes it stale, its key names the other page by a digest (`otherPageRef`), and
-  it is never clustered. It is listed ahead of a brain's own conflict findings
+  to a viewer who can open the other brain (`reachableBrains` in `librarian.ts`). Its key
+  names the other page by a digest (`otherPageRef`), and it is never clustered. It is listed ahead of a brain's own conflict findings
   (`ACROSS_WEIGHT`), so both copies fall inside `validate`'s cap and can be compared. Which
   side stands is computed on read from both brains' ownership declarations (`ownershipNote`
   in `ownership.ts`), never stored with the finding or decided by the model.

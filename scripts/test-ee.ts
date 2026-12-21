@@ -95,7 +95,16 @@ import {
 import { AGAINST_ALL, type ComparedBrain } from '../src/lib/review-checks.ts';
 import { ORG_PASS_EVERY_MS, ORG_PASS_NOW_STANDS_MS } from '../src/lib/org-pass.ts';
 import { orgPassNowText, runOrgChecksNow, runOrgPass } from '../ee/review/org-pass.ts';
-import { continuePass, readPass, savePass, savePassStatement } from '../src/lib/brain-pass.ts';
+import type { QueueFinding } from '../src/lib/review-queue.ts';
+import {
+	continuePass,
+	passItemKey,
+	readPass,
+	readPassItems,
+	savePass,
+	savePassItems,
+	savePassStatement
+} from '../src/lib/brain-pass.ts';
 import { SNAPSHOT_BEGIN, SNAPSHOT_END } from '../src/lib/view-directives.ts';
 import { readFileSync, readdirSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -945,6 +954,84 @@ console.log('\nconsolidation: a pass over an indexed brain (7)');
 			'a pass hands triage the fact labels already in the queue',
 			prompts.length > 0 && prompts.every((p) => p.includes('<known_facts>\npod size'))
 		);
+
+		{
+			const queued = async () => (await readFindings(db, brain.brainId)).map((f) => f.key).sort();
+			const real = rows[0];
+			check(
+				'a finished fresh pass removes a conflict of a pair it did not select, and keeps what it found',
+				JSON.stringify(await queued()) === JSON.stringify([real.key]),
+				JSON.stringify(await queued())
+			);
+			check(
+				'a finding stores the passage it quotes from each page',
+				JSON.stringify([...(real.quotes ?? [])].sort((x, y) => (x.path < y.path ? -1 : 1))) ===
+					JSON.stringify([
+						{ path: 'wiki/clients/acme.md', text: HIGH },
+						{ path: 'wiki/people/acme-engagement.md', text: LOW }
+					]),
+				JSON.stringify(real.quotes)
+			);
+			const garden = 'wiki/misc/garden.md';
+			const acme = 'wiki/clients/acme.md';
+			const keys = 'wiki/notes/acme-keys.md';
+			const at = async (paths: string[], text: string): Promise<QueueFinding> => ({
+				...real,
+				key: await conflictKey(paths, [text, 'x']),
+				paths,
+				pageShas: {},
+				runId: 'earlier',
+				quotes: [
+					{ path: paths[0], text: paths[0] === acme ? HIGH : 'Tomatoes and basil.' },
+					{ path: paths[1], text }
+				]
+			});
+			const standing = await at([acme, garden], 'Tomatoes and basil.');
+			const gone = await at([acme, garden], 'Cucumbers.');
+			const skipped = await at([acme, keys], 'Not on the page.');
+			const put = () => upsertFindings(db, brain.brainId, [standing, gone, skipped]);
+			const item = `${acme}|${garden}`;
+			const remember = () =>
+				savePassItems(
+					db,
+					'consolidation',
+					[{ brainId: brain.brainId, item, fingerprint: 'f' }],
+					NOW
+				);
+			const remembers = async () =>
+				(await readPassItems(db, brain.brainId, 'consolidation')).has(
+					passItemKey(brain.brainId, item)
+				);
+			await put();
+			await remember();
+			const usual = await advanceConsolidation({ ...target, newRunId: () => 'run-usual' }, NOW);
+			check(
+				'a finished ordinary pass removes only the conflicts it did not select whose quotes are gone',
+				usual.status === 'done' &&
+					JSON.stringify(await queued()) ===
+						JSON.stringify([real.key, standing.key, skipped.key].sort()),
+				JSON.stringify(await queued())
+			);
+			check(
+				'...and forgets that pair, so it is checked if it is selected again',
+				!(await remembers())
+			);
+			await put();
+			prompts.length = 0;
+			failOn = 0;
+			await advanceConsolidation({ ...target, newRunId: () => 'run-cut', fresh: true }, NOW);
+			failOn = -1;
+			check(
+				'a fresh pass that stopped early has removed nothing it did not check',
+				(await queued()).length === 4
+			);
+			await advanceConsolidation({ ...target, newRunId: () => 'run-x' }, NOW);
+			check(
+				'finishing it keeps the conflict of a pair it had to skip and removes the unselected ones',
+				JSON.stringify(await queued()) === JSON.stringify([real.key, skipped.key].sort()),
+				JSON.stringify(await queued())
+			);
+		}
 
 		await target.index.reset();
 		const fresh = await advanceConsolidation(
@@ -1930,6 +2017,33 @@ console.log('\nconsolidation: one brain against another (12)');
 				JSON.stringify([await keys(home.brainId), await keys(other.brainId)])
 			);
 			await deleteFindings(db, home.brainId, [elsewhere]);
+
+			// A pair no pass selects, whose quote is gone from this brain's page.
+			const far = 'wiki/misc/garden.md';
+			await upsertFindings(
+				db,
+				home.brainId,
+				[
+					{
+						...row,
+						key: 'conflict:far-home',
+						linkedKey: 'conflict:far-other',
+						paths: [far],
+
+						quotes: [{ path: far, text: 'no longer written here' }],
+						runId: 'earlier'
+					}
+				],
+				NOW
+			);
+			await upsertFindings(db, other.brainId, [{ ...copy, key: 'conflict:far-other' }], NOW);
+			await advanceConsolidation({ ...base, newRunId: () => 'x2g' }, NOW);
+			check(
+				'a finished pass between brains removes a conflict whose quote is gone from both queues',
+				JSON.stringify(await keys(home.brainId)) === JSON.stringify([row.key]) &&
+					JSON.stringify(await keys(other.brainId)) === JSON.stringify([copy.key]),
+				JSON.stringify([await keys(home.brainId), await keys(other.brainId)])
+			);
 		}
 
 		await other.store.write(other.locator, {
