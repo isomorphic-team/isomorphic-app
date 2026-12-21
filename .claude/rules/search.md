@@ -50,8 +50,10 @@ weighted, then path. `pnpm test:search` pins it on real FTS5 in `node:sqlite`.
 
 ## Across brains
 
-`scope: 'all'` on `search_pages` fans out: `searchBrains` runs each brain's `index.search` and
-`mergeBrainResults` (`search.ts`) folds them. `searchTargets` (`librarian.ts`) picks the brains.
+`scope: 'all'` on `search_pages` fans out over every brain the caller can reach, and
+`scope: 'org'` over those in the organization of the brain the call resolved to.
+`searchTargets` (`librarian.ts`) picks the brains, `searchBrains` runs each one's
+`index.search`, and `mergeBrainResults` (`search.ts`) folds the results.
 
 - **Ranking stays per brain**: a score is relative to its corpus.
 - **Only the ACTIVE brain keeps the freshness guarantee**; the others are served from what is

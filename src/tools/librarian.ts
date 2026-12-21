@@ -957,16 +957,18 @@ export interface LibrarianDeps {
 }
 
 // Which brains a search runs over. The active brain always leads, so it wins the
-// round-robin under the global cap and reads first in the output. `key` is the
-// content-index key (`brain_id`); `handle` is what a hit reports as its brain, the
-// handle a follow-up read_page passes back.
+// round-robin under the global cap and reads first in the output. `within: 'org'` keeps to
+// the organization of the brain the call resolved to, and to that brain alone when its
+// organization is not known. `key` is the content-index key (`brain_id`); `handle` is what
+// a hit reports as its brain, the handle a follow-up read_page passes back.
 //
 // Exported only so `pnpm test:search` can call it. This is the function that DECIDES
 // which brains a fan-out reaches, and therefore whose content can appear in one answer;
 // leaving it private would have put that decision somewhere no test could reach.
 export async function searchTargets(
 	ctx: BrainContext,
-	deps: LibrarianDeps | undefined
+	deps: LibrarianDeps | undefined,
+	within: 'org' | 'all' = 'all'
 ): Promise<{ key: string; handle: string; label: string }[]> {
 	const here = {
 		key: ctx.brainId,
@@ -977,6 +979,7 @@ export async function searchTargets(
 	try {
 		const rest = (await deps.listBrains())
 			.filter((b) => b.brain_id !== here.key)
+			.filter((b) => within === 'all' || (!!ctx.orgId && b.org_id === ctx.orgId))
 			.map((b) => ({ key: b.brain_id, handle: b.id, label: brainLabel(b) }));
 		return [here, ...rest];
 	} catch {
@@ -1883,7 +1886,7 @@ export function registerLibrarianTools(
 			// It also states that a question works, since a model tends to arrive
 			// assuming search takes keywords only.
 			description:
-				'search_pages: for counts, groups or evidence from dated records use records with table, from and through. Omit query. Discover tables via list_pages with tables: true. For pages use full-text search across a brain\'s wiki pages, case-insensitive. Takes a phrase, a question, or a single term: the query is split into words and pages are ranked by how many of them they carry, so "who owns the referral program" works as well as "referral". Returns the best matching lines, best page first, each with its page path and line number. By default it searches the brain you are in. Pass scope: "all" to search every brain you can reach in one call, which is how to find something when you are not sure which brain holds it; every result then names the brain it came from. For a declared source use validate with focus "ownership". Pass a structuredContent.references entry unchanged to read_page for an exact, access-checked read. Results from other brains are served from the search index and can lag a very recent edit there; read_page on any hit always returns the authoritative page.',
+				'search_pages: for counts, groups or evidence from dated records use records with table, from and through. Omit query. Discover tables via list_pages with tables: true. For pages use full-text search across a brain\'s wiki pages, case-insensitive. Takes a phrase, a question, or a single term: the query is split into words and pages are ranked by how many of them they carry, so "who owns the referral program" works as well as "referral". Returns the best matching lines, best page first, each with its page path and line number. By default it searches the brain you are in. When you are not sure which brain holds something, pass scope: "org" to search every brain you can reach in this brain\'s organization, or scope: "all" to search across all your organizations; every result then names the brain it came from. For a declared source use validate with focus "ownership". Pass a structuredContent.references entry unchanged to read_page for an exact, access-checked read. Results from other brains are served from the search index and can lag a very recent edit there; read_page on any hit always returns the authoritative page.',
 			inputSchema: z.object({
 				brain: brainArg,
 				records: recordSearch
@@ -1899,10 +1902,10 @@ export function registerLibrarianTools(
 						'Restrict to a path prefix, e.g. "internal/frameworks/". Defaults to all content.'
 					),
 				scope: z
-					.enum(['brain', 'all'])
+					.enum(['brain', 'org', 'all'])
 					.optional()
 					.describe(
-						'"brain" (default) searches one brain: the one named by `brain`, else the active one. "all" searches every brain you can reach, and each result names its brain. Use "all" when you do not know which brain holds what you are after.'
+						'"brain" (default) searches one brain: the one named by `brain`, else the active one. "org" searches the brains you can reach in that brain\'s organization. "all" searches every brain you can reach, in any organization. With "org" and "all" each result names its brain. Prefer "org" when the work belongs to one organization: it keeps other organizations\' pages out of the results.'
 					),
 				expect: z
 					.string()
@@ -1914,8 +1917,9 @@ export function registerLibrarianTools(
 		},
 		async ({ query, prefix, brain, scope, expect, records }) => {
 			const ctx = await getContext({ brain });
+			const across = scope === 'org' || scope === 'all' ? scope : undefined;
 			if (records) {
-				if (query !== undefined || prefix !== undefined || scope === 'all' || expect !== undefined)
+				if (query !== undefined || prefix !== undefined || across || expect !== undefined)
 					return fail('For records omit query, prefix, expect and cross-brain scope.');
 				return searchRecords(ctx, records);
 			}
@@ -1931,7 +1935,7 @@ export function registerLibrarianTools(
 			// followed by a fresh read is correct behaviour for a search.
 			const { truncated } = await index.ensureFresh(store, locator, config);
 
-			const targets = await searchTargets(ctx, scope === 'all' ? deps : undefined);
+			const targets = await searchTargets(ctx, across && deps, across);
 			const wide = targets.length > 1;
 			const byKey = new Map(targets.map((t) => [t.key, t]));
 
@@ -1979,7 +1983,9 @@ export function registerLibrarianTools(
 			const probe = expect && here ? scoreProbe(query, expect, here.hits, perBrain) : null;
 			const probeNote = probe ? `\n\n${describeProbe(probe)}` : '';
 
-			const where = wide ? ` across ${targets.length} brains` : '';
+			const where = wide
+				? ` across ${targets.length} brains${across === 'org' ? ' in this organization' : ''}`
+				: '';
 			if (hits.length === 0) {
 				return {
 					...ok(
@@ -1987,34 +1993,32 @@ export function registerLibrarianTools(
 					),
 					structuredContent: {
 						hits: [],
-						...(scope === 'all' ? { references: [] } : {}),
+						...(across ? { references: [] } : {}),
 						terms,
 						pagesMatched: 0,
 						probe,
-						scope: wide ? 'all' : 'brain'
+						scope: wide && across ? across : 'brain'
 					} satisfies SearchWire
 				};
 			}
 			const capped = found.budgetHit ? ` (the top ${opts.max})` : '';
-			// Keep attribution on every all-brain hit, including when only one brain is available.
+			// Keep attribution on every hit of a cross-brain search, including when only one brain is available.
 			const lines = hits
 				.map(
 					(h) =>
-						(scope === 'all' ? `${h.brainLabel} [${h.brain}] · ` : '') +
-						`${h.path}:${h.line}: ${h.text}`
+						(across ? `${h.brainLabel} [${h.brain}] · ` : '') + `${h.path}:${h.line}: ${h.text}`
 				)
 				.join('\n');
-			const references =
-				scope === 'all'
-					? [
-							...new Map(
-								hits.map(({ brain, path }) => [
-									brain + '\0' + path,
-									{ brain, path, exact: true as const }
-								])
-							).values()
-						]
-					: undefined;
+			const references = across
+				? [
+						...new Map(
+							hits.map(({ brain, path }) => [
+								brain + '\0' + path,
+								{ brain, path, exact: true as const }
+							])
+						).values()
+					]
+				: undefined;
 			const pagesShown = references?.length ?? here?.pagesShown ?? 0;
 			const elision = wide
 				? `\nOther brains are searched from the index. Use read_page with the bracketed brain, path and exact: true for the live source.`
@@ -2032,7 +2036,7 @@ export function registerLibrarianTools(
 					terms,
 					pagesMatched: found.pagesMatched,
 					probe,
-					scope: wide ? 'all' : 'brain'
+					scope: wide && across ? across : 'brain'
 				} satisfies SearchWire
 			};
 		}

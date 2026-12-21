@@ -186,7 +186,7 @@ A person asks about their own work, people, customers or decisions.
 | Step    | Today                                                            | Surface                           |
 | ------- | ---------------------------------------------------------------- | --------------------------------- |
 | Trigger | A question specific to this person or organization               | The conversation                  |
-| Find    | Search the active brain, or every reachable brain                | `search_pages` (`scope: "all"`)   |
+| Find    | Search one brain, one organization, or every reachable brain     | `search_pages` (`scope`)          |
 | Read    | The agent reads the pages it needs to reason over                | `read_page`                       |
 | Show    | The person sees the page the answer came from                    | `view_page`, the app, the web app |
 | Lists   | A listing or count is computed from links and fields, never kept | `okf-view` blocks                 |

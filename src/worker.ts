@@ -1269,7 +1269,7 @@ class McpSession {
 		// commit) and all responses speak in wiki terms, never git terms. See
 		// src/tools/librarian.ts.
 		// `listBrains` is what lets search_pages fan out over every brain the caller can
-		// reach (scope: "all"). It is the SAME dep the brain tools take below, deliberately:
+		// reach (scope: "org" or "all"). It is the SAME dep the brain tools take below, deliberately:
 		// the accessible set is one question with one answer, and a second way of computing
 		// it would eventually disagree with the switcher about which brains exist.
 		const orgChecks = orgPassDeps(this.env);
