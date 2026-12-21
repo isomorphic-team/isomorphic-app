@@ -370,6 +370,8 @@ export interface ConsolidationStepWire {
 		pairsSkipped: number;
 		pairsScreened: number;
 		pairsUnchanged: number;
+		// About how many pairs the pass has yet to check. Absent when it was not counted.
+		pairsLeft?: number;
 		findings: number;
 		costUsd: number;
 	} | null;
