@@ -1509,7 +1509,12 @@ console.log('\nreview_brain: what may run, and what validate says about the cont
 			startedAt: finishedAt,
 			finishedAt
 		});
-		await savePass(pdb, { brainId: 'a', kind: 'consolidation:all', orgId: 'o' }, run(0, 1000), 1000);
+		await savePass(
+			pdb,
+			{ brainId: 'a', kind: 'consolidation:all', orgId: 'o' },
+			run(0, 1000),
+			1000
+		);
 		await savePass(
 			pdb,
 			{ brainId: 'a', kind: 'consolidation:b', orgId: 'o', otherBrainId: 'b' },
@@ -1528,7 +1533,12 @@ console.log('\nreview_brain: what may run, and what validate says about the cont
 			fromOther?.pairsChecked === 220 && fromOther.against === 'one',
 			JSON.stringify(fromOther)
 		);
-		await savePass(pdb, { brainId: 'a', kind: 'consolidation:all', orgId: 'o' }, run(5, 3000), 3000);
+		await savePass(
+			pdb,
+			{ brainId: 'a', kind: 'consolidation:all', orgId: 'o' },
+			run(5, 3000),
+			3000
+		);
 		check(
 			'a later pass against all brains replaces it',
 			(await readContradictionPassAcross(pdb, 'a'))?.against === 'all'

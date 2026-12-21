@@ -1952,7 +1952,9 @@ console.log('\nconsolidation: one brain against another (12)');
 			// Put the page back and let the pass remember it, for the scheduled checks below.
 			await third.store.write(third.locator, {
 				message: 'Restore the third brain',
-				writes: [{ path: 'wiki/rates/acme.md', content: `# Acme engagement\n\nTHIRD-RATES ${LOW}\n` }]
+				writes: [
+					{ path: 'wiki/rates/acme.md', content: `# Acme engagement\n\nTHIRD-RATES ${LOW}\n` }
+				]
 			});
 			await advanceConsolidation({ ...base, against: everyone, newRunId: () => 'all4' }, NOW);
 
