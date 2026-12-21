@@ -38,6 +38,7 @@
 // The content index runs on a real SQLite database via node:sqlite in both modes,
 // shimmed to the D1 surface, so ensureFresh / loadResolvedGraph / backlinksTo run for
 // real exactly like prod.
+import type { AccessibleBrain } from '../src/lib/orgs.ts';
 import { McpServer } from '@modelcontextprotocol/server';
 import { d1Index, indexRefs, readPageShas } from '../src/lib/brain-index.ts';
 import { registerImportTools } from '../src/tools/importer.ts';
@@ -3567,6 +3568,9 @@ try {
 			{ ownership, org_checks: true },
 			{ ownership: { owns: [{ subject: 'Terms', path: 'docs/missing.md' }] } },
 			{ ownership: { owns: [{ subject: 'Terms', path: 'docs/../system.md' }] } },
+			{ ownership: { owns: [{ subject: 'Terms', path: 'docs/missing/' }] } },
+			{ ownership: { owns: [{ subject: 'Terms', path: '.isomorphic/' }] } },
+			{ ownership: { owns: [{ subject: 'Terms', path: '/' }] } },
 			{ ownership: { owns: [...owns, { subject: 'executed agreements', path }] } },
 			{ ownership: { watches: ['Executed agreements'] } },
 			{ ownership: { own: owns } }
@@ -3603,6 +3607,67 @@ try {
 				JSON.stringify(source?.sc.ownedSubjects) === '["Executed agreements"]',
 			result.text
 		);
+		const wide = await callBrain('configure_brain', {
+			ownership: { owns: [{ subject: 'Documents', path: 'docs/' }] }
+		});
+		await settledHead();
+		const child = await call('read_page', { path });
+		check(
+			'a folder can be declared, and a page under it reports the subject',
+			!wide.isError && JSON.stringify(child.sc.ownedSubjects) === '["Documents"]',
+			wide.text
+		);
+
+		// A disagreement already in the queue names the owner in both surfaces that list it.
+		const far = { brain_id: 'b-e2e-far', id: 'far-1a2b3c', name: 'Far' } as AccessibleBrain;
+		await call('validate', {});
+		const version = (await readPageShas(indexDb, brainId)).get(path) ?? '';
+		await upsertFindings(db as never, brainId, [
+			{
+				key: 'conflict:owned',
+				kind: 'conflict',
+				paths: [path],
+				headline: 'The notice period differs.',
+				evidence: [],
+				proposal: null,
+				scores: null,
+				pageShas: { [path]: version },
+				runId: 'r-owned',
+				clusterId: null,
+				authorUserId: null,
+				other: { brainId: far.brain_id, path: 'wiki/far.md', sha: 's' }
+			}
+		]);
+		const pairServer = new McpServer({ name: 'e2e-ownership', version: '0.0.0' });
+		const pairContext = async () => {
+			const ctx = await getContext();
+			return {
+				...ctx,
+				openIndex: (id: string) =>
+					id === far.brain_id
+						? ({ pageShas: async () => new Map([['wiki/far.md', 's']]) } as never)
+						: ctx.openIndex(id)
+			};
+		};
+		const deps = {
+			listBrains: async () => [far],
+			readOwnership: async () => ({ owns: [], watches: [] })
+		};
+		registerLibrarianTools(pairServer, pairContext, deps);
+		registerBrainApp(pairServer, pairContext, { webBaseUrl: WEB_BASE, deps });
+		const pair = await connect(pairServer);
+		const listed = await pair.call('validate', {});
+		const screen = await pair.call('view_review', {});
+		const verdict = 'the page to fix is wiki/far.md in';
+		check(
+			'validate and Review both say the owner’s version stands and which page to fix',
+			listed.text.includes('This brain declares it owns "Documents"') &&
+				listed.text.includes(verdict) &&
+				JSON.stringify(screen.sc.open).includes(verdict),
+			listed.text
+		);
+		await pair.close();
+		await deleteFindings(db as never, brainId, ['conflict:owned']);
 	}
 
 	// ---- --github: writes on a protected branch join one pull request ----------

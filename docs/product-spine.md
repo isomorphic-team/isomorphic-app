@@ -57,7 +57,7 @@ Each is useful without the ones above it, and none replaces the one below.
 | Level                          | The team gets                                                                                       | The failure it fixes                                                                                                                          | State                                                                                |
 | ------------------------------ | --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
 | 1. A brain kept true           | One brain its agent writes and keeps: one page per concept, links that survive moves, live listings | Knowledge never written down, and notes that rot once they are                                                                                | Built                                                                                |
-| 2. Brains that agree           | Each function's brain owns its facts; the organization is one thing with one list of what is open   | A fact restated in two brains drifts, and each brain still validates clean. An organization is a set of brains plus permissions, nothing more | Built in part: contradictions between brains and the organization's scheduled checks |
+| 2. Brains that agree           | Each function's brain owns its facts; the organization is one thing with one list of what is open   | A fact restated in two brains drifts, and each brain still validates clean. An organization is a set of brains plus permissions, nothing more | Built in part: contradictions between brains, ownership and the scheduled checks     |
 | 3. An organization that learns | A declared intent, expectations written down, and a loop that compares them with what happened      | Events nobody records, expectations spoken in meetings and never written, and no way to be surprised, so no way to learn                      | Proposed. Built: the expectation fields and the findings raised on their check dates |
 
 ### Why roles across functions
@@ -176,7 +176,8 @@ Where the vision takes it:
 Open seams:
 
 - Weekly review reads the dedicated record index. Editors can preview table rows in `sync_records` and request per-item approval in a supporting MCP client.
-- Nothing tells the agent which brain owns a fact, so it writes in whichever brain is active.
+- A brain can declare the subjects it owns, and `validate` with `focus: "ownership"` finds the
+  owner, but no write checks it, so the agent still writes in whichever brain is active.
 
 ## 2. Answer from what we know
 
@@ -204,7 +205,7 @@ Open seams:
   `webUrl` when the call names a brain. The page linked to does not list it as a backlink, and
   moving that page leaves the link for `validate` to report.
 - When two brains state a fact differently, search returns both with nothing to say which
-  stands.
+  stands. Ownership shows on the page once it is read, and in `validate`.
 
 ## 3. Keep it true
 
@@ -254,8 +255,9 @@ Open seams:
   checks the box and records the answer on the same line. For longer or repeated questions,
   edit the source page. The next read drops answered questions.
 - Questions kept elsewhere by a brain's own convention are still outside this list.
-- A contradiction between brains has no rule for which side stands, because no brain declares
-  what it owns.
+- A contradiction between brains names the side that owns the subject, when exactly one of the
+  two pages is covered by a declaration. The finding is still in both queues, not only the
+  copy's, and a disagreement inside one brain has no such rule.
 - Nothing prevents a leak: the guard records after the write lands, so the path from a
   detection to a fix runs through a brain admin opening `validate` or the Review screen.
 
