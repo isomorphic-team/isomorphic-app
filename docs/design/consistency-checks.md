@@ -306,6 +306,10 @@ Roadmap step 2 extends the `validate` / `resolve` pattern into one findings queu
   coverage line shows progress, and a gateway refusal still stops the pass as `stopped`. The push
   webhook and `review_brain` start the same job. The driver is a Cloudflare Queue or a cron
   trigger, not a Durable Object.
+- **What is left.** Each unfinished step's reply says about how many pairs the pass has yet to
+  check (`pairsLeft`). Counting them plans every pair, about 6 seconds of CPU on the slowest
+  local folder timed (548 pages, 2.9 MB), so a pass counts once, in its first step, and each
+  step takes off what it settled. Edits made while a pass runs are not in the count.
 - **Between two brains (C8).** `review_brain` with `check: "contradictions"` and `against`
   runs the same pass over the pages of two brains in one organization, pairing a page only
   with pages of the other brain: each page's three best search hits on its title there, in

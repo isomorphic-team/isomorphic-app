@@ -1325,6 +1325,111 @@ console.log('\nconsolidation: each step is bounded by time (10)');
 	}
 }
 
+console.log('\nconsolidation: how many pairs are left');
+{
+	const src = await mkdtemp(join(tmpdir(), 'ee-left-'));
+	// One pair on its own, first, so a batch of six ends inside a page's three pairs.
+	await writeFile(join(src, 'a1.md'), '# Harbor dinner\n\nThe harbor dinner is in May.\n');
+	await writeFile(join(src, 'a2.md'), '# Harbor dinner\n\nThe harbor dinner is in June.\n');
+	for (let n = 1; n <= 40; n++) {
+		await writeFile(
+			join(src, `p${String(n).padStart(2, '0')}.md`),
+			`# Acme rate plan ${n}\n\nThe rate is ${n}.\n`
+		);
+	}
+	const brain = await openFolderAsBrain(src, 'wiki');
+	const db = brain.db as unknown as D1Database;
+	try {
+		// The pages of each pair sent to the model, in order.
+		let asked: string[] = [];
+		// The gateway refuses from this call on.
+		let refuseAt = Infinity;
+		const base = {
+			db,
+			index: d1Index(brain.indexDb as unknown as D1Database)(brain.brainId),
+			brainId: brain.brainId,
+			orgId: 'o1',
+			config: brain.config,
+			store: brain.store,
+			repo: brain.locator,
+			gateway: {
+				async chatJson<T>(_system: string, user: string) {
+					if (asked.length >= refuseAt) throw new GatewayRefused('over-cap');
+					asked.push([...user.matchAll(/path="([^"]+)"/g)].map((m) => m[1]).join('|'));
+					return { value: { claims: [] } as T, model: HAIKU_MODEL, costUsd: 0 };
+				}
+			}
+		};
+		// Runs a pass to its end and returns, for each step, the count it gave and how many
+		// checks had been made by then.
+		const runToEnd = async (label: string, fresh: boolean, oneBatch: boolean) => {
+			asked = [];
+			const steps: { left?: number; asked: number; text: string }[] = [];
+			let status = 'running';
+			while (status !== 'done' && steps.length < 100) {
+				let tick = 0;
+				const s = await advanceConsolidation(
+					{
+						...base,
+						fresh: fresh && steps.length === 0,
+						newRunId: () => label,
+						clock: () => (oneBatch && tick++ > 0 ? STEP_TIME_MS : 0)
+					},
+					NOW
+				);
+				status = s.status;
+				refuseAt = Infinity;
+				steps.push({ left: s.pairsLeft, asked: asked.length, text: consolidationStepText(s) });
+			}
+			return steps;
+		};
+		// The count is the pairs the later steps check, a pair checked twice counted once.
+		const exact = (steps: { left?: number; asked: number }[]) =>
+			steps.length > 2 && steps.every((s) => s.left === new Set(asked.slice(s.asked)).size);
+
+		refuseAt = 10;
+		const first = await runToEnd('remembering', false, false);
+		check(
+			'every step says how many pairs the pass has yet to check, a refused one included',
+			exact(first) && first[0].asked < 48,
+			JSON.stringify(first.map(({ left, asked: n }) => [left, n]))
+		);
+		check(
+			'the reply gives the count while pairs are left, and not once the pass is done',
+			first[0].text.includes(` About ${first[0].left} pair(s) left.`) &&
+				!first.at(-1)!.text.includes('left.'),
+			first[0].text
+		);
+		const cut = await runToEnd('cut', true, true);
+		check(
+			"and so does a fresh pass cut inside a page's pairs, which checks some of them twice",
+			exact(cut) && asked.length > new Set(asked).size,
+			JSON.stringify(cut.map(({ left, asked: n }) => [left, n]))
+		);
+		// Every page changed: a pass that remembers, cut the same way.
+		for (let n = 1; n <= 40; n++) {
+			await brain.store.write(brain.locator, {
+				message: 'edit',
+				writes: [
+					{
+						path: `wiki/p${String(n).padStart(2, '0')}.md`,
+						content: `# Acme rate plan ${n}\n\nThe rate is now ${n}.\n`
+					}
+				]
+			} as never);
+		}
+		const edited = await runToEnd('edited', false, true);
+		check(
+			'and a pass cut there that remembers what it checked',
+			exact(edited),
+			JSON.stringify(edited.map(({ left, asked: n }) => [left, n]))
+		);
+	} finally {
+		await brain.cleanup();
+		await rm(src, { recursive: true, force: true });
+	}
+}
+
 console.log('\nconsolidation: a pass remembers what it checked (11)');
 {
 	const pairOf = (prompt: string) =>

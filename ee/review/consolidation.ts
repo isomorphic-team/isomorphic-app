@@ -753,6 +753,9 @@ export interface ConsolidationState {
 	// Pairs skipped because neither page, nor the check itself, changed since they were
 	// last checked. Their findings stand as they were.
 	pairsUnchanged: number;
+	// About how many pairs the pass has yet to check: counted once, when it starts, and taken
+	// down by each step, so an edit made while it runs is not in it. Absent until counted.
+	pairsLeft?: number;
 	// Pages left out of this step because they are marked deprecated, both brains counted.
 	pagesDeprecated: number;
 	// A pass that ignores what earlier passes checked, set when it starts.
@@ -769,6 +772,7 @@ type Counters = Pick<
 	| 'pairsSkipped'
 	| 'pairsScreened'
 	| 'pairsUnchanged'
+	| 'pairsLeft'
 	| 'pagesDeprecated'
 	| 'fresh'
 	| 'findings'
@@ -976,6 +980,14 @@ export async function advanceConsolidation(
 		(pair) => !unchanged(pair),
 		!!t.against
 	);
+	// How many pairs the pass has left to check. Planning them all reads every page against
+	// every other, so it is done once a pass, and each step then takes off what it settled.
+	const costly = (pairs: StepPlan['pairs']) => pairs.filter((p) => !unchanged(p.pair)).length;
+	const leftBefore = plan.done
+		? costly(plan.pairs)
+		: (state.pairsLeft ??
+			costly(plan.pairs) +
+				costly(planStep(pages, partners, plan.last, Infinity, undefined, !!t.against).pairs));
 	const knownFacts = await readFactLabels(t.db, t.brainId);
 	const found: QueueFinding[] = [];
 	// The copies of findings between two brains, by the brain whose queue each goes into.
@@ -1136,9 +1148,18 @@ export async function advanceConsolidation(
 		state.cursor = before.at(-1)?.source ?? state.cursor;
 		state.status = stoppedReason ? 'stopped' : 'running';
 		state.stoppedReason = stoppedReason;
+		// The next step plans the pairs after the cursor again. It checks those this step
+		// remembered only in a pass that ignores what is remembered.
+		const settled = new Set(state.fresh ? [] : checked);
+		const again = plan.pairs.slice(before.length).filter((p) => {
+			const m = memory(p.pair);
+			return !m || !settled.has(m);
+		});
+		state.pairsLeft = Math.max(0, leftBefore - costly(plan.pairs) + costly(again));
 	} else {
 		state.cursor = plan.last;
 		state.status = plan.done ? 'done' : 'running';
+		state.pairsLeft = plan.done ? 0 : Math.max(0, leftBefore - costly(plan.pairs));
 	}
 	await saveRun(t.db, scope, state, now);
 	return state;
@@ -1179,7 +1200,9 @@ export function consolidationStepText(s: ConsolidationState, against?: string): 
 	const deprecated = s.pagesDeprecated
 		? ` ${s.pagesDeprecated} page(s) marked deprecated were left out.`
 		: '';
-	const counts = `${s.pairsChecked} page pair(s) checked${screened}, ${s.pairsSkipped} skipped, ${s.findings} conflict finding(s), ${cost} spent.${unchanged}${deprecated}`;
+	// Nothing is said when the count is not known, or when edits since it was taken used it up.
+	const left = s.status !== 'done' && s.pairsLeft ? ` About ${s.pairsLeft} pair(s) left.` : '';
+	const counts = `${s.pairsChecked} page pair(s) checked${screened}, ${s.pairsSkipped} skipped, ${s.findings} conflict finding(s), ${cost} spent.${left}${unchanged}${deprecated}`;
 	if (s.status === 'done') return `${name} finished: ${counts} validate lists the findings.`;
 	if (s.status === 'stopped') {
 		return `${name} stopped: ${stopText(s.stoppedReason)}. ${counts} ${call} to resume once that changes.`;
@@ -1197,6 +1220,7 @@ export function consolidationWire(s: ConsolidationState): ConsolidationStepWire[
 		pairsSkipped: s.pairsSkipped,
 		pairsScreened: s.pairsScreened,
 		pairsUnchanged: s.pairsUnchanged,
+		...(s.pairsLeft === undefined ? {} : { pairsLeft: s.pairsLeft }),
 		findings: s.findings,
 		costUsd: s.costUsd
 	};
