@@ -790,10 +790,19 @@ console.log('\nconsolidation: a pass over an indexed brain (7)');
 {
 	const src = await mkdtemp(join(tmpdir(), 'ee-brain-'));
 	const write = (rel: string, text: string) => seed(src, rel, text);
+	const staleView = [
+		'```okf-view',
+		'kind: pages',
+		'```',
+		'',
+		SNAPSHOT_BEGIN,
+		'| obsoletequartz |',
+		SNAPSHOT_END
+	].join('\n');
 	const LOW = 'The day rate for Acme engagement is $1,200 per day.';
 	const HIGH = 'As of 2026-01 the Acme engagement day rate is $1,500 per day.';
 	await write('people/acme-engagement.md', `# Acme engagement\n\n${LOW}\n`);
-	await write('clients/acme.md', `# Acme engagement terms\n\n${HIGH}\n`);
+	await write('clients/acme.md', `# Acme engagement terms\n\n${HIGH}\n${staleView}\n`);
 	await write(
 		'notes/acme-keys.md',
 		'# Acme engagement keys\n\n-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----\n'
@@ -873,6 +882,10 @@ console.log('\nconsolidation: a pass over an indexed brain (7)');
 		check(
 			'the step text says it finished',
 			consolidationStepText(s).startsWith('Consolidation finished')
+		);
+		check(
+			'review compares the authored agreement without the stale snapshot',
+			prompts.some((p) => p.includes(HIGH)) && !prompts.some((p) => p.includes('obsoletequartz'))
 		);
 		const full = new Set(prompts);
 

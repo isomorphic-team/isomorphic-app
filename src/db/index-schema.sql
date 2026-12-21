@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS brain_pages (
   title     TEXT,
   blob_sha  TEXT NOT NULL,
   content   TEXT NOT NULL,
+  search_content TEXT, -- optional FTS override without generated snapshots
   PRIMARY KEY (brain_id, path)
 );
 CREATE INDEX IF NOT EXISTS brain_pages_brain_idx ON brain_pages (brain_id);

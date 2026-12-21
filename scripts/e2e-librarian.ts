@@ -1559,6 +1559,34 @@ try {
 		`${withoutExpect.text.split('\n')[0]} vs ${r.text.split('\n')[0]}`
 	);
 
+	// Journey: a client changes while the saved directory still shows the old name.
+	{
+		const child = 'wiki/partners/quartz.md',
+			directory = 'wiki/partner-directory.md';
+		const rename = async (title: string) =>
+			call('write_page', { path: child, title, content: '# ' + title + '\n' });
+		await rename('Oldquartz');
+		const saved = await call('write_page', {
+			path: directory,
+			title: 'Partner directory',
+			content:
+				'# Partner directory\n\n```okf-view\nkind: pages\nunder: wiki/partners/\nas: table\ncolumns: [title]\n```\n'
+		});
+		await rename('Newquartz');
+		const stale = await call('search_pages', { query: 'Oldquartz' });
+		const current = await call('search_pages', { query: 'Newquartz' });
+		const live = await call('read_page', { path: directory });
+		check(
+			'MCP journey: find the current source and read the live directory without a stale search hit',
+			(await fileText(directory))?.includes('Oldquartz') === true &&
+				!stale.isError &&
+				!stale.text.includes(directory) &&
+				current.text.includes(child) &&
+				live.text.includes('Newquartz') &&
+				!live.text.includes('Oldquartz'),
+			[saved.text, stale.text, current.text, live.text].join('\n')
+		);
+	}
 	// ---- page version and web URLs ----
 	//
 	// A render carries the blob sha of the page it renders, so the viewer can tell a
