@@ -29,7 +29,6 @@ import {
 	orgPassTotals,
 	orgPassStart
 } from '../src/lib/org-pass.ts';
-import { SNAPSHOT_BEGIN, SNAPSHOT_END } from '../src/lib/view-directives.ts';
 import {
 	parseReviewLedger,
 	serializeReviewLedger,
