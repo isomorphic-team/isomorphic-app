@@ -38,8 +38,9 @@ FTS5 in `node:sqlite`.
   term with `bm25()`, each term, the phrase) go as one `db.batch` and the lines as a second
   statement: two round trips (three on the prefix retry), pinned by `pnpm test:index`. A new
   statement in a search goes in a batch.
-- **A match only in a frontmatter key is not a shown line** (`linesFromHighlight`). The key still
-  counts toward the page's rank: dropping keys from the index moved no measured result.
+- **A frontmatter key with no value on its line (`sources:`) is not a shown line**
+  (`linesFromHighlight`). One with a value is: `owner: Dana` answers "owner". Both count toward the
+  page's rank: dropping keys from the index moved no measured result.
 - **The response says what it left out** (`elisionNote`) and which terms it searched.
 - **Each search logs one `search` JSON line** (`timedSearch`, `src/lib/search-engine.ts`):
   terms, pages matched, milliseconds. Never a query, a path or a brain.

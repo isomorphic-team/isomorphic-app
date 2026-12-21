@@ -765,10 +765,28 @@ function brain(id: string, name: string): AccessibleBrain {
 		].join('\n')
 	);
 	check(
-		'fts: a match in a frontmatter key is not a matching line, and one in its value is',
-		keyed.map((l) => `${l.line}:${l.matched}`).join() === '7:2,3:1,4:1' &&
-			keyed[2].text === 'source: a source system',
+		'fts: a frontmatter key with no value is not a matching line, and one with a value is',
+		keyed.map((l) => `${l.line}:${l.matched}`).join() === '5:2,7:2,3:1,4:1' &&
+			keyed[3].text === 'source: a source system',
 		JSON.stringify(keyed)
+	);
+	const { db: fields, sqlite: fieldsSql } = localD1(':memory:', INDEX_MIGRATIONS_DIR);
+	fieldsSql
+		.prepare(
+			'INSERT INTO brain_pages (brain_id, path, title, blob_sha, content) VALUES (?, ?, ?, ?, ?)'
+		)
+		.run(
+			BRAIN,
+			'wiki/northwind.md',
+			'Northwind',
+			'sha',
+			'---\ntype: account\nowner: Dana\n---\n# Northwind\n' + 'Northwind buys widgets.\n'.repeat(20)
+		);
+	const owner = await searchIndexFts(fields, BRAIN, 'northwind owner', undefined, 50);
+	check(
+		'fts: a search naming a frontmatter field shows its value, on a page with many other matches',
+		owner.hits.some((h) => h.text === 'owner: Dana'),
+		JSON.stringify(owner.hits)
 	);
 	check(
 		'fts: a page with no frontmatter keeps every line, and so does an unclosed block',

@@ -52,8 +52,8 @@ export function rankFtsPages(signals: FtsSignal[], terms: number): FtsSignal[] {
 		);
 }
 
-// A frontmatter line's key, in `highlight()` output: a match inside it carries the markers.
-const FRONTMATTER_KEY = new RegExp(`^\\s*(?:- )?[\\w${HL_OPEN}${HL_CLOSE} -]+:(?=\\s|$)`);
+// A frontmatter key alone on its line, in `highlight()` output: a match inside it carries the markers.
+const BARE_KEY = new RegExp(`^\\s*(?:- )?[\\w${HL_OPEN}${HL_CLOSE} -]+:\\s*$`);
 
 export interface FtsLine {
 	line: number;
@@ -65,8 +65,9 @@ export interface FtsLine {
 /**
  * The matching lines of a page, from `highlight()` output over its content: best first
  * (more distinct matched words, then earlier). Matching is the tokenizer's own, so a line
- * is found exactly when FTS5 would match it, stemming included. A match in a frontmatter
- * key (`sources:`) does not count: the key says how the page is filed, not what it says.
+ * is found when FTS5 would match it, stemming included. The exception is a frontmatter key
+ * with no value on its line (`sources:`), which says nothing. A key with a value counts:
+ * `owner: Dana` answers a search for "owner".
  */
 export function linesFromHighlight(highlighted: string): FtsLine[] {
 	const out: FtsLine[] = [];
@@ -75,8 +76,8 @@ export function linesFromHighlight(highlighted: string): FtsLine[] {
 	const rows = highlighted.split('\n');
 	const frontmatterEnd = rows[0].trim() === '---' ? rows.indexOf('---', 1) : -1;
 	rows.forEach((raw, i) => {
-		const said = i < frontmatterEnd ? raw.replace(FRONTMATTER_KEY, '') : raw;
-		const words = new Set([...said.matchAll(marked)].map((m) => m[1].toLowerCase()));
+		if (i < frontmatterEnd && BARE_KEY.test(raw)) return;
+		const words = new Set([...raw.matchAll(marked)].map((m) => m[1].toLowerCase()));
 		if (words.size === 0) return;
 		out.push({
 			line: i + 1,

@@ -107,7 +107,7 @@ Tried and dropped:
 - **Terms near each other** (`NEAR` over adjacent query terms). A gain with six terms, none
   with ten or more.
 - **Frontmatter keys left out of the index.** MRR moved by under 0.01 either way, for a second
-  stored copy of nearly every page. Keys are dropped from the shown lines instead.
+  stored copy of nearly every page. A key with no value on its line is dropped from the shown lines instead.
 - **More than twelve terms.** No gain at sixteen.
 
 Speed, on `node:sqlite` locally, not on D1 or in a Durable Object:
