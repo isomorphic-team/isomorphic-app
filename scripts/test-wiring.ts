@@ -306,6 +306,7 @@ const D1_INDEX_FUNCTIONS = [
 	'readPageShas',
 	'loadPageContents',
 	'loadResolvedGraph',
+	'loadBrainLinks',
 	'loadAllFields',
 	'loadFieldsFor',
 	'searchIndexFts'

@@ -1253,7 +1253,9 @@ class McpSession {
 		// ---------- list_pages + read_page ----------
 		// Defined in src/tools/core.ts so the local Node runtime registers the same
 		// two tools from the same source rather than a second copy.
-		registerCoreTools(server, (opts) => this.tenantContext(opts));
+		registerCoreTools(server, (opts) => this.tenantContext(opts), {
+			webBaseUrl: this.webBase()
+		});
 		registerMediaTools(server, (opts) => this.tenantContext(opts), {
 			assetLinks: () => assetLinkIssuer(this.env)
 		});

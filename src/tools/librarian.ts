@@ -85,6 +85,13 @@ import {
 	renderOpenFindings
 } from '../lib/open-findings.ts';
 import { brokenLinkReport, describeProbe } from '../lib/advisories.ts';
+import {
+	checkBrainLinks,
+	parseBrainLink,
+	uncheckedLinksNote,
+	type LinkedBrain
+} from '../lib/brain-links.ts';
+import { handleOfSlug } from '../lib/brain-slug.ts';
 import { scoreProbe } from '../lib/probe.ts';
 import { OKF_PAGE_STATUSES } from '../lib/page-patch.ts';
 import { elisionNote } from '../lib/search.ts';
@@ -1017,6 +1024,41 @@ export async function reachableBrains(
 	return out;
 }
 
+// The links from this brain to pages by web address, checked against the brains this caller
+// can open, as last indexed. A brain that cannot be read leaves its links unchecked.
+async function linksBetweenBrains(
+	ctx: Pick<BrainContext, 'index' | 'openIndex' | 'activeBrain'>,
+	here: { path: string }[],
+	deps: LibrarianDeps | undefined
+): Promise<ReturnType<typeof checkBrainLinks>> {
+	try {
+		const links = await ctx.index.brainLinks();
+		const wanted = new Set(links.map((l) => parseBrainLink(l.href)?.handle));
+		const brains = new Map<string, LinkedBrain>();
+		const own = handleOfSlug(ctx.activeBrain.id);
+		if (own)
+			brains.set(own, {
+				label: ctx.activeBrain.label || ctx.activeBrain.id,
+				paths: new Set(here.map((p) => p.path))
+			});
+		const listed = links.length ? await deps?.listBrains?.().catch(() => []) : [];
+		await Promise.all(
+			(listed ?? [])
+				.filter((b) => wanted.has(b.handle) && b.handle !== own)
+				.map(async (b) => {
+					const shas = await ctx
+						.openIndex(b.brain_id)
+						.pageShas()
+						.catch(() => null);
+					if (shas) brains.set(b.handle, { label: brainLabel(b), paths: new Set(shas.keys()) });
+				})
+		);
+		return checkBrainLinks(links, brains);
+	} catch {
+		return { broken: [], unchecked: 0 };
+	}
+}
+
 export function registerLibrarianTools(
 	server: McpServer,
 	getContext: (opts?: TenantOpts) => Promise<BrainContext>,
@@ -1603,6 +1645,12 @@ export function registerLibrarianTools(
 					(await focusedDue({ store, locator, config, index })) + truncationNote(truncated)
 				);
 			const resolved = await index.graph(config);
+			const across = await linksBetweenBrains(
+				{ index, openIndex, activeBrain },
+				resolved.pages,
+				deps
+			);
+			const broken = [...resolved.broken, ...across.broken];
 
 			const imports = await readImportLedgers(store, locator, config);
 			const loadOpen = () =>
@@ -1633,7 +1681,7 @@ export function registerLibrarianTools(
 						after,
 						finding,
 						pending: count,
-						broken: resolved.broken.length,
+						broken: broken.length,
 						truncated,
 						recordsPending
 					});
@@ -1643,8 +1691,8 @@ export function registerLibrarianTools(
 			}
 			// Every link that resolved to no page (see loadResolvedGraph), reported in
 			// two sections: files that aren't there, and names that match no page.
-			const problemSections = brokenLinkReport(resolved.broken, resolved.pages);
-			const problemCount = resolved.broken.length;
+			const problemSections = brokenLinkReport(broken, resolved.pages);
+			const problemCount = broken.length;
 			const pageCount = resolved.pages.length;
 
 			// Custom tools: report tool pages (under tools/) that can't register — a
@@ -1705,7 +1753,7 @@ export function registerLibrarianTools(
 				// Advisory only; link validation stands alone.
 			}
 
-			const extras = `${truncationNote(truncated)}${comingDueText}${draftHint}${pendingText}${toolText}${findingsText}${policyText}${VIEW_REVIEW_HINT}`;
+			const extras = `${uncheckedLinksNote(across.unchecked)}${truncationNote(truncated)}${comingDueText}${draftHint}${pendingText}${toolText}${findingsText}${policyText}${VIEW_REVIEW_HINT}`;
 			if (problemCount === 0) {
 				return ok(`Checked ${pageCount} page(s) — no broken links.${extras}`);
 			}

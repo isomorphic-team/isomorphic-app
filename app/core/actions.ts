@@ -40,6 +40,8 @@ import {
 	type Payload
 } from '../../src/lib/tool-payloads.ts';
 import type { View, Hit, BrainRow, OrgTarget, BrowseData } from './types.ts';
+import { parseBrainLink } from '../../src/lib/brain-links.ts';
+import { handleOfSlug } from '../../src/lib/brain-slug.ts';
 import { openLink, callTool, reviewRequest } from './host.ts';
 import { analyticsDays, type WebTarget } from './host-web.ts';
 import { isFolderNoteName, refreshOutcome } from './util.ts';
@@ -1026,7 +1028,7 @@ async function runSearch(query: string, scope?: 'all') {
 
 // Open a search hit. A fan-out result can name a brain other than the one you are in,
 // so the switch has to land BEFORE the fetch.
-async function openHit(hit: Hit) {
+async function openHit(hit: Pick<Hit, 'brain' | 'path'>) {
 	if (!hit.brain || hit.brain === activeBrain?.id) return navigateTo(hit.path);
 	const live = startLoad({
 		kind: 'loading',
@@ -1109,6 +1111,14 @@ function onProseClick(fromPath: string) {
 			else toast(`No page found for [[${target}]]`, true);
 		} else if (/^https?:/i.test(href)) {
 			e.preventDefault();
+			// A page in a brain on this person's list opens here. Any other goes to the
+			// browser, where the web app checks access.
+			const link = parseBrainLink(href);
+			if (link) {
+				await ensureBrainList();
+				const brain = brainList?.find((b) => handleOfSlug(b.id) === link.handle);
+				if (brain) return openHit({ brain: brain.id, path: link.path });
+			}
 			openLink(href);
 		} else if (href.endsWith('.md') || href.includes('.md#')) {
 			e.preventDefault();

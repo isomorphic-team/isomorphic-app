@@ -1047,6 +1047,7 @@ for (const backend of BACKENDS) {
 		}
 	};
 	const root = async () => (await reached()).storage_root ?? null;
+	const onGithub = await reached();
 	const first = await relocateBrain(db, scope, from, driveTarget, {
 		budget: 3,
 		fromRepository: true
@@ -1073,6 +1074,12 @@ for (const backend of BACKENDS) {
 			credentialFor(await reached()).kind === 'google-drive' &&
 			(await listed(driveStore())).sort().join() === (await listed(source)).sort().join(),
 		JSON.stringify([inDrive, folders, await binding(), await root()])
+	);
+
+	check(
+		'relocate: links to its pages keep working, since the brain keeps its handle',
+		/-[0-9a-f]{6}$/.test(onGithub.id) && (await reached()).id === onGithub.id,
+		JSON.stringify([onGithub.id, (await reached()).id])
 	);
 
 	// A copy begun toward one storage is not continued toward another.

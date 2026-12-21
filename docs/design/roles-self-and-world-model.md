@@ -84,13 +84,13 @@ one brain: the static page does two jobs, authored content and derived content, 
 content stored as static text is stale from the moment it is written. Drift between brains is
 the same defect at org scale. A restated fact is derived content.
 
-| Case                                     | Right answer                                     | State                                                      |
-| ---------------------------------------- | ------------------------------------------------ | ---------------------------------------------------------- |
-| A listing or count inside one brain      | A live view (`okf-view`)                         | Built                                                      |
-| An external source feeding a brain       | `sync_records`, with source-owned fields         | Built                                                      |
-| A reader who can reach both brains       | A link to the home page, not a copy              | Cross-brain search is built; cross-brain wikilinks are not |
-| A reader who cannot reach the home brain | Publishing: a declared, one-way, reconciled copy | Designed in [`brain-seams.md`](brain-seams.md), not built  |
-| A copy made by hand anyway               | Detection, after the fact                        | Consolidation, inside a brain or between two               |
+| Case                                     | Right answer                                     | State                                                     |
+| ---------------------------------------- | ------------------------------------------------ | --------------------------------------------------------- |
+| A listing or count inside one brain      | A live view (`okf-view`)                         | Built                                                     |
+| An external source feeding a brain       | `sync_records`, with source-owned fields         | Built                                                     |
+| A reader who can reach both brains       | A link to the home page, not a copy              | Built: cross-brain search, and links by web address       |
+| A reader who cannot reach the home brain | Publishing: a declared, one-way, reconciled copy | Designed in [`brain-seams.md`](brain-seams.md), not built |
+| A copy made by hand anyway               | Detection, after the fact                        | Consolidation, inside a brain or between two              |
 
 Prevention comes first and detection covers what prevention misses. Publishing is the only
 case where a copy is correct, and it is a copy with a disclosure filter: the question it
@@ -390,7 +390,8 @@ Each step is useful without the ones after it.
 4. **The org view.** Review and open questions across an org's brains. The first visible
    form of the view.
 5. **More kinds of open item:** question and obligation, not built. Prediction due is built as a finding `validate` computes, not as a queue kind.
-6. **Prevention.** Cross-brain wikilinks, then publishing.
+6. **Prevention.** Links between brains, built as web addresses
+   ([`brain-seams.md`](brain-seams.md), section 11), then publishing.
 7. **A scheduled org pass.** Built in a first form: an hourly run checks each brain that
    takes part against the others, as the organization and not as a person. Taking part is
    the first role declaration, `"charter": {"orgChecks": true}` in `.isomorphic.json`,

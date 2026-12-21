@@ -301,7 +301,7 @@ Each step is useful without the ones after it. Steps 1, 2 and 6 are core.
 
 1. **Records with the expectation fields, and the `prediction-due` item,** from the
    records-tables PRD. An executive can already record and be asked what happened.
-2. **Cross-brain wikilinks.** One meeting produces records in several inside brains, linked to
+2. **Links between brains,** built as web addresses. One meeting produces records in several inside brains, linked to
    one shared source.
 3. **The self declaration and the charter,** readable by the executive over MCP. A
    declaration is refused when a brain is already inside another self or the charter has no

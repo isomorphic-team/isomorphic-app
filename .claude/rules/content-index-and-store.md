@@ -1,6 +1,6 @@
 ---
 paths:
-  - "src/lib/{brain-index,brain-repo,brain-store-github,brain-config,brain-policy,brain-pass,links,wiki,write-coordinator}.ts"
+  - "src/lib/{brain-index,brain-repo,brain-store-github,brain-config,brain-policy,brain-pass,brain-links,links,wiki,write-coordinator}.ts"
   - "src/objects/**"
   - "src/local/**"
   - "src/db/index-schema.sql"
@@ -109,6 +109,9 @@ a derived index in D1 (`src/lib/brain-index.ts`, schema in `migrations/`).
   link MEANS is one pure rule in `src/lib/links.ts` (page, non-page file, broken, or
   unresolved), shared by the index and the dev harness so they cannot drift. Non-page content
   files (images, PDFs) are real references, kept apart from page edges.
+- **Links between brains are web addresses** (`src/lib/brain-links.ts`), found in the stored page
+  text when `validate` runs (`index.brainLinks`), never rows in `brain_links`. The viewer and
+  `validate` share `parseBrainLink`.
 - **Wikilinks: three lanes, one key** (`wikilinkKey`, `buildWikilinkIndex`, `resolveWikilink`
   in `wiki.ts`). The table and the lookup use the same key function, in order: path (every
   multi-segment suffix) → filename → title; ties go to the first page in path order. The app

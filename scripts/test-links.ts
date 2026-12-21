@@ -14,6 +14,7 @@
 
 import {
 	backlinksTo,
+	d1Index,
 	ensureFresh,
 	loadResolvedGraph,
 	type BrokenLink,
@@ -32,6 +33,13 @@ import {
 	wikilinkKey
 } from '../src/lib/wiki.ts';
 import { classifyMdLink } from '../src/lib/links.ts';
+import {
+	brainLinksIn,
+	checkBrainLinks,
+	parseBrainLink,
+	uncheckedLinksNote
+} from '../src/lib/brain-links.ts';
+import { webPathFor } from '../src/lib/web-app.ts';
 import { brokenLinkReport } from '../src/lib/advisories.ts';
 
 import { checker } from './check.ts';
@@ -583,6 +591,107 @@ console.log('\nLink resolution — how a [[wikilink]] finds its page\n');
 		'backlinks: split still available',
 		refs[0]?.mdCount === 2 && refs[0]?.wikiCount === 3,
 		JSON.stringify(refs[0])
+	);
+}
+
+// ---- links between brains: a page's web address ----
+{
+	console.log('\nlinks between brains');
+	const host = 'https://brain.example';
+	const at = (path: string, slug = 'legal-a1b2c3') => host + webPathFor(slug, path);
+	const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+	const terms = { handle: 'a1b2c3', path: 'wiki/terms.md' };
+
+	check('a page address names a brain and a path', same(parseBrainLink(at(terms.path)), terms));
+	check(
+		'a renamed brain, another host, a fragment and a query do not change the target',
+		same(parseBrainLink(at(terms.path, 'old-name-a1b2c3')), terms) &&
+			same(parseBrainLink('http://localhost:8787/b/a1b2c3/wiki/terms.md#fees'), terms) &&
+			same(parseBrainLink(`${at(terms.path)}?x=1`), terms)
+	);
+	const others = [
+		`${host}/b/legal-a1b2c3`,
+		`${host}/b/legal-a1b2c3?view=graph`,
+		`${host}/b/legal/wiki/terms.md`,
+		`${host}/docs/legal-a1b2c3/wiki/terms.md`,
+		'https://github.com/example-org/legal/blob/main/wiki/terms.md',
+		'../wiki/terms.md',
+		'javascript:alert(1)'
+	];
+	check(
+		'nothing else is one',
+		others.every((href) => parseBrainLink(href) === null)
+	);
+
+	const odd = at('wiki/Fees (2026) & más.md');
+	const text = [
+		'---',
+		`source: ${at('wiki/fm.md')}`,
+		'---',
+		`[Terms](${at(terms.path)}#fees "Terms"), again <${at(terms.path)}>, and [odd](${odd}).`,
+		`Bare ${at('wiki/bare.md')}. A [ref][r] and \`${at('wiki/code.md')}\`.`,
+		'',
+		`[r]: ${at('wiki/ref.md')}`,
+		'```',
+		at('wiki/fence.md'),
+		'```'
+	].join('\n');
+	check(
+		'found once each in links, bare text, definitions and frontmatter, never in code',
+		same(
+			brainLinksIn(text)
+				.map((href) => parseBrainLink(href)?.path)
+				.sort(),
+			['wiki/Fees (2026) & más.md', 'wiki/bare.md', 'wiki/fm.md', 'wiki/ref.md', 'wiki/terms.md']
+		),
+		JSON.stringify(brainLinksIn(text))
+	);
+
+	const brains = new Map([['a1b2c3', { label: 'Legal', paths: new Set([terms.path]) }]]);
+	const links = (...hrefs: string[]) => hrefs.map((href) => ({ source: 'wiki/a.md', href }));
+	const found = checkBrainLinks(links(at(terms.path), at('wiki/gone.md')), brains);
+	check(
+		'only the missing page is broken, and the report names its brain',
+		found.broken.length === 1 &&
+			found.unchecked === 0 &&
+			brokenLinkReport(found.broken, []).join().includes('no page at wiki/gone.md in "Legal"'),
+		JSON.stringify(found)
+	);
+	const hidden = checkBrainLinks(links(at('wiki/gone.md', 'secret-ffffff')), brains);
+	check(
+		'a brain the caller cannot open is counted, and neither named nor called broken',
+		hidden.broken.length === 0 &&
+			hidden.unchecked === 1 &&
+			!/secret|ffffff|gone/.test(uncheckedLinksNote(hidden.unchecked)) &&
+			uncheckedLinksNote(0) === ''
+	);
+	check(
+		'a folder the other index holds nothing of is unchecked, not broken',
+		checkBrainLinks(links(at('raw/call.md'), at('AGENTS.md')), brains).unchecked === 2
+	);
+
+	await indexAndResolve([
+		page('wiki/a.md', `See [Terms](${at(terms.path)}).`),
+		page('wiki/b.md', 'No links. /b/ is only text.'),
+		page('wiki/c.md', `Also ${at(terms.path)} and ${at('wiki/gone.md')}`)
+	]);
+	const index = d1Index(db)(brainId);
+	const stored = await index.brainLinks();
+	check(
+		'the index lists every link between brains with its page',
+		same(
+			stored.map((l) => `${l.source} ${parseBrainLink(l.href)?.path}`),
+			['wiki/a.md wiki/terms.md', 'wiki/c.md wiki/terms.md', 'wiki/c.md wiki/gone.md']
+		),
+		JSON.stringify(stored)
+	);
+	const many = Array.from({ length: 205 }, (_, i) =>
+		page(`wiki/p${String(i).padStart(3, '0')}.md`, at(terms.path))
+	);
+	await indexAndResolve(many);
+	check(
+		'past one batch, none is dropped',
+		(await d1Index(db)(brainId).brainLinks()).length === 205
 	);
 }
 
