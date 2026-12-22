@@ -24,7 +24,7 @@ import { classifyMdLink } from '../src/lib/links.ts';
 import { openQuestions, QUESTIONS_PATH, withDecisionEvidence } from '../src/lib/open-questions.ts';
 import { composeUpdate, planPageWrite } from '../src/lib/page-write.ts';
 import { MAX_FIELD_KEYS_PER_PAGE } from '../src/lib/brain-index.ts';
-import { uniqueAttachmentPath } from '../src/lib/media.ts';
+import { noFileAt, uniqueAttachmentPath } from '../src/lib/media.ts';
 import { renderViews, stripSnapshots, hasViews, type ViewContext } from '../src/lib/views.ts';
 // The REAL per-brain access rule (pure, no D1) so the sharing preview resolves
 // exactly like prod: org visibility + explicit grants, and org admins as stewards.
@@ -762,7 +762,7 @@ async function handleTool(name: string, args: Record<string, unknown>): Promise<
 		}
 		case 'read_media': {
 			const asset = assetsFor(bid)[path];
-			if (!asset) return errText(`No file at "${path}".`);
+			if (!asset) return errText(noFileAt(path));
 			const r = text(`${path} (${asset.mimeType})`);
 			// The bytes are opt-in on the server (they are for the app, not the model),
 			// so they are opt-in here. A harness that hands them over unasked would let
@@ -1548,6 +1548,12 @@ bridge.oncalltool = async (params) => {
 	// answer here would close it (see slowResultMode).
 	if ((slowResultMode || pendingInputMode) && params.name === 'list_pages')
 		await new Promise((r) => setTimeout(r, SLOW_LIST_MS));
+	// Tests break a tool by name: 'drop' gets no answer, any other text is the refusal.
+	const broken = (window as unknown as { __breakTools?: Record<string, string> }).__breakTools?.[
+		params.name
+	];
+	if (broken === 'drop') throw new Error('connection lost');
+	if (broken) return errText(broken);
 	return handleTool(params.name, (params.arguments ?? {}) as Record<string, unknown>);
 };
 // The model's side of the view's app tools: what a host lists from the open view and

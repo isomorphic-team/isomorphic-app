@@ -73,6 +73,11 @@ export function mediaTypeOf(path: string): string | undefined {
 	return MEDIA_TYPES[extensionOf(path)];
 }
 
+/** What `read_media` answers when the file is not there. The app matches it, to tell a missing file from a failed load. */
+export function noFileAt(path: string): string {
+	return `No file at "${path}".`;
+}
+
 export function isMediaPath(path: string): boolean {
 	return mediaTypeOf(path) !== undefined;
 }

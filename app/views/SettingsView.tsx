@@ -1,8 +1,9 @@
 import type { Identity, ConnectedAccount } from '../core/types.ts';
 import { InitialsAvatar, LinkIcon } from '../core/icons.tsx';
 import { ConnectedAccountsSection } from '../components/ConnectedAccountsSection.tsx';
+import { LoadFailed } from '../components/LoadFailed.tsx';
 import { defineView } from '../core/view-registry.ts';
-import { openConnectAccount } from '../core/actions.ts';
+import { openConnectAccount, openSettings } from '../core/actions.ts';
 import { features } from '../core/store.ts';
 import { eyebrow } from '../ui/typography.ts';
 
@@ -14,7 +15,7 @@ function SettingsView({
 	accounts
 }: {
 	identity: Identity;
-	accounts: ConnectedAccount[];
+	accounts: ConnectedAccount[] | null;
 }) {
 	const primary = identity.email ?? (identity.login ? `@${identity.login}` : 'Signed in');
 	// Role in the active brain + the org that owns it, when the product-native path
@@ -42,7 +43,11 @@ function SettingsView({
 						<LinkIcon />
 						Connected accounts
 					</div>
-					<ConnectedAccountsSection initial={accounts} />
+					{accounts ? (
+						<ConnectedAccountsSection initial={accounts} />
+					) : (
+						<LoadFailed what="Couldn’t load your connected accounts." retry={openSettings} />
+					)}
 				</div>
 			)}
 		</div>
@@ -59,7 +64,7 @@ export { SettingsView, roleTitle };
 
 declare module '../core/view-registry.ts' {
 	interface ViewProps {
-		settings: { identity: Identity; accounts: ConnectedAccount[] };
+		settings: { identity: Identity; accounts: ConnectedAccount[] | null };
 	}
 }
 

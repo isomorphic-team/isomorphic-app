@@ -42,7 +42,7 @@ import {
 import type { View, Hit, BrainRow, OrgTarget, BrowseData } from './types.ts';
 import { parseBrainLink } from '../../src/lib/brain-links.ts';
 import { handleOfSlug } from '../../src/lib/brain-slug.ts';
-import { openLink, callTool, reviewRequest } from './host.ts';
+import { openLink, callTool, reviewRequest, unanswered } from './host.ts';
 import { analyticsDays, type WebTarget } from './host-web.ts';
 import { isFolderNoteName, refreshOutcome } from './util.ts';
 import {
@@ -909,18 +909,18 @@ function refreshMembers(sc: Payload) {
 
 // The user's own settings: the signed-in identity card (via whoami) with the person's
 // connected accounts (via `connected_accounts`) folded in beneath it, on one page.
-// Connected accounts is a per-person concern that may reject on a single-tenant
-// connection, so its failure is tolerated (the card still shows).
+// A failed accounts lookup is null, not an empty list: the card still shows, and the
+// section says it could not be loaded. A single-user deployment has no such section.
 async function openSettings() {
 	const live = startLoad({ kind: 'loading', label: 'Loading…', task: 'settings' });
 	try {
 		const [who, conn] = await Promise.all([
 			callTool('whoami', {}),
-			callTool('connected_accounts', {}).catch(() => null)
+			callTool('connected_accounts', {})
 		]);
 		if (!live()) return;
 		const identity = parseIdentity(payloadOf(who));
-		const accounts = conn && !conn.isError ? parseAccounts(structuredOf(conn)) : [];
+		const accounts = conn.isError ? null : parseAccounts(structuredOf(conn));
 		show({ kind: 'settings', identity, accounts });
 	} catch (e) {
 		if (!live()) return;
@@ -1060,6 +1060,8 @@ async function openEditor(path: string) {
 		const result = await callTool('edit_page', { path, ...brainArgs() });
 		if (result.isError) {
 			toast(firstText(result), true);
+			// With no answer, keep what is on screen: opening the page would fail too.
+			if (unanswered(result)) return;
 			await navigateTo(path);
 			return;
 		}

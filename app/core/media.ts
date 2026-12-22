@@ -16,7 +16,7 @@
 // Worker, so the app never offers an upload the server will refuse.
 
 import { resolveRelative } from '../../src/lib/wiki.ts';
-import { MAX_ATTACHMENT_BYTES, formatBytes, mediaTypeOf } from '../../src/lib/media.ts';
+import { MAX_ATTACHMENT_BYTES, formatBytes, mediaTypeOf, noFileAt } from '../../src/lib/media.ts';
 import { callTool, firstText } from './host.ts';
 import { brainArgs } from './store.ts';
 
@@ -35,15 +35,18 @@ const RESIZABLE = new Set(['image/png', 'image/jpeg', 'image/webp']);
 // attachments one session opens, which is small.
 const assetCache = new Map<string, string>();
 // In-flight requests, so a page with the same image twice makes one call.
-const inflight = new Map<string, Promise<string | null>>();
+const inflight = new Map<string, Promise<Asset>>();
 
-async function loadAsset(repoPath: string): Promise<string | null> {
+/** An attachment's bytes, or why there are none. `missing` is only the server saying so. */
+type Asset = { dataUri: string } | { dataUri?: undefined; missing: boolean; reason: string };
+
+async function loadAsset(repoPath: string): Promise<Asset> {
 	const cached = assetCache.get(repoPath);
-	if (cached) return cached;
+	if (cached) return { dataUri: cached };
 	const running = inflight.get(repoPath);
 	if (running) return running;
 
-	const p = (async () => {
+	const p = (async (): Promise<Asset> => {
 		try {
 			// include_data is what asks for the bytes. It is off by default because the
 			// model gets an image block and does not need a second copy as text, and the
@@ -53,19 +56,35 @@ async function loadAsset(repoPath: string): Promise<string | null> {
 				include_data: true,
 				...brainArgs()
 			});
-			if (res.isError) return null;
+			if (res.isError) {
+				const reason = firstText(res);
+				return { missing: reason === noFileAt(repoPath), reason };
+			}
 			const sc = (res.structuredContent ?? {}) as { dataUri?: string };
-			if (typeof sc.dataUri !== 'string') return null;
+			if (typeof sc.dataUri !== 'string')
+				return { missing: false, reason: 'The reply held no file.' };
 			assetCache.set(repoPath, sc.dataUri);
-			return sc.dataUri;
-		} catch {
-			return null;
+			return { dataUri: sc.dataUri };
 		} finally {
 			inflight.delete(repoPath);
 		}
 	})();
 	inflight.set(repoPath, p);
 	return p;
+}
+
+// What stands in for a picture that cannot be shown. A file that failed to load is not
+// called missing: someone would go looking for it, or delete the link to it.
+function assetNote(repoPath: string, why: { missing: boolean; reason: string }): HTMLSpanElement {
+	const note = document.createElement('span');
+	note.className = 'asset-missing';
+	note.textContent = why.missing
+		? `Missing attachment: ${repoPath}`
+		: `Couldn’t load attachment: ${repoPath}`;
+	note.title = why.missing
+		? `${repoPath} is linked from this page but is not in the brain. It may have been moved or deleted.`
+		: why.reason;
+	return note;
 }
 
 // Swap every relative <img> in freshly rendered markdown for its bytes.
@@ -87,10 +106,10 @@ async function hydrateImages(root: HTMLElement, pagePath: string): Promise<void>
 
 			img.setAttribute('data-asset-path', repoPath);
 			img.classList.add('asset-loading');
-			const dataUri = await loadAsset(repoPath);
+			const asset = await loadAsset(repoPath);
 			img.classList.remove('asset-loading');
-			if (dataUri) {
-				img.setAttribute('src', dataUri);
+			if (asset.dataUri !== undefined) {
+				img.setAttribute('src', asset.dataUri);
 				return;
 			}
 			// REPLACE the element rather than restyling it. An <img> whose src never
@@ -98,11 +117,7 @@ async function hydrateImages(root: HTMLElement, pagePath: string): Promise<void>
 			// whatever alt text you give it, and no CSS on the img removes that glyph —
 			// so a note that was supposed to read as prose still reads as a broken
 			// picture. Swapping in a span drops the element that owns the icon.
-			const note = document.createElement('span');
-			note.className = 'asset-missing';
-			note.textContent = `Missing attachment: ${repoPath}`;
-			note.title = `${repoPath} is linked from this page but is not in the brain. It may have been moved or deleted.`;
-			img.replaceWith(note);
+			img.replaceWith(assetNote(repoPath, asset));
 		})
 	);
 }
@@ -162,6 +177,7 @@ async function downscale(file: File, mimeType: string): Promise<Blob | null> {
 		const blob: Blob | null = await new Promise((r) => canvas.toBlob(r, mimeType, 0.9));
 		return blob;
 	} catch {
+		// The caller keeps the original, and refuses it with a reason if it is over the limit.
 		return null;
 	}
 }
@@ -182,6 +198,7 @@ async function prepareUpload(file: File): Promise<Prepared | { error: string }> 
 	let note: string | undefined;
 
 	if (RESIZABLE.has(mimeType)) {
+		// An image the browser cannot decode is sent as it is, if it is within the limit.
 		const bitmap = await createImageBitmap(file).catch(() => null);
 		const tooWide = bitmap ? Math.max(bitmap.width, bitmap.height) > MAX_EDGE : false;
 		bitmap?.close?.();
@@ -234,6 +251,7 @@ async function uploadAttachment(
 
 export {
 	MAX_EDGE,
+	assetNote,
 	forgetAssets,
 	hydrateImages,
 	loadAsset,

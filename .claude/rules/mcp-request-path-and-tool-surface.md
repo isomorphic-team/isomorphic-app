@@ -48,8 +48,8 @@ enableJsonResponse: true })`. The split uses the SDK's own `isLegacyRequest`.
   which serves the static text plus that line for its default brain (`staticWithDueLine`):
   `ensureFresh` and the line share a 1.5 s limit, after which the static text answers.
 - `loadActiveBrain` and `loadCustomTools` fail open, and log the step (`degraded`).
-- **A caught error is never dropped unsaid** (`pnpm test:catches`, which scans `src/` and
-  `ee/`). `degraded(step, err, fallback)` (`src/lib/degraded.ts`) logs which step failed and
+- **A caught error is never dropped unsaid** (`pnpm test:catches`, which scans `src/`,
+  `ee/` and `app/`). `degraded(step, err, fallback)` (`src/lib/degraded.ts`) logs which step failed and
   returns the fallback; a catch that is safe to ignore says why in a comment. When the missing
   part changes what the answer means, the reply says so as well: an empty list must not read as
   "nothing is open".

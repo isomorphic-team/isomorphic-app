@@ -38,14 +38,6 @@ export type {
 	OpenRowWire
 } from '../../src/lib/tool-payloads.ts';
 
-// A backlink surfaced by find_inbound_links (see src/tools/search-pages.ts).
-export interface Backref {
-	path: string;
-	title: string;
-	mdCount: number;
-	wikiCount: number;
-}
-
 // A repo the org's installation can see that isn't a brain yet (connect_brain's
 // picker, returned when the call omits `repo`).
 export interface ConnectableRepo {

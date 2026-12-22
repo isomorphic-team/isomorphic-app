@@ -19,7 +19,7 @@ import type { EditorView } from 'prosemirror-view';
 import type { Node as PMNode } from 'prosemirror-model';
 import { defaultAttachmentPath, mediaTypeOf } from '../../src/lib/media.ts';
 import { relativeHref, resolveRelative } from '../../src/lib/wiki.ts';
-import { loadAsset, prepareUpload, uploadAttachment } from './media.ts';
+import { assetNote, loadAsset, prepareUpload, uploadAttachment } from './media.ts';
 import { toast } from './toast.tsx';
 import { bump } from './store.ts';
 
@@ -250,12 +250,12 @@ export class ImageNodeView {
 			this.showBytes(local);
 			return;
 		}
-		const dataUri = await loadAsset(this.repoPath);
+		const asset = await loadAsset(this.repoPath);
 		// An upload that finished while this was in flight has already called
 		// showBytes through the registry; don't overwrite a good picture with a
 		// stale miss.
-		if (dataUri) this.showBytes(dataUri);
-		else if (!this.resolved) this.showMissing();
+		if (asset.dataUri !== undefined) this.showBytes(asset.dataUri);
+		else if (!this.resolved) this.dom.replaceChildren(assetNote(this.repoPath, asset));
 	}
 
 	private resolved = false;
@@ -268,14 +268,6 @@ export class ImageNodeView {
 		img.alt = this.alt;
 		img.className = 'max-w-full rounded';
 		this.dom.replaceChildren(img);
-	}
-
-	private showMissing(): void {
-		const note = document.createElement('span');
-		note.className = 'asset-missing';
-		note.textContent = `Missing attachment: ${this.repoPath}`;
-		note.title = `${this.repoPath} is linked from this page but is not in the brain. It may have been moved or deleted.`;
-		this.dom.replaceChildren(note);
 	}
 
 	destroy(): void {

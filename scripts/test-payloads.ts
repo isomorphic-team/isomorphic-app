@@ -33,6 +33,7 @@ import {
 	parseSearchHits,
 	parseActivity,
 	parseBaselineStep,
+	parseInboundLinks,
 	parseReview,
 	parseHarvestForm,
 	parseGraph,
@@ -309,6 +310,25 @@ check(
 	);
 }
 {
+	console.log('\nwho links here (parseInboundLinks)');
+	const throws = (result: unknown) => {
+		try {
+			parseInboundLinks(result as Parameters<typeof parseInboundLinks>[0]);
+			return false;
+		} catch {
+			return true;
+		}
+	};
+	check(
+		'a refusal or a reply with no list is an error, never "nothing links here"',
+		throws({ isError: true, content: [{ type: 'text', text: 'Retry.' }] }) &&
+			throws({ content: [], structuredContent: {} }) &&
+			!throws({ content: [], structuredContent: { refs: [] } })
+	);
+	check(
+		'a partial scan stays marked',
+		parseInboundLinks({ content: [], structuredContent: { refs: [], truncated: true } }).truncated
+	);
 	console.log('\nthe open list (openListRows, parseReview)');
 	const f = (key: string, headline = key) => ({ key, headline, weight: 1 });
 	const open: OpenFindings = {

@@ -804,21 +804,16 @@ function FileTree({
 		const name = moving.path.split('/').pop()!;
 		const newPath = folder ? `${folder}/${name}` : name;
 		setBusy(true);
-		try {
-			const res = await callTool('move_page', {
-				path: moving.path,
-				new_path: newPath,
-				...brainArgs()
-			});
-			if (res.isError) return toast(firstText(res), true);
-			setMoving(null);
-			toast(firstText(res));
-			refreshBrowse();
-		} catch (e) {
-			toast(`Move failed: ${e}`, true);
-		} finally {
-			setBusy(false);
-		}
+		const res = await callTool('move_page', {
+			path: moving.path,
+			new_path: newPath,
+			...brainArgs()
+		});
+		setBusy(false);
+		if (res.isError) return toast(firstText(res), true);
+		setMoving(null);
+		toast(firstText(res));
+		refreshBrowse();
 	}
 
 	async function commitRename() {

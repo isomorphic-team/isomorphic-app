@@ -21,7 +21,7 @@ test('a transport failure releases the move mode so the user can retry or cancel
 	});
 	await openMove(page);
 	await page.getByRole('button', { name: 'Move to wiki/playbooks', exact: true }).click();
-	await expect(page.getByText(/Move failed:.*503/)).toBeVisible();
+	await expect(page.getByText(/No answer from Isomorphic:.*503/)).toBeVisible();
 	await expect(
 		page.getByRole('button', { name: 'Move to wiki/playbooks', exact: true })
 	).toBeEnabled();
