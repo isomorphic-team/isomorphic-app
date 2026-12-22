@@ -1,7 +1,7 @@
 ---
 paths:
   - "src/lib/{advisories,dated-items,since-due,findings,consolidate,probe,wiki,view-directives,server-instructions,review-checks}.ts"
-  - "src/tools/{librarian,importer,review-inbox}.ts"
+  - "src/tools/{validate,review-brain,brain-reach,importer,review-inbox}.ts"
   - "brain-template/**"
   - "app/core/util.ts"
   - "app/views/Browse.tsx"
@@ -229,7 +229,7 @@ are in the list, with keys.
   in `resolve` expands to one decision per member (`expandClusterDecisions`). A finding
   between two brains sits in the queue of the brain the check ran from, with that brain's page
   in `paths` and the other brain's in `other`. It quotes both, so `queueReport` shows it only
-  to a viewer who can open the other brain (`reachableBrains` in `librarian.ts`). Its key
+  to a viewer who can open the other brain (`reachableBrains` in `brain-reach.ts`). Its key
   names the other page by a digest (`otherPageRef`), and it is never clustered. It is listed ahead of a brain's own conflict findings
   (`ACROSS_WEIGHT`), so both copies fall inside `validate`'s cap and can be compared. Which
   side stands is computed on read from both brains' ownership declarations (`ownershipNote`

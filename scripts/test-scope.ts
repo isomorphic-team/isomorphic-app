@@ -47,7 +47,8 @@ import { registerBrainTools } from '../src/tools/brains.ts';
 import { moveProblem } from '../src/lib/brain-relocate.ts';
 import { registerAnalyticsTools } from '../src/tools/analytics.ts';
 import { registerOrgOnboardingTools, type OrgOnboardingEnv } from '../src/tools/org-onboarding.ts';
-import { registerLibrarianTools, type BrainContext } from '../src/tools/librarian.ts';
+import type { BrainContext } from '../src/tools/brain-context.ts';
+import { registerLibrarianTools } from '../src/tools/librarian.ts';
 
 import { checker } from './check.ts';
 import type { BrainStore } from '../src/lib/brain-repo.ts';

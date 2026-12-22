@@ -112,7 +112,7 @@ where it lives.
 
 | Changing…                   | Read                                                                              |
 | --------------------------- | --------------------------------------------------------------------------------- |
-| A write tool                | `src/tools/librarian.ts`, then run `pnpm test:e2e-librarian`                      |
+| A write tool                | `src/tools/page-writes.ts`, then run `pnpm test:e2e-librarian`                    |
 | Markdown parsing or OKF     | `src/lib/wiki.ts`, `.claude/rules/okf-folder-notes-and-findings.md`               |
 | `okf-view` directives       | `src/lib/views.ts` + `view-directives.ts`, `pnpm test:views`                      |
 | Search ranking              | `src/lib/search.ts`, `pnpm test:search`                                           |

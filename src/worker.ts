@@ -114,7 +114,8 @@ import {
 	webBaseUrl
 } from './lib/web-app.ts';
 import { WEB_APP_HEADERS, signInRedirect, webShell } from './lib/web-shell.ts';
-import { registerLibrarianTools, type LibrarianDeps } from './tools/librarian.ts';
+import type { LibrarianDeps } from './tools/brain-reach.ts';
+import { registerLibrarianTools } from './tools/librarian.ts';
 import { registerImportTools } from './tools/importer.ts';
 import { registerBrainApp } from './tools/apps.ts';
 import { pastDueLine } from './lib/open-findings.ts';
@@ -1319,7 +1320,7 @@ class McpSession {
 		// delete_page also take a folder path to move or delete a whole subtree. All
 		// writes are atomic bundles (page + changelog, plus any repointed links, in one
 		// commit) and all responses speak in wiki terms, never git terms. See
-		// src/tools/librarian.ts.
+		// src/tools/page-writes.ts.
 		// `listBrains` is what lets search_pages fan out over every brain the caller can
 		// reach (scope: "org" or "all"). It is the SAME dep the brain tools take below, deliberately:
 		// the accessible set is one question with one answer, and a second way of computing

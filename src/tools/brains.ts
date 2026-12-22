@@ -16,7 +16,7 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { Octokit } from 'octokit';
-import type { BrainContext } from './librarian.ts';
+import type { BrainContext } from './brain-context.ts';
 import {
 	type TenantOpts,
 	type AccessibleBrain,

@@ -12,7 +12,7 @@ import { tryObservations } from '../lib/claim-observations.ts';
 import { recordCatalog } from '../lib/record-catalog.ts';
 import { fail, ok } from './shared.ts';
 import { z } from 'zod';
-import type { BrainContext } from './librarian.ts';
+import type { BrainContext } from './brain-context.ts';
 import { roleAtLeast, type TenantOpts } from '../lib/orgs.ts';
 import { detectNeedsConfig } from '../lib/brain-index.ts';
 import { listNonPagePaths, pathPolicyOf, isContentPath } from '../lib/brain-config.ts';

@@ -121,7 +121,7 @@ a derived index in D1 (`src/lib/brain-index.ts`, schema in `migrations/`).
 - **`fetchPages` (GraphQL, 100 per request) is the indexer's fetch engine.** `MAX_SCAN_PAGES`
   (5000, `brain-repo.ts`) is a memory/time bound.
 - **The write path finds affected pages through the index** (`backlinksTo`, via
-  `fetchInboundLinkersForPaths` / `inboundRefs` in `librarian.ts`), then fetches those blobs
+  `fetchInboundLinkersForPaths` / `inboundRefs` in `page-writes.ts`), then fetches those blobs
   fresh. Bounded by inbound links, not brain size. `backlinksTo` returns one `count`: use it,
   not `mdCount + wikiCount`.
 - **Writes are WRITE-THROUGH.** A successful direct commit upserts rows for exactly the pages it

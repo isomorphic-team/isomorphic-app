@@ -1,6 +1,7 @@
 import { isFolderSource, subjectKey, type OwnershipState } from '../lib/ownership.ts';
 import type { PageReference } from '../lib/tool-payloads.ts';
-import type { BrainContext, LibrarianDeps } from './librarian.ts';
+import type { BrainContext } from './brain-context.ts';
+import type { LibrarianDeps } from './brain-reach.ts';
 import { ok, fail } from './shared.ts';
 
 // A folder owner is list_pages arguments: there is no one page to read.

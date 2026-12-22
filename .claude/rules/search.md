@@ -2,6 +2,7 @@
 paths:
   - "src/lib/{search,search-fts,search-fts-index,search-engine,probe,brain-index}.ts"
   - "scripts/{test-search,test-probe,probe-report}.ts"
+  - "src/tools/{search-pages,brain-reach}.ts"
   - "app/views/SearchView.tsx"
   - "tests/ui/search.spec.ts"
 ---
@@ -64,7 +65,7 @@ FTS5 in `node:sqlite`.
 
 `scope: 'all'` on `search_pages` fans out over every brain the caller can reach, and
 `scope: 'org'` over those in the organization of the brain the call resolved to.
-`searchTargets` (`librarian.ts`) picks the brains, `searchBrains` runs each one's
+`searchTargets` (`src/tools/brain-reach.ts`) picks the brains, `searchBrains` runs each one's
 `index.search`, and `mergeBrainResults` (`search.ts`) folds the results.
 
 - **The best page comes first, whichever brain it is in.** Every brain's pages are in one

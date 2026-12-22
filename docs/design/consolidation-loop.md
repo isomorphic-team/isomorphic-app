@@ -259,7 +259,7 @@ available, and "rewrite this from scratch as if today, then diff" is a pure
 model-token operation.
 
 **Shape.** The write mode is already known at the `commitBundle` chokepoint in
-`src/tools/librarian.ts`. Count appends and `edits` since the last whole-body `content`
+`src/tools/page-writes.ts`. Count appends and `edits` since the last whole-body `content`
 write, per page, as a column on the index row. Additive migration. Surface it as a new
 tension kind.
 

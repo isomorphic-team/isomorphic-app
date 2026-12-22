@@ -17,7 +17,7 @@
 
 import type { McpServer } from '@modelcontextprotocol/server';
 import type { TenantOpts } from '../lib/orgs.ts';
-import type { BrainContext } from './librarian.ts';
+import type { BrainContext } from './brain-context.ts';
 import { backlinksTo } from '../lib/brain-index.ts';
 import { elisionNote, DEFAULT_SEARCH_OPTIONS } from '../lib/search.ts';
 import { tryRenderViews } from '../lib/views.ts';

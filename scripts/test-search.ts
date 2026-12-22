@@ -22,12 +22,8 @@ import {
 	type SearchResult
 } from '../src/lib/search.ts';
 import { d1Index, indexFor, indexRefs, searchBrains } from '../src/lib/brain-index.ts';
-import {
-	askedOwners,
-	reachableBrains,
-	searchTargets,
-	type BrainContext
-} from '../src/tools/librarian.ts';
+import type { BrainContext } from '../src/tools/brain-context.ts';
+import { askedOwners, reachableBrains, searchTargets } from '../src/tools/brain-reach.ts';
 import { McpServer } from '@modelcontextprotocol/server';
 import { connect } from './e2e-harness.ts';
 import { registerCoreTools } from '../src/tools/core.ts';
@@ -1370,6 +1366,43 @@ function brain(id: string, name: string): AccessibleBrain {
 		!JSON.stringify(revoked).includes('legal'),
 		revoked.text
 	);
+
+	const inDays = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+	await stores.get(home.brain_id)!.write(loc, {
+		message: 'Look ahead',
+		writes: [
+			{
+				path: 'wiki/later.md',
+				content: `---\ntype: Commitment\ncheck_at: ${inDays(200)}\nexpected: Renewed\n---\n\n# Later\n`
+			}
+		]
+	});
+	const inbox = (args: Record<string, unknown>) =>
+		call('validate', { focus: 'inbox', brain: home.id, ...args });
+	const near = await inbox({});
+	const far = await inbox({ days: 250 });
+	const later = `follow-up:wiki/later.md@${inDays(200)}#check_at`;
+	check(
+		'inbox: days sets how far ahead dates are listed',
+		!near.text.includes('later.md') && far.text.includes('later.md'),
+		far.text
+	);
+	const ahead = await inbox({ finding: later });
+	check(
+		'inbox: an item past the default window still opens by its key',
+		!ahead.isError && ahead.sc.key === later,
+		ahead.text
+	);
+	const own = await inbox({ owner: 'me', days: 250 });
+	signedIn = false;
+	const nobody = await inbox({ owner: 'me' });
+	signedIn = true;
+	check(
+		'inbox: "me" lists the signed-in person\'s items, and is refused when nobody is signed in',
+		itemsOf(own).length === 1 && !!nobody.isError && /who is asking/.test(nobody.text),
+		own.text + nobody.text
+	);
+
 	for (const args of [
 		{ focus: 'due' },
 		{ focus: 'ownership' },

@@ -2,14 +2,14 @@
 // (inlined concepts on folder notes, `type:` consistency, ambiguous titles, wikilink
 // portability, note-less folders), the page-title resolver and verbatim preservation
 // of nested frontmatter in src/lib/wiki.ts, and folder-move collisions in
-// src/tools/librarian.ts. Pure, no D1, no GitHub. Run: pnpm test:structure
+// src/tools/page-writes.ts. Pure, no D1, no GitHub. Run: pnpm test:structure
 //
 // The first case is the regression this whole check exists for: a folder note that
 // held twelve event franchises as prose sections instead of giving each its own
 // page, in a brain whose other folders were already one-file-per-entity.
 import { parseFollowUps } from '../src/lib/follow-ups.ts';
 import { openQuestions, questionBlock, withDecisionEvidence } from '../src/lib/open-questions.ts';
-import { folderMoveCollisions } from '../src/tools/librarian.ts';
+import { folderMoveCollisions } from '../src/tools/page-writes.ts';
 import {
 	inlinedConceptSuggestions,
 	typeFieldSuggestions,

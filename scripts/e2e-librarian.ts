@@ -1135,6 +1135,20 @@ try {
 		'validate reports no malformed tool pages',
 		!/won't register/.test((await call('validate', {})).text)
 	);
+	await call('write_page', {
+		path: 'wiki/tools/broken-tool.md',
+		content: '```tool\nop: no_such_op\n```\n'
+	});
+	await settledHead();
+	r = await call('validate', {});
+	check(
+		'validate names a tool page that cannot register, and why',
+		/1 custom tool page\(s\) won't register/.test(r.text) &&
+			r.text.includes('- wiki/tools/broken-tool.md: '),
+		r.text
+	);
+	await call('delete_page', { path: 'wiki/tools/broken-tool.md' });
+	await settledHead();
 
 	// Register on a fresh server+client (a "reconnect") and drive the tool.
 	const toolServer = new McpServer({ name: 'librarian-e2e-tools', version: '0.0.0' });

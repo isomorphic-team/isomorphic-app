@@ -13,7 +13,7 @@ the spec for all three, and now the record of how they were fixed.
 
 `searchIndex` in [`src/lib/brain-index.ts`](../../src/lib/brain-index.ts) is a literal
 substring `LIKE` over the whole query string, rows returned `ORDER BY path`, with a
-50-hit budget applied by the caller (`MAX_HITS` in `src/tools/librarian.ts`).
+50-hit budget applied by the caller (`MAX_HITS` in `src/tools/search-pages.ts`).
 
 ```sql
 SELECT path, content FROM brain_pages

@@ -35,7 +35,8 @@ import { MAX_SCAN_PAGES, type BrainLocator, type BrainStore } from '../lib/brain
 import { detectNeedsConfig, type BrainIndex } from '../lib/brain-index.ts';
 import { tryRenderViews, stripSnapshots } from '../lib/views.ts';
 import { browseSummary, treeFitsInline } from '../lib/browse.ts';
-import { reachableBrains, type BrainContext, type LibrarianDeps } from './librarian.ts';
+import type { BrainContext } from './brain-context.ts';
+import { reachableBrains, type LibrarianDeps } from './brain-reach.ts';
 import {
 	type BrainConfig,
 	isContentPath,

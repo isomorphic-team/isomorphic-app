@@ -1,6 +1,6 @@
 ---
 paths:
-  - "src/tools/librarian.ts"
+  - "src/tools/page-writes.ts"
   - "src/lib/{page-write,page-patch,change-record,write-target,write-dedupe,write-dedupe-store,brain-policy}.ts"
   - "app/views/{PageView,EditView}.tsx"
   - "src/lib/{policy-guard,policy-detectors,policy-store}.ts"
@@ -69,7 +69,7 @@ paths:
 
 A gateway error on a write says nothing about whether the commit landed, and both wrong
 guesses are silent (a retried `append` duplicates; a retried `mode: "create"` claims the page
-exists). `guardedWrite` in `librarian.ts` wraps `write_page` / `move_page` / `delete_page`
+exists). `guardedWrite` in `page-writes.ts` wraps `write_page` / `move_page` / `delete_page`
 through `src/lib/write-dedupe.ts` (pure) + `write-dedupe-store.ts` (D1, migration 0007),
 `pnpm test:dedupe`.
 

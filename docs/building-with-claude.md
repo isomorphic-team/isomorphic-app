@@ -56,7 +56,7 @@ it covers:
 ```markdown
 ---
 paths:
-  - 'src/tools/librarian.ts'
+  - 'src/tools/page-writes.ts'
   - 'src/lib/{page-write,page-patch,change-record,write-target,write-dedupe,write-dedupe-store,brain-policy}.ts'
   - 'app/views/{PageView,EditView}.tsx'
 ---
@@ -183,7 +183,7 @@ claude
 Then try these, in order:
 
 1. Ask: _"What does the write path do when two edits race?"_ Watch Claude open
-   `src/tools/librarian.ts` and load `.claude/rules/write-path.md` along with it.
+   `src/tools/page-writes.ts` and load `.claude/rules/write-path.md` along with it.
 2. Ask Claude to edit `src/lib/app-bundle.generated.ts`. The hook refuses, and Claude edits the
    source under `app/` instead.
 3. Type `/add-battery` and describe a small check. Read the plan it follows before it writes

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { parseTable, tablePath } from '../lib/record-schema.ts';
 import type { RecordQuery } from '../lib/record-index.ts';
-import type { BrainContext } from './librarian.ts';
+import type { BrainContext } from './brain-context.ts';
 import { fail, ok } from './shared.ts';
 
 export const recordSearch = z
