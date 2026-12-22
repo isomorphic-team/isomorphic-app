@@ -127,6 +127,7 @@ import {
 import {
 	commitOpts,
 	changelogWrite,
+	type ChangeRecord,
 	describeChange,
 	comparison,
 	type ExpectationInput,
@@ -290,11 +291,47 @@ async function commitBundle(ctx: BrainContext, opts: CommitOrPROpts): Promise<Wr
 	return outcome;
 }
 
+// Lands a described change: its writes and deletes plus the changelog entry, in one commit.
+async function saveChange(
+	ctx: BrainContext,
+	base: Revision,
+	rec: ChangeRecord,
+	change: {
+		log: { content: string } | null;
+		writes?: FileWrite[];
+		deletes?: string[];
+		today?: string;
+	}
+): Promise<WriteOutcome> {
+	const { log, writes = [], deletes, today = todayIso() } = change;
+	const entry = changelogWrite(ctx.config, log, today, rec.bullet);
+	return commitBundle(ctx, {
+		...commitOpts(ctx.config, ctx.author),
+		...rec.commit,
+		writes: entry ? [...writes, entry] : writes,
+		deletes,
+		base
+	});
+}
+
 // The revision a write plans against and commits onto (BrainStore.writeBase): in PR mode,
 // the brain's open pull request when there is one, so this write builds on the
 // changes still waiting there instead of on a default branch that lacks them.
 function writeBase(ctx: BrainContext): Promise<Revision> {
 	return ctx.store.writeBase(ctx.locator, ctx.config);
+}
+
+function readLog(ctx: BrainContext, base: Revision) {
+	return ctx.store.readFile(ctx.locator, logPathOf(ctx.config), base.id);
+}
+
+// A path without a .md extension is a folder OR a non-page file, and the name cannot tell
+// them apart (".gitkeep" is a file, ".obsidian" a folder), so the tree decides.
+async function locateNonPage(ctx: BrainContext, path: string) {
+	const cleaned = normFolderPath(path);
+	const base = await writeBase(ctx);
+	const tree = await ctx.store.listTree(ctx.locator, base, { extension: '*' });
+	return { cleaned, base, tree, kind: nonPageKind(cleaned, tree) };
 }
 
 /** Opens the note on a write answered from the retry ledger instead of being made again. */
@@ -382,16 +419,15 @@ async function guardedWrite<R>(
 // (backlinksTo), then reads just those pages' content at `base` (consistent with the
 // commit base). Bounded by inbound-link count rather than brain size, and uncapped
 // beyond what the index itself holds.
-// `exclude` drops linkers that are themselves in the moved set (they're handled as
-// moved pages, not outside linkers).
+// `exclude` drops linkers that are themselves moving (handled as moved pages, not
+// outside linkers).
 async function fetchInboundLinkersForPaths(
 	ctx: BrainContext,
 	base: Revision,
 	targetPaths: string[],
-	exclude: Set<string>,
-	// The caller often already fetched the tree (a collision check); reusing it
-	// saves a second listTree round trip for the same answer.
-	tree?: FileEntry[]
+	// Pass the tree when a collision check already fetched it, to save a round trip.
+	tree?: FileEntry[],
+	exclude = new Set(targetPaths)
 ): Promise<{ pages: PageContent[]; truncated: boolean }> {
 	const { store, locator, config, index } = ctx;
 	const { truncated, recordsPending } = await index.ensureFresh(store, locator, config);
@@ -412,14 +448,23 @@ async function fetchInboundLinkersForPaths(
 	return { pages, truncated };
 }
 
-// Single-target convenience wrapper (move_page, a write_page retitle, a file move).
-async function fetchInboundLinkers(
-	ctx: BrainContext,
-	base: Revision,
-	targetPath: string,
-	tree?: FileEntry[]
-): Promise<{ pages: PageContent[]; truncated: boolean }> {
-	return fetchInboundLinkersForPaths(ctx, base, [targetPath], new Set([targetPath]), tree);
+// Applies `rewrite` to each linking page, adding the ones it changed to `writes`.
+function repointLinks(
+	pages: PageContent[],
+	config: BrainConfig,
+	writes: FileWrite[],
+	rewrite: (page: PageContent) => { body: string; changed: number }
+): { pages: number; links: number } {
+	const repointed = { pages: 0, links: 0 };
+	for (const page of pages) {
+		if (isToolMaintained(page.path, config)) continue;
+		const { body, changed } = rewrite(page);
+		if (!changed) continue;
+		writes.push({ path: page.path, content: body });
+		repointed.pages++;
+		repointed.links += changed;
+	}
+	return repointed;
 }
 
 // Count inbound references to a set of target pages, from the content index (no blob
@@ -498,7 +543,7 @@ async function createPageWrite(
 	target: string,
 	args: Parameters<typeof composeCreate>[1]
 ) {
-	const { store, locator, config, author } = ctx;
+	const { config } = ctx;
 	const today = todayIso();
 	const composed = composeCreate(target, args, today);
 	if (!composed.ok) return fail(composed.error, composed.reason);
@@ -506,7 +551,7 @@ async function createPageWrite(
 	// independent, so they run together rather than back to back.
 	const [newContent, log] = await Promise.all([
 		withFreshSnapshots(ctx, target, composed.content),
-		store.readFile(locator, logPathOf(config), base.id)
+		readLog(ctx, base)
 	]);
 	const expectation = {
 		followUps: config.followUps,
@@ -522,14 +567,7 @@ async function createPageWrite(
 		expectation
 	});
 	const writes = [{ path: target, content: newContent }];
-	const entry = changelogWrite(config, log, today, rec.bullet);
-	if (entry) writes.push(entry);
-	const outcome = await commitBundle(ctx, {
-		...commitOpts(config, author),
-		...rec.commit,
-		writes,
-		base
-	});
+	const outcome = await saveChange(ctx, base, rec, { log, writes, today });
 	return landed(
 		ctx,
 		outcome,
@@ -547,36 +585,31 @@ async function updatePageWrite(
 	existing: { content: string; version: string },
 	args: Parameters<typeof composeUpdate>[2] & { path: string; sha?: string; added?: string[] }
 ) {
-	const { store, locator, config, author } = ctx;
+	const { store, locator, config } = ctx;
 	const { path, sha } = args;
 	// The changelog read is independent of everything below (snapshot refresh, link
 	// repointing), so it starts first and overlaps them. The detached catch keeps an
 	// early return below from leaving an unhandled rejection; the await still rethrows.
-	const logPromise = store.readFile(locator, logPathOf(config), base.id);
+	const logPromise = readLog(ctx, base);
 	logPromise.catch(() => {});
 	const today = todayIso();
 	const composed = composeUpdate(path, existing.content, args, today, MAX_FIELD_KEYS_PER_PAGE);
 	if (!composed.ok) return fail(composed.error, composed.reason);
 	const newContent = await withFreshSnapshots(ctx, path, composed.content);
 
-	const writes = [{ path, content: newContent }];
+	const writes: FileWrite[] = [{ path, content: newContent }];
 	const notes = [...composed.notes];
 
 	// Retitling breaks [[Old Title]] wikilinks: repoint them in the same save. Only the
 	// pages that actually link to this one are fetched (via the index), so this is bounded
 	// by inbound-link count, not brain size.
-	if (composed.retitledFrom) {
-		const { pages, truncated } = await fetchInboundLinkers(ctx, base, path);
-		let repointed = 0;
-		for (const page of pages) {
-			if (page.path === path || isToolMaintained(page.path, config)) continue;
-			const rewritten = rewriteWikiLinks(page.content, composed.retitledFrom, composed.label);
-			if (rewritten.changed > 0) {
-				writes.push({ path: page.path, content: rewritten.body });
-				repointed += rewritten.changed;
-			}
-		}
-		if (repointed > 0) notes.push(`${repointed} link(s) to the old title repointed`);
+	const { retitledFrom, label } = composed;
+	if (retitledFrom) {
+		const { pages, truncated } = await fetchInboundLinkersForPaths(ctx, base, [path]);
+		const { links } = repointLinks(pages, config, writes, (page) =>
+			rewriteWikiLinks(page.content, retitledFrom, label)
+		);
+		if (links > 0) notes.push(`${links} link(s) to the old title repointed`);
 		if (truncated) notes.push(`only the first ${MAX_SCAN_PAGES} pages were indexed for links`);
 	}
 
@@ -590,21 +623,13 @@ async function updatePageWrite(
 	const rec = describeChange({
 		kind: 'update',
 		path,
-		label: composed.label,
+		label,
 		statusChanged: composed.statusChanged,
-		retitledFrom: composed.retitledFrom,
+		retitledFrom,
 		notes,
 		expectation
 	});
-	const entry = changelogWrite(config, log, today, rec.bullet);
-	if (entry) writes.push(entry);
-
-	const outcome = await commitBundle(ctx, {
-		...commitOpts(config, author),
-		...rec.commit,
-		writes,
-		base
-	});
+	const outcome = await saveChange(ctx, base, rec, { log, writes, today });
 	const res = landed(
 		ctx,
 		outcome,
@@ -656,14 +681,12 @@ export function folderMoveCollisions(
 // to every moved file, including attachments. Titles and wikilinks stay unchanged.
 async function moveFolderWrite(
 	ctx: BrainContext,
-	args: { path: string; new_path?: string; new_name?: string },
-	// The caller may already have paid for these while deciding this was a folder
-	// at all; re-fetching would cost a second round trip for the same answer.
-	pre?: { base: Revision; tree: FileEntry[] }
+	base: Revision,
+	tree: FileEntry[],
+	folder: string,
+	args: { new_path?: string; new_name?: string }
 ) {
-	const { store, locator, config, author } = ctx;
-	const folder = normFolderPath(args.path);
-	if (!folder) return fail('Give a folder path, e.g. "wiki/Projects".');
+	const { store, locator, config } = ctx;
 	const resolved = resolveMoveTarget(folder, args, 'folder');
 	if (!resolved.ok) return fail(resolved.error);
 	const newFolder = resolved.target;
@@ -671,17 +694,14 @@ async function moveFolderWrite(
 	if (!isContentPath(`${newFolder}/.gitkeep`, config))
 		return fail(`Can't move to "${newFolder}" — it's outside this brain's editable content.`);
 
-	const base = pre?.base ?? (await writeBase(ctx));
-	const tree = pre?.tree ?? (await store.listTree(locator, base, { extension: '*' }));
 	const moved = tree.filter((e) => e.path.startsWith(`${folder}/`));
-	if (moved.length === 0) return fail(`No folder "${folder}" found (it has no files).`);
 	const refusal = folderWriteRefusal(folder, moved, config, 'moved');
 	if (refusal) return fail(refusal);
 	const rename = (p: string) => `${newFolder}${p.slice(folder.length)}`;
-	const existing = new Set(tree.map((e) => e.path));
+	const movedPaths = moved.map((e) => e.path);
 	const { blocking, scaffolding } = folderMoveCollisions(
-		moved.map((e) => e.path),
-		existing,
+		movedPaths,
+		new Set(tree.map((e) => e.path)),
 		rename
 	);
 	if (blocking.length) {
@@ -698,31 +718,21 @@ async function moveFolderWrite(
 	// folder rather than written over the top of them.
 	const supersededScaffolding = new Set(scaffolding);
 
-	const movedPaths = moved.map((e) => e.path);
 	const movedMdEntries = moved.filter((e) => e.path.endsWith('.md'));
 	const movedMd = new Set(movedMdEntries.map((e) => e.path));
-	// Non-markdown blobs to copy across, minus the scaffolding the destination already
-	// carries: writing over that would replace a file the caller never asked to touch,
-	// so those are dropped with the folder instead (delete-only).
 	const copiedNonMd = moved.filter(
 		(e) => !movedMd.has(e.path) && !supersededScaffolding.has(e.path)
 	);
-	// Four independent reads at the same revision, run together: the moved pages' content
-	// (by known path, bounded by folder size, needed to rebase their outbound links),
-	// the non-markdown blobs, the outside linkers (discovered via the content index,
-	// bounded by inbound-link count and uncapped, reusing the tree above), and the
-	// changelog.
+	// Four independent reads at the same revision, run together.
 	const [movedRes, nonMdFiles, linkersRes, log] = await Promise.all([
 		store.fetchPages(locator, movedMdEntries),
 		Promise.all(copiedNonMd.map((e) => store.readBinary(locator, e.path, base.id))),
-		fetchInboundLinkersForPaths(ctx, base, movedPaths, movedMd, tree),
-		store.readFile(locator, logPathOf(config), base.id)
+		fetchInboundLinkersForPaths(ctx, base, movedPaths, tree, movedMd),
+		readLog(ctx, base)
 	]);
 	const movedContent = new Map(movedRes.pages.map((p) => [p.path, p.content]));
-	const today = todayIso();
 	const writes: FileWrite[] = [];
 	const deletes: string[] = [];
-	let repointedPages = 0;
 
 	// 1. Moved markdown pages — repoint outbound links to moved siblings, then rebase
 	//    for the new location. The rest of the file is carried over as it is.
@@ -753,43 +763,30 @@ async function moveFolderWrite(
 		});
 		deletes.push(e.path);
 	}
-	for (const e of supersededScaffolding) deletes.push(e);
+	deletes.push(...scaffolding);
 
 	// 3. Outside pages linking INTO a moved page or attachment — repoint their links.
 	const { pages: linkers, truncated } = linkersRes;
-	for (const page of linkers) {
-		if (isToolMaintained(page.path, config)) continue;
-		let content = page.content;
+	const repointed = repointLinks(linkers, config, writes, (page) => {
+		let body = page.content;
 		let changed = 0;
 		for (const oldPath of movedPaths) {
-			const r = rewriteMdLinks(content, page.path, oldPath, rename(oldPath));
-			content = r.body;
+			const r = rewriteMdLinks(body, page.path, oldPath, rename(oldPath));
+			body = r.body;
 			changed += r.changed;
 		}
-		if (changed > 0) {
-			writes.push({ path: page.path, content });
-			repointedPages++;
-		}
-	}
+		return { body, changed };
+	});
 
 	const rec = describeChange({
 		kind: 'move-folder',
 		folder,
 		newFolder,
-		repointed: repointedPages,
+		repointed: repointed.pages,
 		truncated,
-		keptMarkers: [...supersededScaffolding]
+		keptMarkers: scaffolding
 	});
-	const entry = changelogWrite(config, log, today, rec.bullet);
-	if (entry) writes.push(entry);
-
-	const outcome = await commitBundle(ctx, {
-		...commitOpts(config, author),
-		...rec.commit,
-		writes,
-		deletes,
-		base
-	});
+	const outcome = await saveChange(ctx, base, rec, { log, writes, deletes });
 	return landed(ctx, outcome, rec.done, rec.proposed);
 }
 
@@ -804,10 +801,10 @@ async function moveFileWrite(
 	ctx: BrainContext,
 	base: Revision,
 	tree: FileEntry[],
-	args: { path: string; new_path?: string; new_name?: string }
+	path: string,
+	args: { new_path?: string; new_name?: string }
 ) {
-	const { store, locator, config, author } = ctx;
-	const path = normPagePath(args.path);
+	const { store, locator, config } = ctx;
 	const refusal = writeRefusal(path, config, 'moved');
 	if (refusal) return fail(refusal);
 	const resolved = resolveMoveTarget(path, args, 'file');
@@ -828,145 +825,83 @@ async function moveFileWrite(
 	// Read as BYTES, not as text. Blobs reach readFile base64-decoded as UTF-8, so a
 	// PNG would arrive already mangled and writing it back would commit a corrupted
 	// copy. readBinary plus a base64 FileWrite carries the bytes through untouched.
-	//
-	// The blob, the pages linking it, and the changelog are independent reads at the
-	// same revision, so they run together (the linker fetch reuses the router's tree).
-	const [file, linkersRes, log] = await Promise.all([
+	const [file, { pages, truncated }, log] = await Promise.all([
 		store.readBinary(locator, path, base.id),
-		fetchInboundLinkers(ctx, base, path, tree),
-		store.readFile(locator, logPathOf(config), base.id)
+		fetchInboundLinkersForPaths(ctx, base, [path], tree),
+		readLog(ctx, base)
 	]);
 	if (!file) return fail(`"${path}" does not exist.`);
 
-	// Repoint what points AT it (fileEdges in the resolved graph).
-	const { pages, truncated } = linkersRes;
-	let repointedPages = 0;
-
-	const today = todayIso();
 	const writes: FileWrite[] = [{ path: newPath, content: file.contentBase64, encoding: 'base64' }];
-	for (const page of pages) {
-		if (isToolMaintained(page.path, config)) continue;
-		const md = rewriteMdLinks(page.content, page.path, path, newPath);
-		if (md.changed > 0) {
-			writes.push({ path: page.path, content: md.body });
-			repointedPages++;
-		}
-	}
+	const repointed = repointLinks(pages, config, writes, (page) =>
+		rewriteMdLinks(page.content, page.path, path, newPath)
+	);
 	const rec = describeChange({
 		kind: 'move-file',
 		path,
 		newPath,
-		repointed: repointedPages,
+		repointed: repointed.pages,
 		truncated
 	});
-	const entry = changelogWrite(config, log, today, rec.bullet);
-	if (entry) writes.push(entry);
-
-	const outcome = await commitBundle(ctx, {
-		...commitOpts(config, author),
-		...rec.commit,
-		writes,
-		deletes: [path],
-		base
-	});
+	const outcome = await saveChange(ctx, base, rec, { log, writes, deletes: [path] });
 	return landed(ctx, outcome, rec.done, rec.proposed);
 }
 
-// The non-markdown file form of delete_page, and the twin of moveFileWrite: a path
-// like "wiki/assets/logo.png" must not route to the FOLDER deleter.
-//
-// Inbound references come from the SAME inboundRefs the page deleter uses (a link to
-// a non-page file is a fileEdge in the resolved graph), so the two cannot disagree,
-// and references from tool-maintained files such as the changelog do not count.
-async function deleteFileWrite(ctx: BrainContext, base: Revision, args: { path: string }) {
-	const { store, locator, config, author } = ctx;
-	const path = normPagePath(args.path);
-	const refusal = writeRefusal(path, config, 'deleted');
-	if (refusal) return fail(refusal);
-
-	// The reference count and the changelog are independent reads, so they run together.
-	const [refsRes, log] = await Promise.all([
-		inboundRefs(ctx, [path]),
-		store.readFile(locator, logPathOf(config), base.id)
-	]);
-	const { refs, truncated } = refsRes;
-
-	const today = todayIso();
-	const rec = describeChange({ kind: 'delete-file', path, refs, truncated });
-	const writes: { path: string; content: string }[] = [];
-	const entry = changelogWrite(config, log, today, rec.bullet);
-	if (entry) writes.push(entry);
-
-	const outcome = await commitBundle(ctx, {
-		...commitOpts(config, author),
-		...rec.commit,
-		writes,
-		deletes: [path],
-		base
-	});
+// The tail every form of delete_page shares. References are counted from outside `targets`
+// and leave out tool-maintained files, so a page, a file and a folder report them alike.
+async function deleteAndLog(
+	ctx: BrainContext,
+	base: Revision,
+	targets: string[],
+	deletes: string[],
+	change: (inbound: Awaited<ReturnType<typeof inboundRefs>>) => Parameters<typeof describeChange>[0]
+) {
+	const [inbound, log] = await Promise.all([inboundRefs(ctx, targets), readLog(ctx, base)]);
+	const rec = describeChange(change(inbound));
+	const outcome = await saveChange(ctx, base, rec, { log, deletes });
 	return landed(ctx, outcome, rec.done, rec.proposed);
+}
+
+// The non-markdown file form of delete_page: a path like "wiki/assets/logo.png" must not
+// route to the FOLDER deleter.
+async function deleteFileWrite(ctx: BrainContext, base: Revision, path: string) {
+	const refusal = writeRefusal(path, ctx.config, 'deleted');
+	if (refusal) return fail(refusal);
+	return deleteAndLog(ctx, base, [path], [path], (inbound) => ({
+		kind: 'delete-file',
+		path,
+		...inbound
+	}));
 }
 
 // The folder-path form of delete_page: delete a whole subtree and everything under it.
 async function deleteFolderWrite(
 	ctx: BrainContext,
-	args: { path: string },
-	// Already fetched by the router that decided this was a folder (see move's twin).
-	pre?: { base: Revision; tree: FileEntry[] }
+	base: Revision,
+	tree: FileEntry[],
+	folder: string
 ) {
-	const { store, locator, config, author } = ctx;
-	const folder = normFolderPath(args.path);
-	if (!folder) return fail('Give a folder path, e.g. "wiki/Projects".');
-
-	const base = pre?.base ?? (await writeBase(ctx));
-	const tree = pre?.tree ?? (await store.listTree(locator, base, { extension: '*' }));
 	const doomed = tree.filter((e) => e.path.startsWith(`${folder}/`));
-	if (doomed.length === 0) return fail(`No folder "${folder}" found.`);
-	const refusal = folderWriteRefusal(folder, doomed, config, 'deleted');
+	const refusal = folderWriteRefusal(folder, doomed, ctx.config, 'deleted');
 	if (refusal) return fail(refusal);
-	const doomedMd = new Set(doomed.filter((e) => e.path.endsWith('.md')).map((e) => e.path));
-
-	// References from OUTSIDE the folder into any deleted page, from the content index
-	// (md + wikilinks, bounded by inbound-link count rather than brain size). The
-	// changelog read is independent — run them together.
-	const [refsRes, log] = await Promise.all([
-		inboundRefs(ctx, [...doomedMd]),
-		store.readFile(locator, logPathOf(config), base.id)
-	]);
-	const { refs, truncated } = refsRes;
-
-	const today = todayIso();
-	const rec = describeChange({
+	const paths = doomed.map((e) => e.path);
+	const pages = paths.filter((p) => p.endsWith('.md'));
+	return deleteAndLog(ctx, base, pages, paths, (inbound) => ({
 		kind: 'delete-folder',
 		folder,
-		pageCount: doomedMd.size,
-		refs,
-		truncated
-	});
-	const writes: { path: string; content: string }[] = [];
-	const entry = changelogWrite(config, log, today, rec.bullet);
-	if (entry) writes.push(entry);
-
-	const outcome = await commitBundle(ctx, {
-		...commitOpts(config, author),
-		...rec.commit,
-		writes,
-		deletes: doomed.map((e) => e.path),
-		base
-	});
-	return landed(ctx, outcome, rec.done, rec.proposed);
+		pageCount: pages.length,
+		...inbound
+	}));
 }
 
-// Optional wiring, supplied only where there is more than one brain to search.
-// `listBrains` is the caller's whole accessible set, which is the one thing a fan-out
-// needs and a single BrainContext cannot express: a context resolves exactly one brain.
-// It is the same dep the brain tools already take (worker.ts), and it is absent in the
-// local runtime and in single-tenant mode, where one brain means `scope: "all"` is the
-// same search as the default.
 // The last line of every `validate` reply: the way to show the same open list as a screen.
 export const VIEW_REVIEW_HINT =
 	'\n\nIf the person asked to see or review what is open, call view_review.';
 
+// Optional wiring, supplied only where there is more than one brain to search.
+// `listBrains` is the caller's whole accessible set, which one BrainContext cannot
+// express. Absent in the local runtime and in single-tenant mode, where `scope: "all"` is
+// the same search as the default.
 export interface LibrarianDeps {
 	readOwnership?: (brain: AccessibleBrain) => Promise<OwnershipState>;
 	listBrains?: () => Promise<AccessibleBrain[]>;
@@ -1118,6 +1053,38 @@ async function linksBetweenBrains(
 	}
 }
 
+// This caller's own unreviewed harvest drafts. A temporary queue failure must not block an
+// unrelated validation.
+async function pendingDrafts({ role, db, brainId, actorUserId }: BrainContext): Promise<number> {
+	return role === 'viewer' ? 0 : draftCount({ db, brainId, actorUserId }).catch(() => 0);
+}
+
+// The brain's open findings, as this caller may see them.
+function loadOpen(
+	ctx: BrainContext,
+	deps: LibrarianDeps | undefined,
+	input: Pick<
+		Parameters<typeof openFindings>[0],
+		'graph' | 'recordsPending' | 'imports' | 'inboxDays'
+	>
+) {
+	return openFindings({
+		store: ctx.store,
+		locator: ctx.locator,
+		config: ctx.config,
+		db: ctx.db,
+		brainId: ctx.brainId,
+		index: ctx.index,
+		role: ctx.role,
+		actorUserId: ctx.actorUserId,
+		orgId: ctx.orgId,
+		orgRole: ctx.orgRole,
+		policySecret: ctx.policySecret,
+		reachable: (ids) => reachableBrains(ids, deps, ctx.openIndex),
+		...input
+	});
+}
+
 const MAX_DAYS_AHEAD = 366;
 const NO_CALLER =
 	'This connection does not say who is asking. Pass owner with the name the pages use.';
@@ -1128,34 +1095,20 @@ export async function loadInbox(
 	deps: LibrarianDeps | undefined,
 	days: number
 ): Promise<BrainInbox> {
-	const { store, locator, config, db, brainId, index, role, actorUserId, openIndex } = ctx;
-	// A temporary queue failure must not block an unrelated validation.
-	const pending =
-		role === 'viewer' ? 0 : await draftCount({ db, brainId, actorUserId }).catch(() => 0);
+	const { store, locator, config, index } = ctx;
+	const pending = await pendingDrafts(ctx);
 	const { truncated, recordsPending } = await index.ensureFresh(store, locator, config);
 	const graph = await index.graph(config);
 	const across = await linksBetweenBrains(ctx, graph.pages, deps);
-	const open = await openFindings({
-		inboxDays: days,
-		recordsPending,
-		store,
-		locator,
-		config,
-		db,
-		brainId,
-		index,
+	const open = await loadOpen(ctx, deps, {
 		graph,
-		role,
-		actorUserId,
-		orgId: ctx.orgId,
-		orgRole: ctx.orgRole,
-		policySecret: ctx.policySecret,
-		reachable: (ids) => reachableBrains(ids, deps, openIndex)
+		recordsPending,
+		inboxDays: days
 	}).catch(() => {
 		throw new Error('Could not load the Review inbox. Retry before drawing conclusions.');
 	});
 	return {
-		brainId,
+		brainId: ctx.brainId,
 		handle: ctx.activeBrain.id,
 		open,
 		pending,
@@ -1310,26 +1263,14 @@ export async function movePage(ctx: BrainContext, args: MovePageInput) {
 	const { new_path, new_title } = args;
 	const path = normPagePath(args.path);
 	return guardedWrite(ctx, 'move_page', args, async () => {
-		// A path without a .md extension is a folder OR a non-page file, and the
-		// name cannot tell them apart (".gitkeep" is a file, ".obsidian" a folder).
-		// Ask the tree instead of guessing, then hand the answer to the mover that
-		// fits. The tree answers this for EVERY non-page file, attachments included.
 		if (!path.endsWith('.md')) {
-			const cleaned = normFolderPath(path);
-			const base = await writeBase(ctx);
-			const tree = await ctx.store.listTree(ctx.locator, base, { extension: '*' });
-			const kind = nonPageKind(cleaned, tree);
-			if (kind === 'file')
-				return moveFileWrite(ctx, base, tree, { path: cleaned, new_path, new_name: new_title });
-			if (kind === 'folder')
-				return moveFolderWrite(
-					ctx,
-					{ path: cleaned, new_path, new_name: new_title },
-					{ base, tree }
-				);
+			const { cleaned, base, tree, kind } = await locateNonPage(ctx, path);
+			const move = { new_path, new_name: new_title };
+			if (kind === 'file') return moveFileWrite(ctx, base, tree, cleaned, move);
+			if (kind === 'folder') return moveFolderWrite(ctx, base, tree, cleaned, move);
 			return fail(`No file or folder "${cleaned}" found.`);
 		}
-		const { store, locator, config, author } = ctx;
+		const { store, locator, config } = ctx;
 		const refusal = writeRefusal(path, config, 'moved');
 		if (refusal) return fail(refusal);
 		const resolved = resolveMoveTarget(path, { new_path, new_name: new_title }, 'page');
@@ -1356,44 +1297,27 @@ export async function movePage(ctx: BrainContext, args: MovePageInput) {
 			return fail(`Can't move to ${newPath} — a page already exists there.`);
 		}
 
-		// Only the pages that link to the moving page are fetched (discovered via the
-		// content index), not the whole brain — bounded by inbound-link count. The
-		// linker fetch reuses the tree above, and runs alongside the changelog read.
-		const [linkersRes, log] = await Promise.all([
-			fetchInboundLinkers(ctx, base, path, tree),
-			store.readFile(locator, logPathOf(config), base.id)
+		const [{ pages, truncated }, log] = await Promise.all([
+			fetchInboundLinkersForPaths(ctx, base, [path], tree),
+			readLog(ctx, base)
 		]);
-		const { pages, truncated } = linkersRes;
 		const today = todayIso();
-		const writes: { path: string; content: string }[] = [];
-		let repointedPages = 0;
+		const writes: FileWrite[] = [];
+		const [oldSlug, newSlug] = [slugOf(path), slugOf(newPath)];
 
 		// Repoint inbound links across the wiki.
-		for (const page of pages) {
-			if (page.path === path || isToolMaintained(page.path, config)) continue;
-			let content = page.content;
-			let changed = 0;
-			const md = rewriteMdLinks(content, page.path, path, newPath);
-			content = md.body;
-			changed += md.changed;
-			if (newTitle !== oldTitle) {
-				const wl = rewriteWikiLinks(content, oldTitle, newTitle);
-				content = wl.body;
+		const repointed = repointLinks(pages, config, writes, (page) => {
+			let { body, changed } = rewriteMdLinks(page.content, page.path, path, newPath);
+			const repointName = (from: string, to: string) => {
+				const wl = rewriteWikiLinks(body, from, to);
+				body = wl.body;
 				changed += wl.changed;
-			}
-			// A wikilink can also name a page by its FILENAME, so a rename orphans
-			// those unless they move with it (the title lane above only catches the
-			// ones written as the title).
-			if (wikilinkKey(slugOf(newPath)) !== wikilinkKey(slugOf(path))) {
-				const wl = rewriteWikiLinks(content, slugOf(path), slugOf(newPath));
-				content = wl.body;
-				changed += wl.changed;
-			}
-			if (changed > 0) {
-				writes.push({ path: page.path, content });
-				repointedPages++;
-			}
-		}
+			};
+			if (newTitle !== oldTitle) repointName(oldTitle, newTitle);
+			// A wikilink can also name a page by its FILENAME, which a rename orphans.
+			if (wikilinkKey(newSlug) !== wikilinkKey(oldSlug)) repointName(oldSlug, newSlug);
+			return { body, changed };
+		});
 
 		// The moved page itself: rebase outbound links, refresh frontmatter.
 		const fm: Frontmatter = { ...(frontmatter ?? {}), title: newTitle, updated: today };
@@ -1408,19 +1332,10 @@ export async function movePage(ctx: BrainContext, args: MovePageInput) {
 			newPath,
 			oldTitle,
 			newTitle,
-			repointed: repointedPages,
+			repointed: repointed.pages,
 			truncated
 		});
-		const entry = changelogWrite(config, log, today, rec.bullet);
-		if (entry) writes.push(entry);
-
-		const outcome = await commitBundle(ctx, {
-			...commitOpts(config, author),
-			...rec.commit,
-			writes,
-			deletes: [path],
-			base
-		});
+		const outcome = await saveChange(ctx, base, rec, { log, writes, deletes: [path], today });
 		return landed(ctx, outcome, rec.done, rec.proposed);
 	});
 }
@@ -1439,47 +1354,26 @@ export type DeletePageInput = z.infer<typeof deletePageInput>;
 export async function deletePage(ctx: BrainContext, args: DeletePageInput) {
 	const path = normPagePath(args.path);
 	return guardedWrite(ctx, 'delete_page', args, async () => {
-		// A path without a .md extension is a folder OR a non-page file; the tree
-		// says which, for the same reason it does in move_page.
 		if (!path.endsWith('.md')) {
-			const cleaned = normFolderPath(path);
-			const base = await writeBase(ctx);
-			const tree = await ctx.store.listTree(ctx.locator, base, { extension: '*' });
-			const kind = nonPageKind(cleaned, tree);
-			if (kind === 'file') return deleteFileWrite(ctx, base, { path: cleaned });
-			if (kind === 'folder') return deleteFolderWrite(ctx, { path: cleaned }, { base, tree });
+			const { cleaned, base, tree, kind } = await locateNonPage(ctx, path);
+			if (kind === 'file') return deleteFileWrite(ctx, base, cleaned);
+			if (kind === 'folder') return deleteFolderWrite(ctx, base, tree, cleaned);
 			return fail(`No file or folder "${cleaned}" found.`);
 		}
-		const { store, locator, config, author } = ctx;
-		const refusal = writeRefusal(path, config, 'deleted');
+		const refusal = writeRefusal(path, ctx.config, 'deleted');
 		if (refusal) return fail(refusal);
 
 		const base = await writeBase(ctx);
-		const existing = await store.readFile(locator, path, base.id);
+		const existing = await ctx.store.readFile(ctx.locator, path, base.id);
 		if (!existing) return fail(`"${path}" does not exist.`);
 
 		const title = pageTitle(path, existing.content);
-		// The reference count and the changelog are independent, so they run together.
-		const [refsRes, log] = await Promise.all([
-			inboundRefs(ctx, [path]),
-			store.readFile(locator, logPathOf(config), base.id)
-		]);
-		const { refs, truncated } = refsRes;
-
-		const today = todayIso();
-		const rec = describeChange({ kind: 'delete-page', path, title, refs, truncated });
-		const writes: { path: string; content: string }[] = [];
-		const entry = changelogWrite(config, log, today, rec.bullet);
-		if (entry) writes.push(entry);
-
-		const outcome = await commitBundle(ctx, {
-			...commitOpts(config, author),
-			...rec.commit,
-			writes,
-			deletes: [path],
-			base
-		});
-		return landed(ctx, outcome, rec.done, rec.proposed);
+		return deleteAndLog(ctx, base, [path], [path], (inbound) => ({
+			kind: 'delete-page',
+			path,
+			title,
+			...inbound
+		}));
 	});
 }
 
@@ -1566,31 +1460,20 @@ export function registerLibrarianTools(
 
 			// Structured payload for the in-client app's "Linked references" panel.
 			// backlinksTo already carries each backlink's display title + md/wiki counts.
-			const structuredContent = {
-				target: { path, title },
-				refs,
-				truncated
-			};
-
-			if (refs.length === 0) {
-				return {
-					...ok(`No pages link to "${title}" (${path}).${truncationNote(truncated)}`),
-					structuredContent
-				};
-			}
-			return {
-				...ok(
-					`${refs.length} page(s) link to "${title}" (${path}):\n${refs
-						.map((r) => {
-							const parts = [];
-							if (r.mdCount) parts.push(`${r.mdCount} link(s)`);
-							if (r.wikiCount) parts.push(`${r.wikiCount} wikilink(s)`);
-							return `- ${r.path} — ${parts.join(', ')}`;
-						})
-						.join('\n')}${truncationNote(truncated)}`
-				),
+			const structuredContent = { target: { path, title }, refs, truncated };
+			const note = truncationNote(truncated);
+			if (refs.length === 0)
+				return ok(`No pages link to "${title}" (${path}).${note}`, structuredContent);
+			const lines = refs.map((r) => {
+				const parts = [];
+				if (r.mdCount) parts.push(`${r.mdCount} link(s)`);
+				if (r.wikiCount) parts.push(`${r.wikiCount} wikilink(s)`);
+				return `- ${r.path} — ${parts.join(', ')}`;
+			});
+			return ok(
+				`${refs.length} page(s) link to "${title}" (${path}):\n${lines.join('\n')}${note}`,
 				structuredContent
-			};
+			);
 		}
 	);
 
@@ -1774,25 +1657,12 @@ export function registerLibrarianTools(
 					since: since && { ...since, partial: since.partial || !!inbox.recordsPending }
 				});
 			}
-			const {
-				store,
-				locator,
-				config,
-				db,
-				brainId,
-				index,
-				role,
-				actorUserId,
-				orgId,
-				orgRole,
-				policySecret,
-				consolidate,
-				openIndex,
-				activeBrain
-			} = ctx;
-			const caller = { db, brainId, actorUserId };
+			const { store, locator, config, db, brainId, index, role, consolidate } = ctx;
 			if (focus === 'pending') {
-				const batches = role === 'viewer' ? [] : await draftSummary(caller);
+				const batches =
+					role === 'viewer'
+						? []
+						: await draftSummary({ db, brainId, actorUserId: ctx.actorUserId });
 				if (!batches.length) return ok('No pending harvests for you in this brain.', { batches });
 				return ok(
 					'Your pending harvests (unapproved). Preview via sync_records with records: [] and the arguments below. Add review: true for per-item decisions or open the browser link from view_review.\n' +
@@ -1838,9 +1708,7 @@ export function registerLibrarianTools(
 				const result = reconsiderReport(report, ledger);
 				return ok(result.text + truncationNote(state.truncated), result.data);
 			}
-			// A temporary queue failure must not block an unrelated validation.
-			const count =
-				focus === 'due' || role === 'viewer' ? 0 : await draftCount(caller).catch(() => 0);
+			const count = focus === 'due' ? 0 : await pendingDrafts(ctx);
 			const draftHint = count
 				? '\n\nYou have ' +
 					count +
@@ -1864,32 +1732,13 @@ export function registerLibrarianTools(
 					(await focusedDue({ store, locator, config, index })) + truncationNote(truncated)
 				);
 			const resolved = await index.graph(config);
-			const across = await linksBetweenBrains(
-				{ index, openIndex, activeBrain },
-				resolved.pages,
-				deps
-			);
+			const across = await linksBetweenBrains(ctx, resolved.pages, deps);
 			const broken = [...resolved.broken, ...across.broken];
 
+			// Read apart from the findings: it catches its own errors, so a failure there cannot
+			// drop its lines.
 			const imports = await readImportLedgers(store, locator, config);
-			const loadOpen = () =>
-				openFindings({
-					recordsPending,
-					store,
-					locator,
-					config,
-					db,
-					brainId,
-					index,
-					graph: resolved,
-					role,
-					actorUserId,
-					orgId,
-					orgRole,
-					policySecret,
-					imports,
-					reachable: (ids) => reachableBrains(ids, deps, openIndex)
-				});
+			const pendingText = imports.notes.length ? `\n\n${imports.notes.join('\n\n')}` : '';
 			// Every link that resolved to no page (see loadResolvedGraph), reported in
 			// two sections: files that aren't there, and names that match no page.
 			const problemSections = brokenLinkReport(broken, resolved.pages);
@@ -1924,11 +1773,8 @@ export function registerLibrarianTools(
 			let findingsText = '';
 			let comingDueText = '';
 			let openPolicy: number | null = null;
-			// Read first and apart: it catches its own errors, so a failure below cannot drop its lines.
-
-			const pendingText = imports.notes.length ? `\n\n${imports.notes.join('\n\n')}` : '';
 			try {
-				const open = await loadOpen();
+				const open = await loadOpen(ctx, deps, { graph: resolved, recordsPending, imports });
 				({ findingsText, comingDueText } = renderOpenFindings(open));
 				openPolicy = open.openPolicy;
 			} catch {
@@ -2006,10 +1852,7 @@ export function registerLibrarianTools(
 				const org = await getContext({ requiresOrg: 'admin', brain });
 				if (!org.orgId) return fail('This brain belongs to no organization. Nothing was run.');
 				const step = await run(org.orgId);
-				return {
-					content: [{ type: 'text' as const, text: step.text }],
-					structuredContent: step.wire
-				};
+				return ok(step.text, { ...step.wire });
 			}
 			let compared: { comparison: Comparison; unopened: string[] } | undefined;
 			if (against) {
@@ -2045,12 +1888,7 @@ export function registerLibrarianTools(
 			if (refusal) return fail(refusal);
 			if (check === 'contradictions' && ctx.consolidate) {
 				const step = await ctx.consolidate({ fresh, against: compared?.comparison });
-				return {
-					content: [
-						{ type: 'text' as const, text: step.text + unopenedNote(compared?.unopened ?? []) }
-					],
-					structuredContent: step.wire
-				};
+				return ok(step.text + unopenedNote(compared?.unopened ?? []), { ...step.wire });
 			}
 			const baseline = await advanceBaseline({
 				db: ctx.db,
@@ -2059,17 +1897,10 @@ export function registerLibrarianTools(
 				config: ctx.config,
 				scope: { brainId: ctx.brainId, orgId: ctx.orgId, actorUserId: ctx.actorUserId }
 			});
-			return {
-				content: [{ type: 'text' as const, text: baselineStepText(baseline) }],
-				structuredContent: {
-					baseline: {
-						status: baseline.status,
-						filesScanned: baseline.filesScanned,
-						filesSkipped: baseline.filesSkipped,
-						detections: baseline.detections
-					}
-				} satisfies BaselineStepWire
-			};
+			const { status, filesScanned, filesSkipped, detections } = baseline;
+			return ok(baselineStepText(baseline), {
+				baseline: { status, filesScanned, filesSkipped, detections }
+			} satisfies BaselineStepWire);
 		}
 	);
 
