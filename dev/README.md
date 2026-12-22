@@ -60,6 +60,7 @@ for everything. Right tool for behaviour, wrong tool for access. Loopback only.
 | `/#graph`                                                        | the link graph                                                                           |
 | `/#activity`                                                     | recent changes                                                                           |
 | `/#review-evidence`                                              | Review with a question linked to the due decision. Record its outcome to see the result. |
+| `/#review-unread`                                                | Review when a check could not be read: it says so instead of "Nothing is open."          |
 | `/#review`                                                       | the admin Review screen (data policy)                                                    |
 | `/#brains`                                                       | the brains list (a shortcut, below)                                                      |
 | `/#nobrains`                                                     | first touch: no brains, the create form                                                  |

@@ -1014,6 +1014,21 @@ async function handleTool(name: string, args: Record<string, unknown>): Promise<
 			return { ...r, structuredContent: { view: 'activity', scope: { path: scopePath }, entries } };
 		}
 		case 'view_review': {
+			if (hashMode === 'review-unread')
+				return {
+					...text('0 open'),
+					structuredContent: {
+						view: 'review',
+						open: {
+							warnings: ['Stored checks unavailable.'],
+							due: [],
+							coming: [],
+							findings: [],
+							otherDates: [],
+							offer: null
+						}
+					}
+				};
 			const commitment = 'wiki/decisions/0001-mcp-write-tools.md';
 			if (pg[QUESTIONS_PATH]?.includes('_(none yet)_'))
 				pg[QUESTIONS_PATH] = pg[QUESTIONS_PATH].replace(
@@ -1687,7 +1702,7 @@ const editMode = hashMode === 'edit';
 // worth looking at once the app knows where it is.
 const browseMode = hashMode === 'browse' || hashMode === 'loading';
 const activityMode = hashMode === 'activity';
-const reviewMode = hashMode === 'review' || hashMode === 'review-evidence';
+const reviewMode = ['review', 'review-evidence', 'review-unread'].includes(hashMode);
 const graphMode = hashMode === 'graph';
 const membersMode = hashMode === 'members';
 const analyticsMode = hashMode === 'analytics';

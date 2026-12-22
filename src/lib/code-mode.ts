@@ -275,6 +275,7 @@ export function meteredApi(api: BrainApi, max = MAX_API_CALLS, maxWrites = MAX_W
 				current = undefined;
 			}
 		});
+		// The caller gets the error from `done`; the queue only waits for it.
 		queue = done.catch(() => {});
 		return done;
 	};

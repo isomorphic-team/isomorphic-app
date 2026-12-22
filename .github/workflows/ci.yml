@@ -145,6 +145,8 @@ jobs:
       - run: pnpm test:dedupe
       # The data-policy guard in shadow mode: detector precision, never blocking a write.
       - run: pnpm test:guard
+      # A failed read is logged and told to the caller, never passed off as an empty answer.
+      - run: pnpm test:catches
       # Enterprise foundation: ZDR routing on every model request, entitlements, the spend cap.
       - run: pnpm test:ee
       # Enterprise identity: domain verification, sign-in routing, accepting a provider sign-in.

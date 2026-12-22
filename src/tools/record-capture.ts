@@ -19,6 +19,7 @@ import { readShard, shard, type RecordRow } from '../lib/record-shards.ts';
 import { writeFingerprint } from '../lib/write-dedupe.ts';
 import { commitOpts } from '../lib/change-record.ts';
 import type { Revision } from '../lib/brain-repo.ts';
+import { degraded } from '../lib/degraded.ts';
 
 type Request = {
 	correct?: boolean;
@@ -454,7 +455,8 @@ export async function captureRecords(
 	if (request.batch) {
 		try {
 			await clearDrafts(ctx, request.batch, resolved);
-		} catch {
+		} catch (e) {
+			degraded('clear_drafts', e);
 			return ok(receipt + ' Draft cleanup failed. Check pending review before retrying.');
 		}
 	}

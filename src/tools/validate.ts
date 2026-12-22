@@ -35,8 +35,9 @@ import {
 	renderOpenFindings
 } from '../lib/open-findings.ts';
 import { brokenLinkReport } from '../lib/advisories.ts';
-import { uncheckedLinksNote } from '../lib/brain-links.ts';
+import { LINKS_NOT_READ, uncheckedLinksNote } from '../lib/brain-links.ts';
 import { detectionSection } from '../lib/policy-guard.ts';
+import { roleAtLeast } from '../lib/orgs.ts';
 import { readCoverage } from '../lib/policy-store.ts';
 import { brainArg, fail, ok } from './shared.ts';
 import { truncationNote } from '../lib/change-record.ts';
@@ -53,6 +54,7 @@ import {
 	reachableBrains,
 	linksBetweenBrains
 } from './brain-reach.ts';
+import { degraded } from '../lib/degraded.ts';
 
 // The last line of every `validate` reply: the way to show the same open list as a screen.
 const VIEW_REVIEW_HINT = '\n\nIf the person asked to see or review what is open, call view_review.';
@@ -84,9 +86,16 @@ function ownerNames(owner: string | undefined, { author }: BrainContext) {
 }
 
 // This caller's own unreviewed harvest drafts. A temporary queue failure must not block an
-// unrelated validation.
-async function pendingDrafts({ role, db, brainId, actorUserId }: BrainContext): Promise<number> {
-	return role === 'viewer' ? 0 : draftCount({ db, brainId, actorUserId }).catch(() => 0);
+// unrelated validation, so it counts as null and the reply says so.
+async function pendingDrafts({
+	role,
+	db,
+	brainId,
+	actorUserId
+}: BrainContext): Promise<number | null> {
+	return role === 'viewer'
+		? 0
+		: draftCount({ db, brainId, actorUserId }).catch((e) => degraded('draft_count', e, null));
 }
 
 // The brain's open findings, as this caller may see them.
@@ -130,14 +139,18 @@ export async function loadInbox(
 		graph,
 		recordsPending,
 		inboxDays: days
-	}).catch(() => {
+	}).catch((e) => {
+		degraded('inbox_findings', e);
 		throw new Error('Could not load the Review inbox. Retry before drawing conclusions.');
 	});
+	const unread = [across.failed && LINKS_NOT_READ, pending === null && DRAFTS_NOT_READ].filter(
+		(s): s is string => !!s
+	);
 	return {
 		brainId: ctx.brainId,
 		handle: ctx.activeBrain.id,
-		open,
-		pending,
+		open: { ...open, warnings: [...(open.warnings ?? []), ...unread] },
+		pending: pending ?? 0,
 		broken: graph.broken.length + across.broken.length,
 		truncated,
 		recordsPending
@@ -201,9 +214,12 @@ async function dueReport({ store, locator, config, index }: BrainContext) {
 	return ok((await focusedDue({ store, locator, config, index })) + truncationNote(truncated));
 }
 
+const DRAFTS_NOT_READ = 'Your pending harvest drafts could not be counted. Repeat the call.';
+
 // The line saying this caller has drafts no total counts, or ''.
 async function draftNote(ctx: BrainContext): Promise<string> {
 	const count = await pendingDrafts(ctx);
+	if (count === null) return `\n\n${DRAFTS_NOT_READ}`;
 	return count
 		? '\n\nYou have ' +
 				count +
@@ -261,9 +277,9 @@ async function organizationReport(
 	const home = await getContext({ brain, exact: !!after });
 	if (asksForCaller(owner) && !home.author) return fail(NO_CALLER);
 	// One read of the caller's brain list serves every brain's report.
-	const list = await deps?.listBrains?.().catch(() => null);
+	const list = await deps?.listBrains?.().catch((e) => degraded('inbox_list_brains', e, null));
 	const shared = { ...deps, listBrains: list ? async () => list : undefined };
-	const targets = (await searchTargets(home, shared, 'org')).map((t) => ({
+	const targets = (await searchTargets(home, shared, 'org')).targets.map((t) => ({
 		brainId: t.key,
 		handle: t.handle
 	}));
@@ -307,8 +323,13 @@ async function toolPageProblems(
 		// reported here is exactly one that did not register, including those past
 		// the per-brain cap.
 		toolNotes = planCustomTools(pages).errors.map((e) => `- ${e.sourcePath}: ${e.error}`);
-	} catch {
-		// Best-effort: malformed-tool reporting never blocks link validation.
+	} catch (e) {
+		// Malformed-tool reporting never blocks link validation.
+		return degraded(
+			'tool_page_problems',
+			e,
+			'\n\nCustom tool pages could not be checked. Repeat the call.'
+		);
 	}
 	return toolNotes.length
 		? `\n\n${toolNotes.length} custom tool page(s) won't register — fix them, then reconnect:\n${toolNotes.join('\n')}`
@@ -334,11 +355,17 @@ async function policyCoverage(
 			consolidate ? await readContradictionPass(db, brainId) : null,
 			consolidate ? await readContradictionPassAcross(db, brainId) : null
 		);
-	} catch {
-		// Advisory only; link validation stands alone.
+	} catch (e) {
+		// Link validation stands alone. Only an admin sees this section, so only they are told.
+		degraded('policy_coverage', e);
+		if (roleAtLeast(role, 'admin'))
+			policyText += '\n\nCheck coverage could not be read. Repeat the call.';
 	}
 	return policyText;
 }
+
+const FINDINGS_NOT_READ =
+	'Findings, due dates and open questions could not be read, so this report covers links only. Repeat the call before concluding that nothing is open.';
 
 // The report with no focus: broken links, then everything advisory.
 async function fullReport(ctx: BrainContext, deps: LibrarianDeps | undefined) {
@@ -361,7 +388,9 @@ async function fullReport(ctx: BrainContext, deps: LibrarianDeps | undefined) {
 
 	const toolText = await toolPageProblems(ctx, resolved.pages);
 
-	// Advisory only, and best-effort: a failure here never takes link validation with it.
+	// A failure here never takes link validation with it, but the report says what is missing:
+	// without that line a brain whose findings could not be read looks like a clean one.
+	let incomplete = '';
 	let findingsText = '';
 	let comingDueText = '';
 	let openPolicy: number | null = null;
@@ -369,12 +398,14 @@ async function fullReport(ctx: BrainContext, deps: LibrarianDeps | undefined) {
 		const open = await loadOpen(ctx, deps, { graph: resolved, recordsPending, imports });
 		({ findingsText, comingDueText } = renderOpenFindings(open));
 		openPolicy = open.openPolicy;
-	} catch {
-		// Advisory only; link validation stands alone.
+		if (open.warnings?.length) incomplete = `\n\n${open.warnings.join('\n')}`;
+	} catch (e) {
+		degraded('open_findings', e);
+		incomplete = `\n\n${FINDINGS_NOT_READ}`;
 	}
 
 	const policyText = await policyCoverage(ctx, openPolicy);
-	const extras = `${uncheckedLinksNote(across.unchecked)}${truncationNote(truncated)}${comingDueText}${draftHint}${pendingText}${toolText}${findingsText}${policyText}${VIEW_REVIEW_HINT}`;
+	const extras = `${incomplete}${uncheckedLinksNote(across.unchecked, across.failed)}${truncationNote(truncated)}${comingDueText}${draftHint}${pendingText}${toolText}${findingsText}${policyText}${VIEW_REVIEW_HINT}`;
 	if (problemCount === 0) {
 		return ok(`Checked ${pageCount} page(s) — no broken links.${extras}`);
 	}

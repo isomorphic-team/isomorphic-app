@@ -70,7 +70,11 @@ export function checkBrainLinks(
 	return { broken, unchecked };
 }
 
-export function uncheckedLinksNote(count: number): string {
+export const LINKS_NOT_READ =
+	'Links to other brains could not all be checked, so broken ones may be missing. Repeat the call.';
+
+export function uncheckedLinksNote(count: number, failed = false): string {
+	if (failed) return `\n\n${LINKS_NOT_READ}`;
 	return count
 		? `\n\n${count} link(s) to other brains could not be checked: the brain is not one you can open here, or its index does not hold that folder.`
 		: '';

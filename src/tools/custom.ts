@@ -31,6 +31,7 @@ import {
 	type CustomToolDef,
 	type OpName
 } from '../lib/custom-tools.ts';
+import { degraded } from '../lib/degraded.ts';
 
 const ok = (text: string) => ({ content: [{ type: 'text' as const, text }] });
 const fail = (text: string) => ({
@@ -58,7 +59,7 @@ export async function loadCustomToolDefs(ctx: BrainContext): Promise<CustomToolL
 			store
 				.readFile(locator, p.path)
 				.then((f) => ({ path: p.path, content: f?.content ?? null }))
-				.catch(() => ({ path: p.path, content: null }))
+				.catch((e) => degraded('custom_tool_page', e, { path: p.path, content: null }))
 		)
 	);
 

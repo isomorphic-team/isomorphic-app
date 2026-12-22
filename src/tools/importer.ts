@@ -56,6 +56,7 @@ import type { TenantOpts } from '../lib/orgs.ts';
 import { brainArg, fail, ok } from './shared.ts';
 import { captureRecords } from './record-capture.ts';
 import { toolAnnotations } from '../lib/tool-annotations.ts';
+import { degraded } from '../lib/degraded.ts';
 
 const MAX_RECORDS_PER_CALL = 200;
 
@@ -362,8 +363,9 @@ export function registerImportTools(
 								: w
 						)
 					);
-				} catch {
+				} catch (e) {
 					// fail-open: unsnapshotted content is still correct content
+					degraded('import_view_snapshots', e);
 				}
 			}
 			if (ledgerChanged) {

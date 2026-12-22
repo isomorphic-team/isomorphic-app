@@ -8,6 +8,7 @@
 //
 // Worker-safe: no node:* imports.
 
+import { degraded } from './degraded.ts';
 import type { D1Database } from '@cloudflare/workers-types';
 
 export const DOMAIN_TXT_PREFIX = 'isomorphic-domain-verification=';
@@ -111,8 +112,8 @@ export async function lookupTxt(
 		return (body.Answer ?? [])
 			.filter((a) => a.type === DNS_TYPE_TXT && typeof a.data === 'string')
 			.map((a) => txtAnswerText(a.data as string));
-	} catch {
-		return null;
+	} catch (e) {
+		return degraded('domain_txt', e, null);
 	}
 }
 

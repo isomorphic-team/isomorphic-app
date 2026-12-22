@@ -439,6 +439,7 @@ async function readCapped(res: Response, limit: number): Promise<Uint8Array | { 
 		if (!value) continue;
 		total += value.byteLength;
 		if (total > limit) {
+			// The answer is already "too big", whether or not the download stops early.
 			await reader.cancel().catch(() => {});
 			return tooBig;
 		}

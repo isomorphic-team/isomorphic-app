@@ -103,7 +103,10 @@ function ReviewAction({
 
 // The open list: what is due, what needs attention, other dates and the one feature offer,
 // the same assembly `validate` prints. Page answers are separate from finding dismissals.
-const OPEN_SECTIONS: { key: keyof Omit<OpenListWire, 'offer' | 'questions'>; label: string }[] = [
+const OPEN_SECTIONS: {
+	key: keyof Omit<OpenListWire, 'offer' | 'questions' | 'warnings'>;
+	label: string;
+}[] = [
 	{ key: 'due', label: 'Due' },
 	{ key: 'coming', label: 'Coming due' },
 	{ key: 'findings', label: 'Needs attention' },
@@ -151,13 +154,21 @@ function OpenRows({ label, rows }: { label: string; rows: OpenRowWire[] }) {
 
 function OpenList({ open }: { open: OpenListWire }) {
 	const [active, setActive] = useState(false);
-	const { questions } = open;
+	const { questions, warnings = [] } = open;
 	const empty = !questions && OPEN_SECTIONS.every((s) => open[s.key].length === 0) && !open.offer;
 	return (
 		<Editing.Provider value={{ active, setActive }}>
 			<div class="mb-6">
 				<h2 class={`mb-3 ${viewTitle}`}>What validate found</h2>
-				{empty ? <div class="text-sm text-muted">Nothing is open.</div> : null}
+				{warnings.length ? (
+					<div class="mb-3 text-sm text-muted" role="status">
+						{warnings.map((w) => (
+							<div key={w}>{w}</div>
+						))}
+						<div>This list may be incomplete. Reopen Review to try again.</div>
+					</div>
+				) : null}
+				{empty && !warnings.length ? <div class="text-sm text-muted">Nothing is open.</div> : null}
 				{OPEN_SECTIONS.map((s) => (
 					<OpenRows key={s.key} label={s.label} rows={open[s.key]} />
 				))}

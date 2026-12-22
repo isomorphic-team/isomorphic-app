@@ -707,7 +707,7 @@ function brain(id: string, name: string): AccessibleBrain {
 }
 
 {
-	const t = await searchTargets(ctxFor('acme/wiki', 'Acme'), undefined);
+	const { targets: t } = await searchTargets(ctxFor('acme/wiki', 'Acme'), undefined);
 	check('with no wiring, a search reaches exactly the brain you are in', t.length === 1);
 	check(
 		'and it is labelled',
@@ -729,10 +729,10 @@ function brain(id: string, name: string): AccessibleBrain {
 			brain('personal/brain', 'Personal')
 		]
 	};
-	const t = await searchTargets(ctxFor('acme/wiki', 'Acme'), deps);
+	const { targets: t, unlisted } = await searchTargets(ctxFor('acme/wiki', 'Acme'), deps);
 	check(
 		'fanning out reaches every accessible brain',
-		t.length === 3,
+		t.length === 3 && !unlisted,
 		JSON.stringify(t.map((x) => x.handle))
 	);
 	// The active brain's index is the one brought up to date, and it answers alone when the
@@ -766,7 +766,7 @@ function brain(id: string, name: string): AccessibleBrain {
 		]
 	};
 	const handles = async (orgId: string | undefined) =>
-		(await searchTargets({ ...ctxFor('acme/wiki', 'Acme'), orgId }, deps, 'org'))
+		(await searchTargets({ ...ctxFor('acme/wiki', 'Acme'), orgId }, deps, 'org')).targets
 			.map((x) => x.handle)
 			.join();
 	check(
@@ -782,7 +782,7 @@ function brain(id: string, name: string): AccessibleBrain {
 }
 
 {
-	const t = await searchTargets(ctxFor('acme/wiki', 'Acme'), {
+	const { targets: t, unlisted } = await searchTargets(ctxFor('acme/wiki', 'Acme'), {
 		listBrains: async () => {
 			throw new Error('D1 unavailable');
 		}
@@ -790,8 +790,8 @@ function brain(id: string, name: string): AccessibleBrain {
 	// A search that can still answer for the brain you are IN must not fail because the
 	// wider set could not be resolved.
 	check(
-		'a broken brain list falls back to the active brain',
-		t.length === 1 && t[0].handle === 'acme/wiki'
+		'a broken brain list falls back to the active brain, and says so',
+		unlisted && t.length === 1 && t[0].handle === 'acme/wiki'
 	);
 }
 

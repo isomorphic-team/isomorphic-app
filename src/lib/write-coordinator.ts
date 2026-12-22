@@ -20,6 +20,7 @@
 
 import { WriteConflictError, type FileWrite, type WriteOpts } from './brain-repo.ts';
 import type { SqlRunner } from './sql-storage.ts';
+import { degraded } from './degraded.ts';
 
 type Encoding = NonNullable<FileWrite['encoding']>;
 type FileBody = Omit<FileWrite, 'path'>;
@@ -92,6 +93,7 @@ export function serialized(): <T>(task: () => Promise<T>) => Promise<T> {
 	let tail: Promise<unknown> = Promise.resolve();
 	return <T>(task: () => Promise<T>): Promise<T> => {
 		const run = tail.then(task, task);
+		// The caller gets the error from `run`; the tail only waits for it.
 		tail = run.catch(() => undefined);
 		return run;
 	};
@@ -214,8 +216,9 @@ async function coordinateWrite(
 		try {
 			await rollBack(files, applied);
 			await journal.close();
-		} catch {
+		} catch (again) {
 			// The backend failed again: the journal stays, and the next call settles it.
+			degraded('rollback', again);
 		}
 		throw e;
 	}

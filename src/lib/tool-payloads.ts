@@ -312,6 +312,8 @@ export interface OpenRowWire {
 
 /** What is open in a brain, by bucket (`openListRows`, src/lib/open-findings.ts). */
 export interface OpenListWire {
+	/** What could not be read, so an empty list does not pass for nothing open. */
+	warnings?: string[];
 	questions?: OpenQuestions;
 	due: OpenRowWire[];
 	coming: OpenRowWire[];
@@ -777,6 +779,7 @@ export function parseReview(sc: Payload): {
 	const o = obj(w.open);
 	const open: OpenListWire = w.open
 		? {
+				warnings: list<string>(o.warnings).filter((x) => typeof x === 'string'),
 				questions: parseQuestions(o.questions),
 				due: parseRows(o.due),
 				coming: parseRows(o.coming),

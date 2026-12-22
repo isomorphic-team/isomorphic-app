@@ -15,6 +15,7 @@ import type { PolicyMode } from './brain-policy.ts';
 import { roleAtLeast, type Role } from './orgs.ts';
 import { detectSensitive, type Detection } from './policy-detectors.ts';
 import type { BaselineState } from './policy-store.ts';
+import { degraded } from './degraded.ts';
 
 export interface WriteDetection extends Detection {
 	path: string;
@@ -48,8 +49,9 @@ export function guardStore(store: BrainStore, opts: GuardOptions): BrainStore {
 		if (detections.length > 0) {
 			try {
 				await opts.record(detections);
-			} catch {
+			} catch (e) {
 				// Shadow mode never costs a write; see the header.
+				degraded('policy_record', e);
 			}
 		}
 		return result;

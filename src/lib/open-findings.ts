@@ -65,11 +65,14 @@ import { overdueLine } from './server-instructions.ts';
 import type { OpenListWire, OpenRowWire } from './tool-payloads.ts';
 import { reconsiderations } from './reconsider.ts';
 import { todayIso } from './wiki.ts';
+import { degraded } from './degraded.ts';
 
 /** Pending import findings and the lines `validate` prints about them. */
 export interface ImportLedgers {
 	findings: Finding[];
 	notes: string[];
+	/** The ledgers could not be read, so neither list is complete. */
+	failed?: boolean;
 }
 
 export interface OpenFindingsInput {
@@ -177,6 +180,7 @@ export function openListRows(
 	const findings = rows(open.findings.list);
 	// validate groups both kinds of commitment together. Only a reached date counts as due.
 	return {
+		...(open.warnings?.length ? { warnings: open.warnings } : {}),
 		due: due.filter((row) => isDueKey(row.key)),
 		coming: lines('coming', open.due.coming),
 		findings: [...due.filter((row) => !isDueKey(row.key)), ...findings],
@@ -186,9 +190,9 @@ export function openListRows(
 	};
 }
 
-/** The line the Review tool replies with: items awaiting action (due, findings and questions), and how many are due. */
+/** The line the Review tool replies with: items awaiting action (due, findings and questions), how many are due, and what could not be read. */
 export function openListSummary(list: OpenListWire): string {
-	return `${list.due.length + list.findings.length + (list.questions?.total ?? 0)} open, ${list.due.length} due; shown on the Review screen.`;
+	return `${list.due.length + list.findings.length + (list.questions?.total ?? 0)} open, ${list.due.length} due; shown on the Review screen.${(list.warnings ?? []).map((w) => `\n${w}`).join('')}`;
 }
 
 /**
@@ -227,8 +231,9 @@ export async function readImportLedgers(
 			findings.push(...importFindings(source, ledger.pending));
 			notes.push(`${ledger.pending.length} import decision(s) pending for "${source}".`);
 		}
-	} catch {
-		// Surfacing pending questions is best-effort; link validation stands alone.
+	} catch (e) {
+		// `openFindings` turns this into a warning; link validation stands alone.
+		return degraded('import_ledgers', e, { findings, notes, failed: true });
 	}
 	return { findings, notes };
 }
@@ -261,8 +266,8 @@ export async function pastDueLine(input: {
 		ledger = parseReviewLedger(
 			(await store.readFile(locator, REVIEW_LEDGER_PATH))?.content ?? null
 		);
-	} catch {
-		ledger = undefined;
+	} catch (e) {
+		ledger = degraded('past_due_dismissals', e, undefined);
 	}
 	return overdueLine(
 		dueSummary(concept, new Map(concept.map((p) => [p.path, p.fields])), today, ledger)
@@ -290,9 +295,9 @@ export async function readDismissals(store: BrainStore, locator: BrainLocator) {
 	try {
 		const raw = await store.readFile(locator, REVIEW_LEDGER_PATH);
 		return parseReviewLedger(raw?.content ?? null);
-	} catch {
+	} catch (e) {
 		// An unreadable ledger filters nothing.
-		return null;
+		return degraded('dismissals', e, null);
 	}
 }
 
@@ -371,6 +376,7 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 	}
 
 	const warnings: string[] = config.followUpProblem ? [config.followUpProblem] : [];
+	if (imports.failed) warnings.push('Pending import decisions unavailable.');
 	// An unreadable queue costs this block, not the report.
 	let queued: Finding[] = [];
 	const rows = await readReconciledFindings({
@@ -380,9 +386,9 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 		defaultBranch: config.defaultBranch,
 		brainId: input.brainId,
 		secret: input.policySecret
-	}).catch(() => {
+	}).catch((e) => {
 		warnings.push('Stored checks unavailable.');
-		return [];
+		return degraded('stored_checks', e, []);
 	});
 	if (rows.length) {
 		const shas = input.reviewVersions ?? (await index.pageShas());
@@ -406,17 +412,17 @@ export async function openFindings(input: OpenFindingsInput): Promise<OpenFindin
 					if (report.partial) warnings.push('Partial record coverage.');
 					return report.items;
 				})
-				.catch(() => {
+				.catch((e) => {
 					warnings.push('Claim checks unavailable.');
-					return [];
+					return degraded('claim_checks', e, []);
 				});
 	const views = await viewFindings(noteContents, {
 		resolved,
 		fieldsFor: async () => fieldsByPath,
 		indexedFields: config.indexedFields
-	}).catch(() => {
+	}).catch((e) => {
 		warnings.push('View checks unavailable.');
-		return [];
+		return degraded('snapshot_checks', e, []);
 	});
 	const all: Finding[] = [
 		...challenges,

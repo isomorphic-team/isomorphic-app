@@ -94,6 +94,7 @@ import { isFolderSource, ownershipPatch, parseOwnership } from '../lib/ownership
 import { commitOpts } from '../lib/change-record.ts';
 import type { BrainsWire } from '../lib/tool-payloads.ts';
 import { toolAnnotations } from '../lib/tool-annotations.ts';
+import { degraded } from '../lib/degraded.ts';
 
 // The GitHub client, for the three operations in this file that are GitHub as a
 // platform rather than a brain as storage: create a repository, list the repos an
@@ -199,8 +200,8 @@ async function detectRowSetup(
 		// Misconfigured — is a "configure" PR already open (protected repo)?
 		const configPrUrl = await c.store.findOpenConfigPr(c.locator);
 		return { needsConfig: true, configPrUrl };
-	} catch {
-		return { needsConfig: false };
+	} catch (e) {
+		return degraded('brain_row_setup', e, { needsConfig: false });
 	}
 }
 
@@ -390,8 +391,9 @@ export function registerBrainTools(
 			// non-product connections.
 			try {
 				await orgContext();
-			} catch {
-				/* single-tenant path, suspended, or not-yet-provisionable — just list. */
+			} catch (e) {
+				// Single-tenant path, suspended, or not yet provisionable: just list.
+				degraded('brains_org', e);
 			}
 			const brains = await listBrains();
 			const active = activeHandle(brains);
@@ -406,7 +408,8 @@ export function registerBrainTools(
 					r.configPrUrl = s.configPrUrl;
 				})
 			);
-			const closed = (await listStewarded?.().catch(() => [])) ?? [];
+			const closed =
+				(await listStewarded?.().catch((e) => degraded('stewarded_brains', e, []))) ?? [];
 			return {
 				content: [{ type: 'text' as const, text: rowsText(rows) + closedText(closed) }],
 				structuredContent: {
@@ -417,7 +420,7 @@ export function registerBrainTools(
 					// A failed lookup is left OUT, not sent as []. An empty list is a real
 					// answer ("nowhere to add a brain") and suppresses the app's fallback,
 					// which derives the orgs from the brains it can manage.
-					orgs: await manageableOrgs().catch(() => undefined)
+					orgs: await manageableOrgs().catch((e) => degraded('manageable_orgs', e, undefined))
 				} satisfies BrainsWire
 			};
 		}
@@ -833,7 +836,7 @@ export function registerBrainTools(
 					githubStore(githubClient(ctx)),
 					{ owner, repo: name },
 					DEFAULT_BRAIN_CONFIG
-				).catch(() => false);
+				).catch((e) => degraded('new_brain_setup', e, false));
 
 				const listed = await listBrains();
 				const rows = brainRows(listed, activeHandle(listed));
@@ -1349,8 +1352,8 @@ export function registerBrainTools(
 							...(await orgChecksStatus(ctx.orgId, { brainId: ctx.brainId, on: true }))
 						};
 						return { text: ` ${orgChecksStatusText(s)}`, org: s };
-					} catch {
-						return { text: '' };
+					} catch (e) {
+						return degraded('org_checks_status', e, { text: '' });
 					}
 				};
 				if ('unchanged' in next) {

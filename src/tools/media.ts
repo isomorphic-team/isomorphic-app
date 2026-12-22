@@ -43,6 +43,7 @@ import type { ReadMediaWire } from '../lib/tool-payloads.ts';
 import { issueAssetLink, type AssetLinkIssuer } from '../lib/asset-link.ts';
 import { extractDocumentText, parsePartRange, sliceDocument } from '../lib/document-text.ts';
 import { toolAnnotations } from '../lib/tool-annotations.ts';
+import { degraded } from '../lib/degraded.ts';
 
 // Strip a `data:` URL wrapper if a caller sends one. The app reads files with
 // FileReader, whose readAsDataURL output is the most likely thing to arrive by
@@ -318,14 +319,14 @@ export function registerMediaTools(
 			// A link is a convenience: a deployment with no public origin or secret, or a
 			// signing failure, still answers with the content.
 			const issuer = options.assetLinks
-				? await options.assetLinks().catch(() => undefined)
+				? await options.assetLinks().catch((e) => degraded('asset_link_key', e, undefined))
 				: undefined;
 			const link = issuer
 				? await issueAssetLink(
 						issuer,
 						{ brainId, path: target, ...(actorUserId ? { userId: actorUserId } : {}) },
 						nowSeconds()
-					).catch(() => undefined)
+					).catch((e) => degraded('asset_link', e, undefined))
 				: undefined;
 
 			// structuredContent carries the data URI for the app, which renders it under
