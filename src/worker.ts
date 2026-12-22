@@ -133,7 +133,8 @@ import { registerFeedbackTools } from './tools/feedback.ts';
 import { registerAnalyticsTools } from './tools/analytics.ts';
 import { recordUsage } from './lib/usage-store.ts';
 import { dayKey, countedCall } from './lib/usage.ts';
-import type { FailureReason } from './lib/failure-reason.ts';
+import { tagFailure, type FailureReason } from './lib/failure-reason.ts';
+import { RequestLog } from './lib/request-log.ts';
 import { loadCustomToolDefs, registerCustomTools, type CustomToolLoad } from './tools/custom.ts';
 import { resolveInstallationOrg, connectCustomerOrg } from './lib/org-connect.ts';
 import { loadBrainConfig, loadOwnership, type BrainConfig } from './lib/brain-config.ts';
@@ -569,6 +570,7 @@ class NoBrainError extends Error {
 			"You don't have a brain yet. Create one with the Add a brain button, or ask me to create a brain (e.g. “create a brain called Personal”)."
 		);
 		this.name = 'NoBrainError';
+		tagFailure(this, 'not_found');
 	}
 }
 
@@ -638,11 +640,13 @@ class McpSession {
 	readonly env: Env;
 	readonly props: McpProps | undefined;
 	readonly ctx: ExecutionContext;
+	private readonly log: RequestLog;
 
-	constructor(env: Env, props: McpProps | undefined, ctx: ExecutionContext) {
+	constructor(env: Env, props: McpProps | undefined, ctx: ExecutionContext, log: RequestLog) {
 		this.env = env;
 		this.props = props;
 		this.ctx = ctx;
+		this.log = log;
 	}
 
 	// The caller's active brain. Preloaded once per request from KV
@@ -972,7 +976,7 @@ class McpSession {
 							brainArg
 						)
 					: null;
-				throw closed ? new Error(closed) : err;
+				throw closed ? tagFailure(new Error(closed), 'permission') : err;
 			}
 		}
 
@@ -1134,7 +1138,8 @@ class McpSession {
 		};
 	}
 
-	// Wrap ONE registered tool's handler so its call is counted after it finishes.
+	// Wrap ONE registered tool's handler so its call is logged and counted after it finishes.
+	// Logging is always on; the counters gate themselves on usageEnabled.
 	//
 	// Why here and not in each tool: this is the only place that sees every tool by
 	// name at once, first-party and brain-authored alike, and the only place a new
@@ -1166,15 +1171,25 @@ class McpSession {
 					started = Date.now();
 					inChars = JSON.stringify(args[0])?.length ?? 0;
 				},
-				after: (ok, reason, result) => {
+				after: (ok, reason, result, error) => {
+					const ms = Date.now() - started;
+					const outChars = replyChars(result);
+					this.log.tool(name, {
+						brain: this._resolvedScope?.brainId,
+						ok,
+						reason,
+						ms,
+						outChars,
+						error
+					});
 					this.recordCall(name, ok, reason);
 					this.logCall({
 						tool: name,
 						ok,
 						at: started,
-						ms: Date.now() - started,
+						ms,
 						inChars,
-						outChars: replyChars(result)
+						outChars
 					});
 				}
 			})
@@ -1501,12 +1516,10 @@ class McpSession {
 		// src/tools/custom.ts and src/lib/custom-tools.ts.
 		registerCustomTools(server, (opts) => this.tenantContext(opts), this._customTools.defs);
 
-		// ---------- usage counting ----------
+		// ---------- logging and usage counting ----------
 		// Every registration, first-party and brain-authored, is wrapped here.
-		if (this.usageEnabled()) {
-			for (const [name, tool] of Object.entries(registeredTools(server))) {
-				this.instrument(name, tool);
-			}
+		for (const [name, tool] of Object.entries(registeredTools(server))) {
+			this.instrument(name, tool);
 		}
 
 		return server;
@@ -1519,6 +1532,7 @@ class McpSession {
 // no SSE and no session id, in either protocol era (`serveMcp`).
 const mcpApiHandler = {
 	async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+		const log = new RequestLog();
 		// Stateless transport: only POST carries JSON-RPC requests. Clients also open
 		// a GET /mcp for the OPTIONAL server->client SSE stream; we don't offer one
 		// (no server push in the request/response model), and handing GET to the SDK
@@ -1540,7 +1554,7 @@ const mcpApiHandler = {
 		const forwarded = new Request(request, { body: raw });
 
 		const props = (ctx as ExecutionContext & { props?: McpProps }).props;
-		const session = new McpSession(env, props, ctx);
+		const session = new McpSession(env, props, ctx, log);
 		try {
 			// `initialize`, `ping` and notifications are answered from the static tool
 			// surface, so they skip the tenant resolution, the installation-token mint
@@ -1554,10 +1568,12 @@ const mcpApiHandler = {
 			const server = session.buildServer(
 				isHandshake(peek) ? await session.handshakeInstructions() : undefined
 			);
-			const started = Date.now();
+			const registered = registeredTools(server);
+			log.ready();
 			// Either protocol era; see src/lib/mcp-serve.ts.
 			const { response: res, era, error } = await serveMcp(forwarded, server);
-			const ms = Date.now() - started;
+			// From arrival, so a slow brain lookup counts: the edge's limit covers it too.
+			const ms = log.elapsed();
 			// Refusals and slow calls, which are the two things that reach a user as a
 			// bare gateway error from Anthropic's edge: a call the Worker answers in 17s
 			// is one the edge gave up on at ~15s, and only this line says which it was.
@@ -1565,6 +1581,7 @@ const mcpApiHandler = {
 			if (res.status >= 400 || ms > SLOW_REQUEST_MS) {
 				console.warn(describeRequest(peek, { status: res.status, ms, era, error }));
 			}
+			if (res.status < 400) log.answered(peek, (name) => Object.hasOwn(registered, name));
 			return res;
 		} catch (err) {
 			// Nothing above this point was inside a tool handler, so the SDK's own
@@ -1572,6 +1589,7 @@ const mcpApiHandler = {
 			// either: an uncaught throw leaves no response, which upstream reports as a
 			// bare gateway error. Answer with the reason and the ray id instead.
 			const ray = request.headers.get('cf-ray');
+			log.failed(peek, err, ray);
 			const message = err instanceof Error ? err.message : String(err);
 			const body = jsonRpcError(
 				peek.id,

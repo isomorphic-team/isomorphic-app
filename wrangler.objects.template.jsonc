@@ -15,8 +15,12 @@
 	"name": "__OBJECTS_WORKER_NAME__",
 	"main": "src/objects/worker.ts",
 	"compatibility_date": "2026-04-26",
+	// Workers Logs, and Workers Issues to group what is logged at error level
+	// (docs/ops/logs.md). Traces stay off: their spans carry full request URLs, which
+	// for a GitHub brain include page paths.
 	"observability": {
-		"enabled": true
+		"enabled": true,
+		"issues": { "enabled": true }
 	},
 	// Reached only through the MCP Worker's binding: no public URL.
 	"workers_dev": false,

@@ -2,7 +2,7 @@
 paths:
   - "src/worker.ts"
   - "src/local.ts"
-  - "src/lib/{mcp-serve,mcp-preamble,registered-tools,server-instructions,tool-annotations}.ts"
+  - "src/lib/{mcp-serve,mcp-preamble,request-log,registered-tools,server-instructions,tool-annotations}.ts"
   - "src/tools/*.ts"
   - "scripts/{test-protocol,test-preamble,test-app-resource,test-annotations,test-instructions}.ts"
 ---
@@ -48,7 +48,14 @@ enableJsonResponse: true })`. The split uses the SDK's own `isLegacyRequest`.
   which serves the static text plus that line for its default brain (`staticWithDueLine`):
   `ensureFresh` and the line share a 1.5 s limit, after which the static text answers.
 - `loadActiveBrain` and `loadCustomTools` fail open.
-- **`describeRequest` logs** any `/mcp` answer at 4xx or over 5s: methods, message SHAPES (key
+- **`RequestLog` (`src/lib/request-log.ts`) writes one line per tool call**, for every caller and
+  whatever `USAGE_ANALYTICS` says, plus `request_failed` for a throw outside every tool. Its
+  clock starts when the handler gets the request, so brain resolution counts (`prepMs`). A call
+  the SDK refuses before the handler (bad arguments, unknown tool) is logged by `answered`.
+  Never an argument, path, page text, person or error message: `crashOf` keeps an error's type
+  and stack frames only. An untagged throw is logged at error level, which Workers Issues
+  groups, so **a refusal thrown on purpose needs `tagFailure`**. Reading them: `docs/ops/logs.md`.
+- **`describeRequest` logs** any `/mcp` answer at 4xx or over 5s from arrival: methods, message SHAPES (key
   names only, never values), protocol era, status, duration, transport error. A slow call
   reaches the user as the edge's 502, not ours, so only this log can name the tool. Read with
   Workers Logs or `wrangler tail --status error` (macOS has no `timeout`: background it and
@@ -60,7 +67,7 @@ enableJsonResponse: true })`. The split uses the SDK's own `isLegacyRequest`.
 
 `McpSession.buildServer()` in `worker.ts` registers everything per request. Brain-authored
 tools register LAST (a `tool_` name cannot shadow a built-in), then every registration is
-wrapped for usage counting. **The only way to replace a registered handler is
+wrapped for logging and usage counting. **The only way to replace a registered handler is
 `wrapToolHandler` (`src/lib/registered-tools.ts`)**: SDK 2 dispatches through a prebuilt
 `executor`, so assigning `tool.handler` is a silent no-op. `pnpm test:usage` drives a real
 `tools/call` through it.

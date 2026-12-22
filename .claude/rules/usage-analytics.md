@@ -20,7 +20,8 @@ day, per brain, per person. UI: `app/views/AnalyticsView.tsx`, an ORG-scope dest
 - **`USAGE_ANALYTICS === 'true'` (and `multiUser`) gates BOTH recording and registration.**
   Absent means off; the generated config defaults it on.
 - **Recording is `McpSession.instrument()`**, which wraps every registration after
-  `buildServer` via `wrapToolHandler`. It writes through `ctx.waitUntil` after the result,
+  `buildServer` via `wrapToolHandler`, always, because the Workers Logs line it also writes
+  (`src/lib/request-log.ts`) is not analytics; `recordCall` checks the setting. It writes through `ctx.waitUntil` after the result,
   swallows its own failures, counts `isError` results as errors, and clears `_resolvedScope`
   first so a call that resolves no org records nothing. The wrapping logic is `countedCall` in
   the pure lib: a mistake there breaks every tool, not a chart.

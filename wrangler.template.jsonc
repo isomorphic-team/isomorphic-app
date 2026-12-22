@@ -28,8 +28,13 @@
 	// here forces a comment-out dance on every local run. Keeping the binding
 	// in the dashboard lets `wrangler dev` hit localhost:8787 with no edits.
 	// Don't re-add a routes block.
+
+	// Workers Logs, and Workers Issues to group what is logged at error level
+	// (docs/ops/logs.md). Traces stay off: their spans carry full request URLs, which
+	// for a GitHub brain include page paths.
 	"observability": {
-		"enabled": true
+		"enabled": true,
+		"issues": { "enabled": true }
 	},
 	// The workers.dev URL is a useful fallback hostname while DNS for a custom
 	// domain propagates. Disable it once your custom domain is the canonical

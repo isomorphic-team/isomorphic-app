@@ -508,6 +508,10 @@ Writes commit as the script runs, and a script that fails partway leaves the one
 times and counts, never content; `pnpm code-mode:report` compares work with
 scripts and without from an export of that table.
 
+**Watching it run.** Each tool call writes one line to Workers Logs in your Cloudflare account: the
+tool, how long it took and why it failed, never page text. Workers Issues groups the crashes.
+[`docs/ops/logs.md`](ops/logs.md) says how to read them.
+
 **Backups.** A brain on GitHub is a git repository, so it is already backed up everywhere it
 is cloned. A brain the deployment holds itself is not: set `BACKUP_BUCKET` and `BACKUP_PUBLIC_KEY` and each one is
 backed up to an R2 bucket, encrypted, after it changes

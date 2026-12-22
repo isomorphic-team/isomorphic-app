@@ -115,13 +115,13 @@ export function classifyTool(tool: string): UsageKind {
  *     nothing rather than borrowing the previous call's org).
  *   • `after` runs exactly once per call, never twice, on every path, and gets a
  *     FailureReason (src/lib/failure-reason.ts) whenever `ok` is false, and the result
- *     when there is one.
+ *     when there is one, or what the handler threw.
  */
 export function countedCall<A extends unknown[]>(
 	inner: (...args: A) => unknown,
 	hooks: {
 		before?: (...args: A) => void;
-		after: (ok: boolean, reason?: FailureReason, result?: unknown) => void;
+		after: (ok: boolean, reason?: FailureReason, result?: unknown, error?: unknown) => void;
 	}
 ): (...args: A) => unknown {
 	const isErrorResult = (r: unknown) =>
@@ -130,7 +130,7 @@ export function countedCall<A extends unknown[]>(
 		isErrorResult(r)
 			? hooks.after(false, failureReason(r, false), r)
 			: hooks.after(true, undefined, r);
-	const threw = (e: unknown) => hooks.after(false, failureReason(e, true));
+	const threw = (e: unknown) => hooks.after(false, failureReason(e, true), undefined, e);
 	return (...args: A) => {
 		hooks.before?.(...args);
 		let result: unknown;
