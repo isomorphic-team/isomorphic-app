@@ -975,6 +975,61 @@ try {
 	);
 	check('deleted folder subtree is gone', goneItem === null);
 
+	// ══ What every write records and repoints: the changelog line, the count of links a
+	//    retitle repointed, [[filename]] links on a rename, non-page files in a folder. ══
+	const logged = async (label: string, line: string) => {
+		const log = (await fileText('wiki/log.md')) ?? '';
+		check(`${label} is in the changelog`, log.includes(line), log.slice(0, 600));
+	};
+	await call('write_page', {
+		path: 'wiki/trail/first-name.md',
+		title: 'Trail One',
+		content: 'x\n'
+	});
+	await logged('a create', 'Created "Trail One"');
+	await call('write_page', {
+		path: 'wiki/trail-ref.md',
+		title: 'Trail ref',
+		content: 'By title [[Trail One]] and [[Trail One]], by filename [[first-name]].\n'
+	});
+	await store.write(locator, {
+		writes: [{ path: 'wiki/trail/data.csv', content: 'a,b\n' }],
+		message: 'seed a non-page file',
+		base: await store.getRevision(locator)
+	});
+	await waitInbound('wiki/trail/first-name.md', 'wiki/trail-ref.md');
+	await settledHead();
+	r = await call('write_page', { path: 'wiki/trail/first-name.md', title: 'Trail Two' });
+	check(
+		'a retitle counts the links it repointed',
+		r.text.includes('2 link(s) to the old title repointed'),
+		r.text
+	);
+	await waitInbound('wiki/trail/first-name.md', 'wiki/trail-ref.md');
+	await settledHead();
+	await call('move_page', {
+		path: 'wiki/trail/first-name.md',
+		new_path: 'wiki/trail/second-name.md'
+	});
+	const trailRef = (await fileText('wiki/trail-ref.md')) ?? '';
+	check(
+		'a rename repoints [[filename]] links',
+		trailRef.includes('[[second-name]]') && !trailRef.includes('[[first-name]]'),
+		trailRef
+	);
+	await logged('a move', 'second-name.md');
+	await settledHead();
+	r = await call('delete_page', { path: 'wiki/trail' });
+	check('delete_page (folder) counts pages only', /\b1 page/.test(r.text), r.text);
+	check(
+		'delete_page (folder) removes non-page files too',
+		(await fileText('wiki/trail/data.csv')) === null &&
+			(await fileText('wiki/trail/second-name.md')) === null
+	);
+	await logged('a folder delete', 'wiki/trail');
+	await call('delete_page', { path: 'wiki/trail-ref.md' });
+	await settledHead();
+
 	// ══ frontmatter fields: write_page `fields` ══
 	// The reported case (issue #14): a todo-per-page vault marking finished work
 	// done. The invariant under test on every assertion here is that the BODY never
