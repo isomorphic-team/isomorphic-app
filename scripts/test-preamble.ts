@@ -23,6 +23,10 @@
 //   which requests pay for that, and withFallback bounds it: a slow or failed lookup
 //   answers with the static instructions instead of holding the connection open.
 //
+//   WHAT IS LOGGED. RequestLog writes one line per tool call, driven here through a real
+//   dispatch, and one for a request that died before a tool could answer. Neither may
+//   carry an argument, page text or an error's message.
+//
 //   pnpm test:preamble
 
 import {
@@ -34,6 +38,14 @@ import {
 	withFallback
 } from '../src/lib/mcp-preamble.ts';
 
+import { McpServer } from '@modelcontextprotocol/server';
+import { z } from 'zod';
+import { crashOf, RequestLog, type LogLine, type ToolLine } from '../src/lib/request-log.ts';
+import { serveMcp, serverOptions } from '../src/lib/mcp-serve.ts';
+import { registeredTools, wrapToolHandler } from '../src/lib/registered-tools.ts';
+import { countedCall } from '../src/lib/usage.ts';
+import { chooseBrain } from '../src/lib/orgs.ts';
+import { replyChars } from '../src/lib/call-log.ts';
 import { checker } from './check.ts';
 
 const { check, done } = checker('preamble checks');
@@ -219,6 +231,184 @@ console.log('\nwithFallback');
 	await new Promise((r) => setTimeout(r, 60));
 	process.off('unhandledRejection', onUnhandled);
 	check('...without an unhandled rejection', !unhandled);
+}
+
+// ---------------------------------------------------------------------------
+// crashOf: an error without its message
+// ---------------------------------------------------------------------------
+console.log('\ncrashOf');
+{
+	const SECRET = 'PAGE-TEXT-SECRET';
+	const plain = crashOf(new TypeError(`cannot read ${SECRET}`));
+	check('names the type', plain.type === 'TypeError');
+	check(
+		'says where in the code it happened',
+		plain.at.length > 0 && plain.at.some((f) => f.includes('test-preamble')),
+		plain.at.join(' | ')
+	);
+	check('leaves the message out', !JSON.stringify(plain).includes(SECRET));
+
+	const shaped = crashOf(new Error(`x\n    at ${SECRET} (wiki/a.md:1:2)\n    at ${SECRET}:3:4`));
+	check('a message shaped like stack frames stays out', !JSON.stringify(shaped).includes(SECRET));
+	check('...and the real frames are kept', shaped.at.length > 0);
+
+	const edited = new Error('second');
+	edited.stack = `Error: first\n    at ${SECRET} (a.js:1:2)`;
+	check('a stack that disagrees with its message gives no frames', crashOf(edited).at.length === 0);
+
+	const named = new Error('x');
+	named.name = `${SECRET} spaced`;
+	check('a name that is not an identifier is not logged', crashOf(named).type === 'Error');
+	check(
+		'a thrown string is only its type',
+		JSON.stringify(crashOf(SECRET)) === '{"type":"string","at":[]}'
+	);
+}
+
+// ---------------------------------------------------------------------------
+// RequestLog: over a real dispatch, wrapped the way worker.ts wraps it
+// ---------------------------------------------------------------------------
+console.log('\nRequestLog');
+{
+	const SECRET = 'PAGE-TEXT-SECRET';
+	let clock = 1000;
+	const lines: { line: LogLine; level: string }[] = [];
+	const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
+
+	async function send(calls: { name: string; arguments: unknown }[]): Promise<ToolLine[]> {
+		lines.length = 0;
+		const body = JSON.stringify(
+			calls.map((params, id) => ({ jsonrpc: '2.0', id, method: 'tools/call', params }))
+		);
+		const log = new RequestLog(
+			(line, level) => void lines.push({ line, level }),
+			() => clock
+		);
+		clock += 700; // resolving the brain
+		const server = new McpServer({ name: 'log-probe', version: '0' }, serverOptions(''));
+		const word = z.object({ word: z.string() });
+		server.registerTool('read_it', { inputSchema: word }, async ({ word }) => text(`${word}!`));
+		server.registerTool('tool_acme', { inputSchema: word }, async () => text('ok'));
+		server.registerTool('crash', { inputSchema: word }, async ({ word }) => {
+			throw new TypeError(word);
+		});
+		server.registerTool('lost', { inputSchema: word }, async ({ word }) => {
+			chooseBrain([], { brain: word });
+			return text('unreachable');
+		});
+		const registered = registeredTools(server);
+		for (const [name, tool] of Object.entries(registered)) {
+			wrapToolHandler(tool, (handler) =>
+				countedCall(handler, {
+					after: (ok, reason, result, error) =>
+						log.tool(name, {
+							brain: 'b1',
+							ok,
+							reason,
+							ms: 5,
+							outChars: replyChars(result),
+							error
+						})
+				})
+			);
+		}
+		log.ready();
+		const request = new Request('http://log.test/mcp', {
+			method: 'POST',
+			headers: {
+				'content-type': 'application/json',
+				accept: 'application/json, text/event-stream'
+			},
+			body
+		});
+		const { response } = await serveMcp(request, server);
+		check('  answered', response.status === 200, `${response.status} ${await response.text()}`);
+		log.answered(peekJsonRpc(body), (name) => Object.hasOwn(registered, name));
+		return lines.map((l) => l.line as ToolLine);
+	}
+
+	const [ok, ...extra] = await send([{ name: 'read_it', arguments: { word: SECRET } }]);
+	check(
+		'a call is one line: tool, brain, outcome, times and size',
+		extra.length === 0 &&
+			JSON.stringify(ok) ===
+				JSON.stringify({
+					event: 'tool',
+					tool: 'read_it',
+					brain: 'b1',
+					ok: true,
+					prepMs: 700,
+					ms: 5,
+					outChars: SECRET.length + 1
+				}),
+		JSON.stringify(ok)
+	);
+
+	const [crash] = await send([{ name: 'crash', arguments: { word: SECRET } }]);
+	check(
+		'a crash carries its type and place',
+		crash.crash?.type === 'TypeError' && !!crash.crash.at[0]
+	);
+	check('...at error level, which Workers Issues groups', lines[0].level === 'error');
+	check('...and never its message', !JSON.stringify(crash).includes(SECRET));
+
+	const [lost] = await send([{ name: 'lost', arguments: { word: SECRET } }]);
+	check(
+		'naming no reachable brain is a refusal, not a crash',
+		lost.reason === 'not_found' && !lost.crash && lines[0].level === 'log',
+		JSON.stringify(lost)
+	);
+
+	const [bad, ...more] = await send([{ name: 'read_it', arguments: { nope: SECRET } }]);
+	check(
+		'arguments the SDK refuses before the handler are still logged',
+		more.length === 0 && bad?.tool === 'read_it' && !bad.ok && bad.reason === 'invalid',
+		JSON.stringify(bad)
+	);
+	check('...without them', !JSON.stringify(bad).includes(SECRET));
+
+	const [unknown] = await send([{ name: SECRET, arguments: {} }]);
+	check('a tool name nothing registered is not repeated', unknown?.tool === 'unknown');
+
+	const [custom] = await send([{ name: 'tool_acme', arguments: { word: 'x' } }]);
+	check("a brain's own tool is logged without its name", custom.tool === 'custom');
+
+	const both = await send([
+		{ name: 'read_it', arguments: { word: 'x' } },
+		{ name: 'read_it', arguments: {} }
+	]);
+	check(
+		'a batch logs each call once, answered and refused',
+		both.length === 2 && both.filter((l) => l.ok).length === 1,
+		JSON.stringify(both)
+	);
+
+	lines.length = 0;
+	const dying = new RequestLog(
+		(line, level) => void lines.push({ line, level }),
+		() => clock
+	);
+	clock += 40;
+	dying.failed(peekJsonRpc(req('tools/call')), new Error(SECRET), 'ray1');
+	const died = lines[0].line;
+	check(
+		'a request that fails outside every tool is logged, with its ray id',
+		died.event === 'request_failed' && died.ray === 'ray1' && died.ms === 40
+	);
+	check(
+		'...at error level, without the message',
+		lines[0].level === 'error' && !JSON.stringify(died).includes(SECRET)
+	);
+
+	let threw = false;
+	try {
+		new RequestLog(() => {
+			throw new Error('sink');
+		}).tool('x', { ok: true, ms: 0, outChars: 0 });
+	} catch {
+		threw = true;
+	}
+	check('a log that throws never reaches the caller', !threw);
 }
 
 done();

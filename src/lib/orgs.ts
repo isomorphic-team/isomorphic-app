@@ -1641,24 +1641,32 @@ export function chooseBrain<B extends BrainRef>(
 	opts: { brain?: string; activeBrainId?: string; exact?: boolean } = {}
 ): B {
 	if (opts.exact) {
-		if (!opts.brain?.trim()) throw new Error(EXACT_NEEDS_BRAIN);
+		if (!opts.brain?.trim()) throw tagFailure(new Error(EXACT_NEEDS_BRAIN), 'invalid');
 		// Only public IDs from the accessible list. A rename keeps its random
 		// handle. Never match a repo name or offer a closed brain as a hint.
 		const id = opts.brain;
 		const handle = id && /^[a-z0-9-]+$/.test(id) ? handleOfSlug(id) : undefined;
 		const matches = brains.filter((b) => b.id === id || (handle && b.handle === handle));
 		if (matches.length === 1) return matches[0];
-		throw new Error('Page reference unavailable. Search the brains you can access again.');
+		throw tagFailure(
+			new Error('Page reference unavailable. Search the brains you can access again.'),
+			'not_found'
+		);
 	}
-	if (brains.length === 0) throw new Error('You do not have access to any brain yet.');
+	if (brains.length === 0) {
+		throw tagFailure(new Error('You do not have access to any brain yet.'), 'not_found');
+	}
 	if (opts.brain) {
 		const m = matchBrain(brains, opts.brain);
 		if (m.brain) return m.brain;
 		const names = (m.candidates ?? brains).map(brainLabelQualified);
-		throw new Error(
-			m.candidates
-				? `"${opts.brain}" matches multiple brains: ${names.join(', ')}. Be more specific.`
-				: `No brain matching "${opts.brain}". You have access to: ${names.join(', ')}.`
+		throw tagFailure(
+			new Error(
+				m.candidates
+					? `"${opts.brain}" matches multiple brains: ${names.join(', ')}. Be more specific.`
+					: `No brain matching "${opts.brain}". You have access to: ${names.join(', ')}.`
+			),
+			m.candidates ? 'invalid' : 'not_found'
 		);
 	}
 	return brains.find((b) => isActiveBrain(b, opts.activeBrainId)) ?? brains[0];

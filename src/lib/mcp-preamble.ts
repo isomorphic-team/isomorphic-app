@@ -26,9 +26,11 @@ export interface JsonRpcPeek {
 	 * answers 400 "Invalid JSON-RPC message", and nothing said which field.
 	 */
 	shapes: string[][];
+	/** The tool each `tools/call` names. Client-supplied, so check it before logging it. */
+	tools: string[];
 }
 
-const UNPARSED: JsonRpcPeek = { methods: [], id: null, parsed: false, shapes: [] };
+const UNPARSED: JsonRpcPeek = { methods: [], id: null, parsed: false, shapes: [], tools: [] };
 
 // Methods answered entirely from the static tool surface, needing no brain.
 // `server/discover` is the 2026-07-28 revision's `initialize`. These are the
@@ -57,18 +59,22 @@ export function peekJsonRpc(body: string): JsonRpcPeek {
 	const items = Array.isArray(payload) ? payload : [payload];
 	const methods: string[] = [];
 	const shapes: string[][] = [];
+	const tools: string[] = [];
 	let id: string | number | null = null;
 	let sawMessage = false;
 	for (const item of items) {
 		if (!item || typeof item !== 'object') continue;
-		const msg = item as { method?: unknown; id?: unknown };
+		const msg = item as { method?: unknown; id?: unknown; params?: { name?: unknown } | null };
 		sawMessage = true;
 		if (typeof msg.method === 'string') methods.push(msg.method);
+		if (msg.method === 'tools/call' && typeof msg.params?.name === 'string') {
+			tools.push(msg.params.name);
+		}
 		if (id === null && (typeof msg.id === 'string' || typeof msg.id === 'number')) id = msg.id;
 		shapes.push(Object.keys(msg).sort());
 	}
 	if (!sawMessage && !Array.isArray(payload)) return UNPARSED;
-	return { methods, id, parsed: true, shapes };
+	return { methods, id, parsed: true, shapes, tools };
 }
 
 /**
