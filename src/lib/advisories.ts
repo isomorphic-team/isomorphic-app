@@ -1,9 +1,8 @@
 // The advisories `validate` reports: the pure functions that PRODUCE findings.
 //
 // findings.ts owns the Finding type, the dismissal ledger and the rendering; these
-// are what generate them. They were in src/tools/librarian.ts, which meant the tool
-// layer held ~370 lines that touch no context, no store and no network, and that
-// pnpm test:structure and pnpm test:links already import directly.
+// are what generate them. src/tools/validate.ts prints them; pnpm test:structure and
+// pnpm test:links import them directly.
 //
 // Every function here is pure: page lists, link lists and frontmatter in, findings
 // out. That is what makes them testable without a brain, and it is the property to

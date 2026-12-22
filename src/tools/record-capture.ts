@@ -3,7 +3,7 @@ import { clearDrafts, draftKeys, readBatch, stageBatch } from '../lib/pending-re
 import { evidenceTable, parseTable, tablePath, validateRecord } from '../lib/record-schema.ts';
 import { writeRefusal } from '../lib/write-target.ts';
 import { base64ToUtf8, buildWikilinkIndex } from '../lib/wiki.ts';
-import type { BrainContext } from './librarian.ts';
+import type { BrainContext } from './brain-context.ts';
 import { fail, ok } from './shared.ts';
 
 import { inputRequired } from '@modelcontextprotocol/server';

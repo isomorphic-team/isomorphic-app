@@ -20,8 +20,7 @@
 
 import type { CallToolResult, McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
-import type { BrainContext } from './librarian.ts';
-import { landed } from './librarian.ts';
+import { landed, type BrainContext } from './brain-context.ts';
 import type { TenantOpts } from '../lib/orgs.ts';
 import { isContentPath, isSourcePath, isToolMaintained, logPathOf } from '../lib/brain-policy.ts';
 import { insertLogEntry, todayIso } from '../lib/wiki.ts';

@@ -28,7 +28,7 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import { registerAppTool } from '@modelcontextprotocol/ext-apps/server';
 import { z } from 'zod';
-import type { BrainContext } from './librarian.ts';
+import type { BrainContext } from './brain-context.ts';
 import { brainArgFor } from './shared.ts';
 import { BRAIN_APP_URI } from './apps.ts';
 import {

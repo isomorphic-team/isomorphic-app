@@ -5,16 +5,10 @@
 
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
-import {
-	ALREADY_APPLIED,
-	deletePage,
-	loadInbox,
-	movePage,
-	writePage,
-	writePageInput,
-	type BrainContext,
-	type LibrarianDeps
-} from './librarian.ts';
+import type { BrainContext } from './brain-context.ts';
+import type { LibrarianDeps } from './brain-reach.ts';
+import { ALREADY_APPLIED, deletePage, movePage, writePage, writePageInput } from './page-writes.ts';
+import { loadInbox } from './validate.ts';
 import { inboxWarnings, itemOf, rankedItems, type BrainInbox } from './review-inbox.ts';
 import type { TenantOpts } from '../lib/orgs.ts';
 import { backlinksTo, type PageFields } from '../lib/brain-index.ts';

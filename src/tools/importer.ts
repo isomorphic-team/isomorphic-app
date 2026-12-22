@@ -51,7 +51,7 @@ import {
 	undismissFinding,
 	REVIEW_LEDGER_PATH
 } from '../lib/findings.ts';
-import type { BrainContext } from './librarian.ts';
+import type { BrainContext } from './brain-context.ts';
 import type { TenantOpts } from '../lib/orgs.ts';
 import { brainArg, fail, ok } from './shared.ts';
 import { captureRecords } from './record-capture.ts';

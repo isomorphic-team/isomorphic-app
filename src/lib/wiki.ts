@@ -23,7 +23,7 @@ import { isFolderNoteName } from './view-directives.ts';
 
 // A page's bare filename: last path segment, `.md` dropped. This is the form
 // wikilink resolution and link rewriting key on, so brain-index.ts and
-// librarian.ts both need exactly it.
+// page-writes.ts both need exactly it.
 export function slugOf(path: string): string {
 	return path.split('/').pop()!.replace(/\.md$/, '');
 }
@@ -312,7 +312,7 @@ export function withFrontmatter(fm: Frontmatter, body: string, origin?: Frontmat
 //
 // A page can state its name three ways: `title:` frontmatter, a body `# H1`, and
 // its filename. Only two were ever consulted, by two separate copies of the same
-// fallback (brain-index.ts and librarian.ts), and the H1 — the name a reader
+// fallback (brain-index.ts and page-writes.ts), and the H1 — the name a reader
 // actually sees — was ignored entirely. So a page could display as one thing,
 // be listed as another, and be linkable by a third. Worse, every folder note
 // without frontmatter was titled "index", because that is its filename.

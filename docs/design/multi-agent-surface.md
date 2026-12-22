@@ -146,7 +146,7 @@ trailer block, and malformed values.
 `view_activity` gains `scope: 'all'`, the same opt-in fan-out `search_pages` has. No new tool.
 
 - **Targets** come from the same accessible-brain list `searchTargets`
-  (`src/tools/librarian.ts`) uses, so the two fan-outs cannot disagree about which brains a
+  (`src/tools/brain-reach.ts`) uses, so the two fan-outs cannot disagree about which brains a
   person sees.
 - **One `listCommits` per brain**, run concurrently, capped at a brain count and a per-brain
   limit so the call stays inside the Worker's subrequest budget. Each brain needs its own

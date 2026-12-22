@@ -27,7 +27,7 @@ host: Phase 1 of `docs/design/code-mode.md` decides whether it goes further.
   has it.
 - **Writes commit as the script runs** (`write`, `move`, `delete` in `BRAIN_API_METHODS`), one
   commit each, through the functions behind the tools: `writePage`, `movePage` and `deletePage`
-  in `src/tools/librarian.ts`, retry ledger included. Never write to the store from the API.
+  in `src/tools/page-writes.ts`, retry ledger included. Never write to the store from the API.
   The first write asks for the context again at `editor`, so a viewer's script can still read.
   Nothing is staged or rolled back; staging is Phase 3 of the design.
 - **Every write attempted is in the reply** (`writeReport`), from the server's record and after

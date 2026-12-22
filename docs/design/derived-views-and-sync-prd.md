@@ -50,7 +50,7 @@ What broke:
 
 ### What the app does / does not do today (verified in source)
 
-- **Auto-maintained on a page write** (`src/tools/librarian.ts`): `title`/`updated` plus any
+- **Auto-maintained on a page write** (`src/tools/page-writes.ts`): `title`/`updated` plus any
   explicitly requested lifecycle `status` on the written page (other frontmatter keys preserved
   & merged); inbound-link
   repointing on move/rename; dangling-link flagging on delete; the changelog **only** if
