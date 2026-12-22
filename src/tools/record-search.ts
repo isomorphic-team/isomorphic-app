@@ -37,6 +37,27 @@ export const recordSearch = z
 	})
 	.strict();
 
+/**
+ * Why a `records` search cannot run with the page-search arguments beside it, or null.
+ * None is dropped: ignoring `query` would pass off an unfiltered count as a filtered one.
+ */
+export function recordsRefusal(args: {
+	query?: string;
+	prefix?: string;
+	expect?: string;
+	scope?: string;
+}): string | null {
+	const extra = [
+		...(args.query !== undefined ? ['query'] : []),
+		...(args.prefix !== undefined ? ['prefix'] : []),
+		...(args.expect !== undefined ? ['expect'] : []),
+		...(args.scope === 'org' || args.scope === 'all' ? [`scope: "${args.scope}"`] : [])
+	];
+	return extra.length
+		? `Remove ${extra.join(' and ')} and retry with records alone. Records are selected by table, from, through and where, in one brain.`
+		: null;
+}
+
 export async function searchRecords(
 	{ index, store, locator, config }: BrainContext,
 	query: RecordQuery

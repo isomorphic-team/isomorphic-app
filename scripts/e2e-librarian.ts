@@ -3281,6 +3281,44 @@ try {
 				const saved = await call('write_page', { path, content });
 				check('seed weekly source ' + path, !saved.isError, saved.text);
 			}
+			const range = { table: table + '.md', from: '2026-03-01', through: '2026-03-31' };
+			const both = await call('search_pages', { records: range, query: 'calls', prefix: 'wiki/' });
+			check(
+				'a records search names the page-search arguments to remove, and only those sent',
+				both.isError &&
+					both.text.includes('Remove query and prefix and retry') &&
+					!/expect|scope/.test(both.text),
+				both.text
+			);
+			const plain = await call('search_pages', { records: range, scope: 'brain' });
+			check(
+				'...and runs without them',
+				!plain.isError && plain.text.includes('1 matching records'),
+				plain.text
+			);
+			const target = 'wiki/meetings/fold.md';
+			const born = await call('write_page', {
+				path: target,
+				content: 'One.',
+				fields: { type: 'Note', status: 'draft', updated: '2001-01-01' }
+			});
+			const folded = await call('write_page', {
+				path: target,
+				append: 'Two.',
+				fields: { title: 'Folded', status: 'stable', owner: 'ana' }
+			});
+			const after = await call('read_page', { path: target });
+			check(
+				'managed keys in fields land in the same write as the body',
+				!born.isError &&
+					born.text.includes('`updated` value was ignored') &&
+					!folded.isError &&
+					['type: Note', 'title: Folded', 'status: stable', 'owner: ana', 'Two.'].every((t) =>
+						after.text.includes(t)
+					) &&
+					!after.text.includes('2001-01-01'),
+				born.text + folded.text + after.text
+			);
 			callerRole = 'viewer';
 			const beforeWeek = await headSha();
 			const weekly = await call('validate', { focus: 'week', weekEnding: '2026-03-03' });

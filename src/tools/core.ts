@@ -10,7 +10,7 @@ import { priorJudgments } from '../lib/reconsider.ts';
 import { readDismissals } from '../lib/open-findings.ts';
 import { tryObservations } from '../lib/claim-observations.ts';
 import { recordCatalog } from '../lib/record-catalog.ts';
-import { fail, ok } from './shared.ts';
+import { ok } from './shared.ts';
 import { z } from 'zod';
 import type { BrainContext } from './brain-context.ts';
 import { roleAtLeast, type TenantOpts } from '../lib/orgs.ts';
@@ -156,7 +156,7 @@ export function registerCoreTools(
 					.boolean()
 					.optional()
 					.describe(
-						'Use true with the brain and path from a page reference. Rechecks access and refuses fuzzy matches. Keep the returned reference for later reads in this deployment. ownedSubjects lists the subjects this brain declares at this path or a folder above it. Other brains may also claim them. To cite this page from another brain, link to the returned webUrl in ordinary markdown instead of restating the fact.'
+						'Only for a page reference: pass true with its brain and path. Omit it for an ordinary read. Rechecks access and refuses fuzzy matches. Keep the returned reference for later reads in this deployment. ownedSubjects lists the subjects this brain declares at this path or a folder above it. Other brains may also claim them. To cite this page from another brain, link to the returned webUrl in ordinary markdown instead of restating the fact.'
 					),
 				evidence: z
 					.boolean()
@@ -171,8 +171,6 @@ export function registerCoreTools(
 			})
 		},
 		async ({ path, brain, evidence, exact }) => {
-			if (exact && !brain?.trim())
-				return fail('An exact page reference requires a brain and path.');
 			const { store, locator, index, config, activeBrain } = await getContext({ brain, exact });
 			const file = await store.readFile(locator, path);
 			if (!file) {

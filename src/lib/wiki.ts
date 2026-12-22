@@ -215,6 +215,11 @@ function splitFrontmatter(md: string): { block: string; body: string } | null {
 	};
 }
 
+/** The text between the frontmatter fences, exactly as written; '' when there is none. */
+export function frontmatterText(md: string): string {
+	return splitFrontmatter(md)?.block ?? '';
+}
+
 // Parse a leading `---` frontmatter block. Returns null frontmatter when the
 // document has none. Tolerant: unparseable lines are skipped, not fatal —
 // validate() reports on shape, readers shouldn't crash on it.

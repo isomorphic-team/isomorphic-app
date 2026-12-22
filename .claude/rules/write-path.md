@@ -23,6 +23,8 @@ paths:
   difference, quoted, so the retry can be right. Long anchors (a re-quoted table row) are the
   usual cause, which is why the tool, its `find` argument and `brain-template/AGENTS.md` all
   say to keep anchors short.
+  An anchor aimed at the frontmatter (`frontmatterTarget`) is refused naming the argument to
+  use, since `read_page` shows frontmatter that `edits` never matches.
   Patched bodies go through `composeUpdate`'s `rawBody` so a body starting with `---` is not
   re-parsed as frontmatter.
 - **`src/lib/write-target.ts`** (`pnpm test:policy`) is the one set of path rules every write
@@ -54,8 +56,12 @@ paths:
   untouched; the body is kept verbatim. Engine: `applyFieldPatch` (`page-patch.ts`).
 - **Three refusals, each forced by the codebase:** key names must match `FM_KEY_RE`
   (`[A-Za-z0-9_-]`), since our parser skips lines it cannot read; managed keys (`title`, `type`,
-  `description`, `status`) go through their own arguments (a `title` via `fields` would skip
-  the inbound-link repoint); a key holding a nested `FrontmatterBlock` cannot be set or removed.
+  `description`, `status`) go through their own arguments (a `title` written as a plain field
+  would skip the inbound-link repoint); a key holding a nested `FrontmatterBlock` cannot be set or removed.
+- **`foldManagedFields` (`page-write.ts`) moves managed keys to their arguments first**, inside
+  `checkPageWrite`, so `write_page` accepts them in `fields`. It drops `updated` with a note, and
+  refuses a removal, a value the argument would not take, and a key given twice with
+  different values. Plan and compose with the `args` that `checkPageWrite` returns.
 - `write_page` warns past `MAX_FIELD_KEYS_PER_PAGE` (24), where the indexer stops reading keys.
 - **Per page by design.** A fields-only batch tool (`set_fields`) was built and cut; the
   reasoning is in `docs/roadmap.md`. **Do not re-add one without reading that item.**

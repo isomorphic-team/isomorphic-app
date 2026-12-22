@@ -553,7 +553,7 @@ function brain(id: string, name: string): AccessibleBrain {
 	});
 	check(
 		'a record query refuses scope "org", as it does "all"',
-		mixed.text.includes('cross-brain scope'),
+		mixed.isError && mixed.text.includes('Remove scope: "org"'),
 		mixed.text
 	);
 	allowed = [first, second];
