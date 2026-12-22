@@ -28,6 +28,7 @@ import { commitOpts } from '../lib/change-record.ts';
 import {
 	MAX_ATTACHMENT_BYTES,
 	attachmentMarkdown,
+	noFileAt,
 	base64Bytes,
 	defaultAttachmentPath,
 	fetchRemoteAttachment,
@@ -305,7 +306,7 @@ export function registerMediaTools(
 			}
 
 			const file = await store.readBinary(locator, target);
-			if (!file) return fail(`No file at "${target}".`);
+			if (!file) return fail(noFileAt(target));
 
 			// The cap is a storage rule, but it protects reads too: something committed
 			// outside our tools can be any size, and turning a 40 MB blob into base64 in

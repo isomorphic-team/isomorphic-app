@@ -2,16 +2,9 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { parseFrontmatter, type Frontmatter } from '../../src/lib/wiki.ts';
 import { displayFromSnapshots } from '../../src/lib/view-directives.ts';
 import { isUsableFieldKey, OKF_PAGE_STATUSES } from '../../src/lib/page-patch.ts';
-import type { Backref } from '../core/types.ts';
-import { callTool } from '../core/host.ts';
-import { brainArgs, bump, isEditablePath } from '../core/store.ts';
-import {
-	refreshPage,
-	navigateTo,
-	renderMarkdown,
-	onProseClick,
-	openEditor
-} from '../core/actions.ts';
+import { InboundLinks } from '../components/InboundLinks.tsx';
+import { bump, isEditablePath } from '../core/store.ts';
+import { refreshPage, renderMarkdown, onProseClick, openEditor } from '../core/actions.ts';
 import { renderAge } from '../core/util.ts';
 import { RefreshIcon } from '../core/icons.tsx';
 import { hydrateImages } from '../core/media.ts';
@@ -366,76 +359,6 @@ function PageProperties({ fm, onChange }: { fm: Frontmatter | null; onChange?: P
 	);
 }
 
-// Backlinks panel: the pages that link INTO this one (Obsidian's "Linked
-// references"). Fetches find_inbound_links lazily per page; each ref navigates.
-function LinkedReferences({ path }: { path: string }) {
-	const [state, setState] = useState<{ loading: boolean; refs: Backref[]; truncated: boolean }>({
-		loading: true,
-		refs: [],
-		truncated: false
-	});
-
-	useEffect(() => {
-		let cancelled = false;
-		setState({ loading: true, refs: [], truncated: false });
-		callTool('find_inbound_links', { path, ...brainArgs() })
-			.then((result) => {
-				if (cancelled || result.isError) {
-					if (!cancelled) setState({ loading: false, refs: [], truncated: false });
-					return;
-				}
-				const sc = (result.structuredContent ?? {}) as { refs?: Backref[]; truncated?: boolean };
-				setState({
-					loading: false,
-					refs: Array.isArray(sc.refs) ? sc.refs : [],
-					truncated: !!sc.truncated
-				});
-			})
-			.catch(() => {
-				if (!cancelled) setState({ loading: false, refs: [], truncated: false });
-			});
-		return () => {
-			cancelled = true;
-		};
-	}, [path]);
-
-	// While loading, stay invisible rather than flashing an empty shell.
-	if (state.loading) return null;
-
-	return (
-		<section class="mt-8 border-t border-border pt-4">
-			<h2 class={`mb-2.5 ${eyebrow}`}>
-				Linked references{state.refs.length ? ` · ${state.refs.length}` : ''}
-			</h2>
-			{state.refs.length === 0 ? (
-				<p class="text-sm text-muted">No other page links here yet.</p>
-			) : (
-				<ul class="flex flex-col gap-0.5">
-					{state.refs.map((r) => (
-						<li key={r.path}>
-							<button
-								type="button"
-								onClick={() => navigateTo(r.path)}
-								class="flex w-full cursor-pointer items-baseline justify-between gap-3 rounded-md border-none bg-transparent px-2 py-1 text-left text-sm text-fg hover:bg-chip"
-							>
-								<span class="truncate">{r.title}</span>
-								<span class="shrink-0 tabular-nums text-xs text-muted">
-									{r.mdCount + r.wikiCount}
-								</span>
-							</button>
-						</li>
-					))}
-				</ul>
-			)}
-			{state.truncated && (
-				<p class="mt-2 text-xs text-muted">
-					This brain is large; only part of it was scanned, so some references may be missing.
-				</p>
-			)}
-		</section>
-	);
-}
-
 // The rendered markdown, with its images filled in afterwards.
 //
 // Hydration runs in an effect rather than during render because the bytes arrive from
@@ -477,7 +400,11 @@ function PageView({ path, markdown }: { path: string; markdown: string }) {
 				{showTitle && <h1>{title}</h1>}
 				<MarkdownBody path={path} body={body} />
 			</article>
-			<LinkedReferences path={path} />
+			<InboundLinks
+				path={path}
+				heading={(n) => `Linked references${n ? ` · ${n}` : ''}`}
+				empty="No other page links here yet."
+			/>
 		</div>
 	);
 }
@@ -485,7 +412,6 @@ function PageView({ path, markdown }: { path: string; markdown: string }) {
 export {
 	PageView,
 	PageProperties,
-	LinkedReferences,
 	humanizeKey,
 	scalarText,
 	applyPropertyChanges,

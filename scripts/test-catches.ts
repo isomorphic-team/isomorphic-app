@@ -3,15 +3,14 @@
 //   pnpm test:catches
 //
 // What it exists to catch:
-//   1. A NEW SILENT CATCH in src/ or ee/. scripts/silent-catches.ts has the rules: an ignored
-//      error is logged with `degraded`, told to the caller, or explained in a comment.
+//   1. A NEW SILENT CATCH in src/, ee/ or app/. scripts/silent-catches.ts has the rules: an
+//      ignored error is logged with `degraded`, told to the caller, or explained in a comment.
+//      app/ has no log, so there it is shown or explained.
 //   2. A SCANNER THAT STOPPED SEEING. Each rule is checked on a catch it must flag and one it
 //      must not, so an empty result means the code is clean and not that nothing was read.
 //   3. A LOG LINE THAT LEAKS, or that reports a deliberate refusal as a crash.
 //   4. A REPLY THAT HIDES WHAT IS MISSING. `validate` and `search_pages` run over a real index
 //      with one part broken at a time, and each has to say which part it could not read.
-//
-// app/ is not scanned: the browser has no log, so `degraded` does not apply there.
 
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -62,17 +61,27 @@ const { check, done } = checker('catch checks');
 		check(`allows ${label}`, scanner.scan(inAsync(body)).length === 0, body);
 
 	const root = fileURLToPath(new URL('../', import.meta.url));
-	const files = execFileSync('git', ['ls-files', '-co', '--exclude-standard', 'src', 'ee'], {
+	const files = execFileSync('git', ['ls-files', '-co', '--exclude-standard', 'src', 'ee', 'app'], {
 		cwd: root,
 		encoding: 'utf8'
 	})
 		.split('\n')
 		.filter((f) => /\.tsx?$/.test(f) && !f.includes('.generated.'));
 	const found = files.flatMap((f) =>
-		scanner.scan(readFileSync(root + f, 'utf8')).map((c) => `${f}:${c.line} ${c.text}`)
+		scanner
+			.scan(readFileSync(root + f, 'utf8'), f.endsWith('.tsx'))
+			.map((c) => `${f}:${c.line} ${c.text}`)
 	);
+	// Read as plain TypeScript, the apostrophe would hide the rest of the line.
+	const jsx =
+		"const v = <p>don't <a onClick={async () => { try { await g(); } catch {} }}>go</a></p>;";
+	check('sees a catch inside JSX', scanner.scan(jsx, true).length === 1);
 	scanner.close();
-	check(`src/ and ee/ are scanned (${files.length} files)`, files.length > 100);
+	const under = (dir: string) => files.filter((f) => f.startsWith(dir)).length;
+	check(
+		`src/, ee/ and app/ are scanned (${files.length} files)`,
+		under('src/') > 100 && under('ee/') > 0 && under('app/') > 40
+	);
 	check(
 		'no catch there drops its error unsaid (use `degraded`, or say why it is safe)',
 		found.length === 0,

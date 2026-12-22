@@ -118,9 +118,28 @@ function availableModeList(): DisplayMode[] {
 	return MODE_ORDER.filter((m) => availableModes.includes(m));
 }
 
+// Never throws. A call that got no answer (a dropped connection, a timeout, a host that
+// blocked it) comes back as an error result like any refusal, so a caller has one thing to
+// check. A throw would skip the line that re-enables its button and leave it stuck.
 async function callTool(name: string, args: Record<string, unknown>): Promise<CallToolResult> {
-	if (web) return webCallTool(name, args);
-	return app.callServerTool({ name, arguments: args });
+	try {
+		return web
+			? await webCallTool(name, args)
+			: await app.callServerTool({ name, arguments: args });
+	} catch (e) {
+		const reason = e instanceof Error ? e.message : String(e);
+		return {
+			isError: true,
+			content: [{ type: 'text', text: `No answer from Isomorphic: ${reason}` }],
+			_meta: { [UNANSWERED]: true }
+		};
+	}
+}
+
+const UNANSWERED = 'isomorphic/unanswered';
+/** The call got no answer, as opposed to an answer that refused it. */
+export function unanswered(result: CallToolResult): boolean {
+	return result._meta?.[UNANSWERED] === true;
 }
 
 // Only the browser owns this form. Embedded hosts can hand off via the

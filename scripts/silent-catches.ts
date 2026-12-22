@@ -24,11 +24,14 @@ const REPORTED = new Set(['warnings', 'notes', 'unopened']);
 const BODY_READS = new Set(['json', 'text']);
 
 /** The scanner. Close it when done: the parser runs in a process of its own. */
-export function catchScanner(): { scan(source: string): SilentCatch[]; close(): void } {
+export function catchScanner(): {
+	scan(source: string, tsx?: boolean): SilentCatch[];
+	close(): void;
+} {
 	const api = new API();
 	return {
-		scan(source) {
-			const held = api.createSourceFile('/scan.ts', source);
+		scan(source, tsx = false) {
+			const held = api.createSourceFile(tsx ? '/scan.tsx' : '/scan.ts', source);
 			try {
 				return silentCatches(held.sourceFile, source);
 			} finally {

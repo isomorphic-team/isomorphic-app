@@ -22,6 +22,9 @@ too.
   `isError` result is refused before any field is read (`payloadOf`), because parsing an
   error's empty payload reads as "zero brains" or "no pages". `app/core/types.ts` re-exports
   its types. Add new structured fields here, not ad hoc in a view.
+- **`callTool` never throws** (`app/core/host.ts`, `tests/ui/failures.spec.ts`). A call with no
+  answer is an error result like any refusal, so `isError` (or `payloadOf`) is the one check. A
+  part of a screen that failed to load shows `LoadFailed` with a retry, never its empty state.
 - **One wire type per payload ties the two sides together** (`ListPagesWire`, `BrainsWire`,
   ...). The server's `structuredContent` literal `satisfies` it, and the parser reads through
   `wire<T>(sc)`, which exposes the type's field names with every value `unknown`. A field

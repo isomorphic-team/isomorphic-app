@@ -927,6 +927,24 @@ export function parseAnalytics(sc: Payload): {
 	};
 }
 
+/** One page that links to another, from find_inbound_links. */
+export interface Backref {
+	path: string;
+	title: string;
+	mdCount: number;
+	wikiCount: number;
+}
+
+/** Who links to a page. Throws without a list, so a bad reply cannot read as "nothing links here". */
+export function parseInboundLinks(result: ToolResultLike): {
+	refs: Backref[];
+	truncated: boolean;
+} {
+	const sc = payloadOf(result);
+	if (!Array.isArray(sc.refs)) throw new Error('No list of links in the reply.');
+	return { refs: sc.refs as Backref[], truncated: sc.truncated === true };
+}
+
 export function parseAccounts(sc: Payload): ConnectedAccount[] {
 	const w = wire<AccountsWire>(sc);
 	return list<ConnectedAccount>(w.accounts);
