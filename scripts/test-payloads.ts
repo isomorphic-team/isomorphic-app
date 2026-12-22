@@ -371,6 +371,14 @@ check(
 		'openListSummary: counts due and findings, not the policy row',
 		openListSummary(rows) === '2 open, 1 due; shown on the Review screen.'
 	);
+	const unread = openListRows({ ...open, warnings: ['Stored checks unavailable.'] });
+	check(
+		'what could not be read reaches the reply and the screen',
+		openListSummary(unread).endsWith('\nStored checks unavailable.') &&
+			parseReview({ view: 'review', open: unread }).open.warnings?.[0] ===
+				'Stored checks unavailable.' &&
+			!('warnings' in rows)
+	);
 	const questions = { sourcePath: 'wiki/open-questions.md', total: 23, items: ['Who decides?'] };
 	const withQuestions = openListRows({ ...open, questions });
 	const result = { path: 'wiki/pricing.md', expected: 'Flat', outcome: 'Up' };

@@ -17,6 +17,7 @@ import type { BrainConfig, PolicyMode } from './brain-policy.ts';
 import type { BrainLocator, BrainStore } from './brain-repo.ts';
 import { roleAtLeast, type Role } from './orgs.ts';
 import type { ConsolidationStepWire, OrgChecksWire } from './tool-payloads.ts';
+import { degraded } from './degraded.ts';
 
 export const REVIEW_CHECKS = ['sensitive-data', 'contradictions'] as const;
 export type ReviewCheck = (typeof REVIEW_CHECKS)[number];
@@ -153,7 +154,10 @@ export async function resolveComparison(
 		const refusal = againstRefusal(home, other);
 		return refusal ? { refusal } : { comparison: { all: false, brains: [other] }, unopened: [] };
 	}
-	const wanted = brainsToCompare(home, await deps.listBrains?.().catch(() => undefined));
+	const wanted = brainsToCompare(
+		home,
+		await deps.listBrains?.().catch((e) => degraded('compare_list_brains', e, undefined))
+	);
 	if ('refusal' in wanted) return wanted;
 	const brains: ComparedBrain[] = [];
 	const unopened: string[] = [];
@@ -161,7 +165,8 @@ export async function resolveComparison(
 		try {
 			const other = await deps.open(handle);
 			if (againstRefusal(home, other) === null) brains.push(other);
-		} catch {
+		} catch (e) {
+			degraded('compare_open_brain', e);
 			unopened.push(handle);
 		}
 	}

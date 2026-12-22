@@ -28,6 +28,7 @@ import {
 	type WriteOpts,
 	type WriteOutcome
 } from './brain-repo.ts';
+import { degraded } from './degraded.ts';
 
 // What choosePendingPr needs from one entry of GitHub's open pull request list.
 export interface OpenPrSummary {
@@ -150,7 +151,9 @@ async function writeBase(
 	opts: { defaultBranch: string; writeMode: 'direct' | 'pull-request' }
 ): Promise<Revision> {
 	if (opts.writeMode === 'pull-request') {
-		const pending = await findPendingPr(octokit, repo, opts.defaultBranch).catch(() => null);
+		const pending = await findPendingPr(octokit, repo, opts.defaultBranch).catch((e) =>
+			degraded('pending_pr', e, null)
+		);
 		if (pending) return pending;
 	}
 	return getRevision(octokit, repo, opts.defaultBranch);
@@ -266,8 +269,8 @@ async function findOpenConfigPr(octokit: Octokit, repo: BrainLocator): Promise<s
 	try {
 		const { data } = await octokit.rest.pulls.list({ ...repo, state: 'open', per_page: 50 });
 		return data.find((p) => p.head?.ref?.startsWith(CONFIG_PR_PREFIX))?.html_url;
-	} catch {
-		return undefined;
+	} catch (e) {
+		return degraded('config_pr', e, undefined);
 	}
 }
 
@@ -499,8 +502,8 @@ async function armAutoMerge(
 					merge_method: mergeMethod.toLowerCase() as 'merge' | 'squash' | 'rebase'
 				});
 				return { merged: true };
-			} catch {
-				return {};
+			} catch (e) {
+				return degraded('merge_pr', e, {});
 			}
 		}
 		// Auto-merge disabled on the repo, or some other issue → leave PR open.
@@ -603,11 +606,11 @@ async function appendToPendingPr(
 	const text = coalescedPrText(pr, opts.prTitle ?? opts.message.split('\n')[0]);
 	await octokit.rest.pulls
 		.update({ ...repo, pull_number: pr.number, title: text.title, body: text.body })
-		.catch(() => {});
+		.catch((e) => degraded('pr_text', e));
 	if (pr.behind) {
 		await octokit.rest.pulls
 			.updateBranch({ ...repo, pull_number: pr.number, expected_head_sha: commitSha })
-			.catch(() => {});
+			.catch((e) => degraded('pr_update_branch', e));
 	}
 	let autoMergeResult: { merged?: boolean; autoMergeEnabled?: boolean } = pr.autoMerge
 		? { autoMergeEnabled: true }

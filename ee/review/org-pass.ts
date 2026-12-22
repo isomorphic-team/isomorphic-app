@@ -36,6 +36,7 @@ import {
 } from '../../src/lib/review-checks.ts';
 import type { OrgChecksWire } from '../../src/lib/tool-payloads.ts';
 import { readRun, reviewCall, stopText, type ConsolidationState } from './consolidation.ts';
+import { degraded } from '../../src/lib/degraded.ts';
 
 export interface OrgPassDeps<R extends { brain_id: string }> {
 	db: D1Database;
@@ -105,7 +106,8 @@ export async function runOrgPass<R extends { brain_id: string }>(
 			rows.map(async (row) => {
 				try {
 					opened.push(await deps.open(row));
-				} catch {
+				} catch (e) {
+					degraded('org_pass_open_brain', e);
 					unopened.push(row.brain_id);
 				}
 			})

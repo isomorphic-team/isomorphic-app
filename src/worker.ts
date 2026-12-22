@@ -161,6 +161,7 @@ import {
 	describeRequest
 } from './lib/mcp-preamble.ts';
 import { toolAnnotations } from './lib/tool-annotations.ts';
+import { degraded } from './lib/degraded.ts';
 
 interface Env {
 	// The Worker Loader binding (Dynamic Workers), present when setup:config kept the
@@ -693,8 +694,8 @@ class McpSession {
 		try {
 			this._activeBrainId =
 				(await this.env.OAUTH_KV.get('active_brain:' + this.userKey())) ?? undefined;
-		} catch {
-			this._activeBrainId = undefined;
+		} catch (e) {
+			this._activeBrainId = degraded('active_brain_read', e, undefined);
 		}
 	}
 
@@ -710,8 +711,8 @@ class McpSession {
 	async loadCustomTools(): Promise<void> {
 		try {
 			this._customTools = await loadCustomToolDefs(await this.tenantContext());
-		} catch {
-			this._customTools = { defs: [], errors: [] };
+		} catch (e) {
+			this._customTools = degraded('custom_tools', e, { defs: [], errors: [] });
 		}
 	}
 
@@ -729,7 +730,9 @@ class McpSession {
 	// pickShownBrain in app/core/store.ts.)
 	private async setActiveBrain(id: string): Promise<void> {
 		this._activeBrainId = id;
-		await this.env.OAUTH_KV.put('active_brain:' + this.userKey(), id).catch(() => {});
+		await this.env.OAUTH_KV.put('active_brain:' + this.userKey(), id).catch((e) =>
+			degraded('active_brain_write', e)
+		);
 	}
 
 	// The org (and brain, if any) the last resolution in this request landed on.
@@ -774,7 +777,7 @@ class McpSession {
 				tool,
 				ok,
 				reason
-			}).catch(() => {})
+			}).catch((e) => degraded('usage_count', e))
 		);
 	}
 
@@ -800,7 +803,7 @@ class McpSession {
 				...scope,
 				userId,
 				run: this._runStats
-			}).catch(() => {})
+			}).catch((e) => degraded('tool_call_row', e))
 		);
 	}
 
@@ -1263,8 +1266,9 @@ class McpSession {
 						identity.role = role;
 						identity.org = locator.owner;
 						identity.activeBrain = activeBrain;
-					} catch {
+					} catch (e) {
 						// Resolution/provisioning not complete; still report the identity.
+						degraded('whoami_brain', e);
 					}
 					identity.orgs = await this.callerOrgMemberships();
 					return {
@@ -1871,8 +1875,8 @@ async function coordinatorReachable(
 	if (!ns) return true;
 	try {
 		return (await ns.get(ns.idFromName('health')).ping()) === 'ok';
-	} catch {
-		return false;
+	} catch (e) {
+		return degraded('coordinator_ping', e, false);
 	}
 }
 
@@ -2035,7 +2039,7 @@ export default {
 	// The cron trigger (`triggers.crons` in the wrangler template): one run of the
 	// scheduled organization pass. The log line carries counts and brain ids, no content.
 	async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
-		await expireDrafts(env.PLATFORM_DB).catch(() => console.error('Pending record cleanup failed'));
+		await expireDrafts(env.PLATFORM_DB).catch((e) => degraded('expire_drafts', e));
 		const report = await orgPass(env);
 		if (report?.steps) console.log(JSON.stringify({ orgPass: report }));
 	}

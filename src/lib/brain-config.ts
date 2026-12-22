@@ -39,6 +39,7 @@ import {
 } from './brain-policy.ts';
 
 export * from './brain-policy.ts';
+import { degraded } from './degraded.ts';
 
 // Everything in the repo that is NOT a content page, split into the two kinds the
 // app treats differently.
@@ -140,8 +141,12 @@ async function resolveWritePolicy(
 			defaultBranch,
 			mergeMethod
 		};
-	} catch {
-		return { writeMode: explicit ?? 'direct', defaultBranch, mergeMethod };
+	} catch (e) {
+		return degraded('branch_policy', e, {
+			writeMode: explicit ?? 'direct',
+			defaultBranch,
+			mergeMethod
+		});
 	}
 }
 
@@ -267,8 +272,8 @@ export async function loadIndexConfig(
 	let file: Awaited<ReturnType<BrainStore['readFile']>>;
 	try {
 		file = await store.readFile(repo, CONFIG_PATH, ref);
-	} catch {
-		return fallback;
+	} catch (e) {
+		return degraded('index_config', e, fallback);
 	}
 	let raw: ConfigFile = {};
 	if (file) {

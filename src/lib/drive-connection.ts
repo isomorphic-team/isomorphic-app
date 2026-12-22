@@ -10,6 +10,7 @@
 import type { D1Database } from '@cloudflare/workers-types';
 import { base64FromBytes, bytesFromBase64 } from './media.ts';
 import { GOOGLE_DRIVE_KIND, type StorageConnection } from './storage-connections.ts';
+import { degraded } from './degraded.ts';
 
 export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 
@@ -320,7 +321,7 @@ export function driveTokenSource(o: {
 				.put(cacheKey, await sealCredential(o.key, minted.accessToken, cacheKey), {
 					expirationTtl: ttl
 				})
-				.catch(() => {});
+				.catch((e) => degraded('drive_token_cache', e));
 		}
 		return minted.accessToken;
 	};

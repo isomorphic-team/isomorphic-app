@@ -39,6 +39,7 @@ import {
 } from '../lib/feedback.ts';
 import { fail, ok } from './shared.ts';
 import { toolAnnotations } from '../lib/tool-annotations.ts';
+import { degraded } from '../lib/degraded.ts';
 
 // Best-effort identity. Every field is optional on purpose: feedback must work on
 // the static single-bearer path (no user at all) and for someone who has an org but
@@ -123,8 +124,8 @@ async function findSimilar(repo: string, token: string, summary: string): Promis
 			items?: Array<{ number: number; title: string; html_url: string }>;
 		};
 		return (data.items ?? []).map((i) => `#${i.number} ${i.title} (${i.html_url})`);
-	} catch {
-		return [];
+	} catch (e) {
+		return degraded('feedback_similar', e, []);
 	}
 }
 
@@ -238,8 +239,9 @@ export function registerFeedbackTools(
 						identity.brainId ?? null
 					)
 					.run();
-			} catch {
+			} catch (e) {
 				// The issue is filed; losing the private mapping only costs follow-up.
+				degraded('feedback_record', e);
 			}
 
 			return ok(

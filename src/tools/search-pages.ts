@@ -143,8 +143,11 @@ export function registerSearchTool(
 			// followed by a fresh read is correct behaviour for a search.
 			const { truncated } = await index.ensureFresh(store, locator, config);
 
-			const targets = await searchTargets(ctx, across && deps, across);
+			const { targets, unlisted } = await searchTargets(ctx, across && deps, across);
 			const wide = targets.length > 1;
+			const unlistedNote = unlisted
+				? '\nYour other brains could not be listed, so only this one was searched. Repeat the call to include them.'
+				: '';
 			const byKey = new Map(targets.map((t) => [t.key, t]));
 
 			// The per-page cap is what keeps breadth: without it one page with a common
@@ -206,7 +209,7 @@ export function registerSearchTool(
 			if (hits.length === 0) {
 				return {
 					...ok(
-						`No matches for "${query}"${where}.${note}${probeNote}${truncationNote(truncated)}`
+						`No matches for "${query}"${where}.${note}${unlistedNote}${probeNote}${truncationNote(truncated)}`
 					),
 					structuredContent: {
 						hits: [],
@@ -269,7 +272,7 @@ export function registerSearchTool(
 			return {
 				...ok(
 					`${hits.length} match(es)${capped} for "${query}"${where} across ${pagesShown} page(s), best first${wide ? ', whichever brain they are in' : ''}.${note}${declared}\n${lines}` +
-						`${elision}${probeNote}${truncationNote(truncated)}`
+						`${unlistedNote}${elision}${probeNote}${truncationNote(truncated)}`
 				),
 				structuredContent: {
 					hits,

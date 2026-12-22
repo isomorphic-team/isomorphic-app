@@ -17,6 +17,7 @@ import { copySide, ownershipNote, type OwnershipState } from './ownership.ts';
 import { detectSensitive } from './policy-detectors.ts';
 import { withoutGeneratedRows } from './view-directives.ts';
 import { parseFrontmatter } from './wiki.ts';
+import { degraded } from './degraded.ts';
 
 export type QueueKind = 'conflict' | 'duplicate' | 'policy';
 
@@ -424,14 +425,23 @@ export async function staleConflicts(
 	);
 	const out = new Map<string, ConflictStanding>();
 	if (!stale.length) return out;
-	const here = await readHere([...new Set(stale.flatMap((f) => f.paths))]).catch(() => null);
+	const here = await readHere([...new Set(stale.flatMap((f) => f.paths))]).catch((e) =>
+		degraded('stale_conflicts', e, null)
+	);
 	if (!here) return out;
 	const there = new Map<string, Contents | null>();
 	await Promise.all(
 		otherBrainIds(stale).map(async (id) => {
 			const paths = stale.flatMap((f) => (f.other?.brainId === id ? [f.other.path] : []));
 			const read = others.get(id)?.contents;
-			there.set(id, read ? await read([...new Set(paths)]).catch(() => null) : null);
+			there.set(
+				id,
+				read
+					? await read([...new Set(paths)]).catch((e) =>
+							degraded('stale_conflicts_across', e, null)
+						)
+					: null
+			);
 		})
 	);
 	for (const f of stale) {

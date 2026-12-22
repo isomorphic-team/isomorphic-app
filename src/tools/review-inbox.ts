@@ -7,6 +7,7 @@ import { isPolicyKey } from '../lib/review-queue.ts';
 import { settleCalls, settleLines, type Since } from '../lib/since-due.ts';
 import { todayIso } from '../lib/wiki.ts';
 import { fail, ok } from './shared.ts';
+import { degraded } from '../lib/degraded.ts';
 
 export const inboxKinds = [
 	'due',
@@ -378,7 +379,7 @@ export async function readInboxes<B extends InboxBrain>(
 	const queue = [...brains];
 	const worker = async () => {
 		for (let b = queue.shift(); b && !late; b = queue.shift()) {
-			const inbox = await read(b).catch(() => null);
+			const inbox = await read(b).catch((e) => degraded('org_inbox_brain', e, null));
 			if (inbox && !late) found.set(b.brainId, inbox);
 		}
 	};

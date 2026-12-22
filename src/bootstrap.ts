@@ -301,6 +301,7 @@ serve({ fetch: app.fetch, port: PORT }, (info) => {
 	const url = `http://localhost:${info.port}`;
 	console.log(`\n  Bootstrap server: ${url}`);
 	console.log('  Opening in your default browser...\n');
+	// The address is printed either way.
 	open(url).catch(() => {
 		console.log(`  (Couldn't open browser automatically; visit ${url} manually.)`);
 	});

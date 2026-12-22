@@ -12,6 +12,7 @@
 
 import type { PassStatus } from './brain-pass.ts';
 import { AGAINST_ORGANIZATION, MAX_COMPARED_BRAINS } from './review-checks.ts';
+import { degraded } from './degraded.ts';
 
 // How long a brain's finished pass stands before the next one starts. A pass over brains
 // that have not changed checks no pair again, so this bounds reading, not model spend.
@@ -63,7 +64,9 @@ export async function countOrgChecks<R extends { brain_id: string }>(
 	read: (row: R) => Promise<boolean>
 ): Promise<{ takingPart: number; unread: number }> {
 	const answers = await Promise.all(
-		rows.filter((r) => r.brain_id !== self.brainId).map((r) => read(r).catch(() => null))
+		rows
+			.filter((r) => r.brain_id !== self.brainId)
+			.map((r) => read(r).catch((e) => degraded('org_checks_read', e, null)))
 	);
 	return {
 		takingPart: answers.filter((a) => a === true).length + (self.on ? 1 : 0),

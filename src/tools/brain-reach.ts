@@ -9,6 +9,7 @@ import type { ReachableBrain } from '../lib/review-queue.ts';
 import { brainLabel, type AccessibleBrain } from '../lib/orgs.ts';
 import type { OrgChecksNow } from '../lib/review-checks.ts';
 import type { BrainContext } from './brain-context.ts';
+import { degraded } from '../lib/degraded.ts';
 
 // Optional wiring, supplied only where there is more than one brain to search.
 // `listBrains` is the caller's whole accessible set, which one BrainContext cannot
@@ -19,6 +20,12 @@ export interface LibrarianDeps {
 	listBrains?: () => Promise<AccessibleBrain[]>;
 	// Runs a step of an organization's checks now. Absent without a model key.
 	orgChecksNow?: OrgChecksNow;
+}
+
+export interface SearchTarget {
+	key: string;
+	handle: string;
+	label: string;
 }
 
 // Which brains a search runs over, the active one first. `within: 'org'` keeps to
@@ -33,23 +40,23 @@ export async function searchTargets(
 	ctx: BrainContext,
 	deps: LibrarianDeps | undefined,
 	within: 'org' | 'all' = 'all'
-): Promise<{ key: string; handle: string; label: string }[]> {
+): Promise<{ targets: SearchTarget[]; unlisted: boolean }> {
 	const here = {
 		key: ctx.brainId,
 		handle: ctx.activeBrain.id,
 		label: ctx.activeBrain.label || ctx.activeBrain.id
 	};
-	if (!deps?.listBrains) return [here];
+	if (!deps?.listBrains) return { targets: [here], unlisted: false };
 	try {
 		const rest = (await deps.listBrains())
 			.filter((b) => b.brain_id !== here.key)
 			.filter((b) => within === 'all' || (!!ctx.orgId && b.org_id === ctx.orgId))
 			.map((b) => ({ key: b.brain_id, handle: b.id, label: brainLabel(b) }));
-		return [here, ...rest];
-	} catch {
+		return { targets: [here, ...rest], unlisted: false };
+	} catch (e) {
 		// A search that can still answer for the brain you are IN must not fail because
-		// the wider set could not be resolved.
-		return [here];
+		// the wider set could not be resolved. `unlisted` makes the reply say so.
+		return degraded('brains_to_search', e, { targets: [here], unlisted: true });
 	}
 }
 
@@ -72,7 +79,9 @@ export async function askedOwners(
 	if (!read) return { byBrain, unread: 0 };
 	const unreadable: OwnershipState = { problem: 'Could not be read.' };
 	const listed = new Map(
-		((await deps.listBrains?.().catch(() => null)) ?? []).map((b) => [b.brain_id, b])
+		((await deps.listBrains?.().catch((e) => degraded('owners_list_brains', e, null))) ?? []).map(
+			(b) => [b.brain_id, b]
+		)
 	);
 	const asked = keys.slice(0, MAX_OWNERSHIP_READS);
 	const states = await Promise.all(
@@ -80,7 +89,9 @@ export async function askedOwners(
 			if (key === ctx.brainId) return ctx.config.ownership;
 			const brain = listed.get(key);
 			if (!brain) return unreadable;
-			return withFallback((async () => read(brain))(), OWNERSHIP_READ_MS, unreadable);
+			return withFallback((async () => read(brain))(), OWNERSHIP_READ_MS, unreadable, (e) =>
+				degraded('owners_read', e)
+			);
 		})
 	);
 	let unread = keys.length - asked.length;
@@ -111,7 +122,11 @@ export async function reachableBrains(
 			// Declarations that cannot be read cost the line about them, never the finding.
 			Promise.all(
 				brains.map(async (b) =>
-					read ? await read(b).catch(() => ({ problem: 'Unavailable.' })) : undefined
+					read
+						? await read(b).catch((e) =>
+								degraded('reachable_ownership', e, { problem: 'Unavailable.' })
+							)
+						: undefined
 				)
 			)
 		]);
@@ -124,19 +139,27 @@ export async function reachableBrains(
 				ownership: ownership[i]
 			})
 		);
-	} catch {
-		return new Map();
+	} catch (e) {
+		// Logged and not told to the caller: saying that a finding was hidden would reveal
+		// that it quotes a brain they may not be able to open.
+		return degraded('reachable_brains', e, new Map());
 	}
 	return out;
 }
 
 // The links from this brain to pages by web address, checked against the brains this caller
-// can open, as last indexed. A brain that cannot be read leaves its links unchecked.
+// can open, as last indexed. `failed` says a read went wrong, so a link to a brain the
+// caller can open may be missing from `broken`.
 export async function linksBetweenBrains(
 	ctx: Pick<BrainContext, 'index' | 'openIndex' | 'activeBrain'>,
 	here: { path: string }[],
 	deps: LibrarianDeps | undefined
-): Promise<ReturnType<typeof checkBrainLinks>> {
+): Promise<ReturnType<typeof checkBrainLinks> & { failed: boolean }> {
+	let failed = false;
+	const missing = (step: string) => (e: unknown) => {
+		failed = true;
+		return degraded(step, e, null);
+	};
 	try {
 		const links = await ctx.index.brainLinks();
 		const wanted = new Set(links.map((l) => parseBrainLink(l.href)?.handle));
@@ -147,7 +170,9 @@ export async function linksBetweenBrains(
 				label: ctx.activeBrain.label || ctx.activeBrain.id,
 				paths: new Set(here.map((p) => p.path))
 			});
-		const listed = links.length ? await deps?.listBrains?.().catch(() => []) : [];
+		const listed = links.length
+			? await deps?.listBrains?.().catch(missing('links_list_brains'))
+			: [];
 		await Promise.all(
 			(listed ?? [])
 				.filter((b) => wanted.has(b.handle) && b.handle !== own)
@@ -155,12 +180,12 @@ export async function linksBetweenBrains(
 					const shas = await ctx
 						.openIndex(b.brain_id)
 						.pageShas()
-						.catch(() => null);
+						.catch(missing('links_read_brain'));
 					if (shas) brains.set(b.handle, { label: brainLabel(b), paths: new Set(shas.keys()) });
 				})
 		);
-		return checkBrainLinks(links, brains);
-	} catch {
-		return { broken: [], unchecked: 0 };
+		return { ...checkBrainLinks(links, brains), failed };
+	} catch (e) {
+		return degraded('links_between_brains', e, { broken: [], unchecked: 0, failed: true });
 	}
 }

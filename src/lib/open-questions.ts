@@ -5,6 +5,7 @@ import type { QuestionEdit } from './review-edits.ts';
 import type { PageFields } from './brain-index.ts';
 import { excerpt, REVISION_NOTE } from './claim-record.ts';
 import { parseFrontmatter, resolveRelative, relativeHref } from './wiki.ts';
+import { degraded } from './degraded.ts';
 
 export const QUESTIONS_PATH = 'wiki/open-questions.md';
 const PREVIEW_LIMIT = 20;
@@ -100,8 +101,8 @@ export async function withDecisionEvidence(
 			return expected && outcome ? { path, expected, outcome, lesson: value('lesson') } : null;
 		});
 		return evidence.some(Boolean) ? { ...questions, evidence } : questions;
-	} catch {
-		return questions;
+	} catch (e) {
+		return degraded('decision_evidence', e, questions);
 	}
 }
 

@@ -80,6 +80,10 @@ dismissals, sharing `datesFor` with the full report. The `week` focus queries `r
 records and loads only bounded meeting note bodies. While `recordsPending` is true
 it reports incomplete coverage and withholds totals.
 No focused report runs maintenance checks.
+A part that could not be read is named: `openFindings` returns `warnings`, which `validate`, the
+inbox and the Review screen all show, and links to other brains and drafts have their own lines
+(`pnpm test:catches`). `reachableBrains` is the exception and only logs, because saying that a
+finding was hidden would reveal that it quotes a brain the caller may not be able to open.
 `scope: "org"` is the inbox over every brain of the organization the caller can open
 (`src/tools/review-inbox.ts`, `pnpm test:consolidate` and `pnpm test:search`). `searchTargets`
 picks the brains, and each is opened with the caller's own role through `getContext`, so an

@@ -256,6 +256,12 @@ test.describe('the ⋯', () => {
 		await expect(app.locator('main')).toContainText('0001 — MCP write tools');
 	});
 
+	test('Review says what it could not read, not that nothing is open', async ({ page }) => {
+		const app = await openApp(page, 'review-unread');
+		await expect(app.getByRole('status')).toContainText('Stored checks unavailable.');
+		await expect(app.getByText('Nothing is open.')).toHaveCount(0);
+	});
+
 	test('Review states its coverage and walks the baseline scan to the end', async ({ page }) => {
 		const app = await openApp(page, 'review');
 		await expect(app.getByText('has not been scanned')).toBeVisible();

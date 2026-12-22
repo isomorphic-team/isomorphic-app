@@ -47,7 +47,12 @@ enableJsonResponse: true })`. The split uses the SDK's own `isLegacyRequest`.
   line and keeps the brain list. `pastDueLine` (`src/lib/open-findings.ts`) builds it for the Worker and for the local runtime,
   which serves the static text plus that line for its default brain (`staticWithDueLine`):
   `ensureFresh` and the line share a 1.5 s limit, after which the static text answers.
-- `loadActiveBrain` and `loadCustomTools` fail open.
+- `loadActiveBrain` and `loadCustomTools` fail open, and log the step (`degraded`).
+- **A caught error is never dropped unsaid** (`pnpm test:catches`, which scans `src/` and
+  `ee/`). `degraded(step, err, fallback)` (`src/lib/degraded.ts`) logs which step failed and
+  returns the fallback; a catch that is safe to ignore says why in a comment. When the missing
+  part changes what the answer means, the reply says so as well: an empty list must not read as
+  "nothing is open".
 - **`RequestLog` (`src/lib/request-log.ts`) writes one line per tool call**, for every caller and
   whatever `USAGE_ANALYTICS` says, plus `request_failed` for a throw outside every tool. Its
   clock starts when the handler gets the request, so brain resolution counts (`prepMs`). A call

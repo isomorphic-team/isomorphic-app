@@ -128,6 +128,7 @@ export function localD1(path = ':memory:', migrations: URL = MIGRATIONS_DIR): Lo
 				}
 			};
 			const next = queue.then(run, run);
+			// The caller gets the error from `next`; the queue only waits for it.
 			queue = next.catch(() => undefined);
 			return next;
 		}

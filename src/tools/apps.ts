@@ -63,6 +63,7 @@ import type {
 	GraphLink
 } from '../lib/tool-payloads.ts';
 import { toolAnnotations } from '../lib/tool-annotations.ts';
+import { degraded } from '../lib/degraded.ts';
 
 // The editability policy the in-client app needs to gate its own UI. Lives in
 // brain-policy.ts (pathPolicyOf) so the tools OUTSIDE this file that also feed
@@ -455,7 +456,8 @@ export function registerBrainApp(
 					}),
 					reviewVersions
 				);
-			} catch {
+			} catch (e) {
+				degraded('review_findings', e);
 				return fail('Could not read what is open in this brain. Try again.');
 			}
 			const isAdmin = roleAtLeast(role, 'admin');

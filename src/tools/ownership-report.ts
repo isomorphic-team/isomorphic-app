@@ -3,6 +3,7 @@ import type { PageReference } from '../lib/tool-payloads.ts';
 import type { BrainContext } from './brain-context.ts';
 import type { LibrarianDeps } from './brain-reach.ts';
 import { ok, fail } from './shared.ts';
+import { degraded } from '../lib/degraded.ts';
 
 // A folder owner is list_pages arguments: there is no one page to read.
 type Owner = PageReference | { brain: string; prefix: string };
@@ -46,7 +47,9 @@ export async function ownershipReport(
 		if (!deps?.listBrains || !deps.readOwnership) directoryFailed = true;
 		else {
 			const read = deps.readOwnership;
-			const accessible = await deps.listBrains().catch(() => null);
+			const accessible = await deps
+				.listBrains()
+				.catch((e) => degraded('ownership_list_brains', e, null));
 			if (!accessible) directoryFailed = true;
 			else {
 				const siblings = accessible

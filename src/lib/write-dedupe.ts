@@ -38,6 +38,8 @@
 // Pure and Worker-safe: Web Crypto only, no `node:*`, no bindings, no I/O. The
 // D1 implementation of `WriteLedger` lives in write-dedupe-store.ts.
 
+import { degraded } from './degraded.ts';
+
 /** How long an unfinished attempt blocks an identical one. */
 export const IN_FLIGHT_GRACE_MS = 2 * 60 * 1000;
 
@@ -178,11 +180,15 @@ export async function dedupeWrite<R>(
 	try {
 		result = await handlers.perform();
 	} catch (err) {
-		await ledger.release(brainId, fingerprint).catch(() => {});
+		await ledger.release(brainId, fingerprint).catch((e) => degraded('retry_ledger', e));
 		throw err;
 	}
 	const summary = handlers.record(result);
-	if (summary === null) await ledger.release(brainId, fingerprint).catch(() => {});
-	else await ledger.complete(brainId, fingerprint, now, summary).catch(() => {});
+	if (summary === null)
+		await ledger.release(brainId, fingerprint).catch((e) => degraded('retry_ledger', e));
+	else
+		await ledger
+			.complete(brainId, fingerprint, now, summary)
+			.catch((e) => degraded('retry_ledger', e));
 	return result;
 }

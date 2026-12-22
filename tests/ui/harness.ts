@@ -32,6 +32,7 @@ export const ROUTES = {
 	activity: 'activity',
 	review: 'review',
 	'review-evidence': 'review',
+	'review-unread': 'review',
 	settings: 'settings',
 	connected: 'settings',
 	'browse-empty': 'browse',

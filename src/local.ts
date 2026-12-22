@@ -63,6 +63,7 @@ import { INDEX_MIGRATIONS_DIR, localD1 } from './local/d1-sqlite.ts';
 import { WEB_ROUTE_PREFIX, checkWebMcpRequest, webPathFor } from './lib/web-app.ts';
 import { WEB_APP_HEADERS, webShell } from './lib/web-shell.ts';
 import { ASSET_ROUTE_PREFIX, assetLinkKey, serveAssetLink } from './lib/asset-link.ts';
+import { degraded } from './lib/degraded.ts';
 import { statSync } from 'node:fs';
 
 const args = process.argv.slice(2).filter((a) => !a.startsWith('-'));
@@ -183,7 +184,9 @@ async function getContext(opts?: { brain?: string; exact?: boolean }): Promise<B
 // the host anyway (the transport cannot push tools/list_changed). Only the default
 // brain's are registered, which is a known limitation of this runtime rather than of
 // the tool layer: the Worker rediscovers them per request, per brain.
-const custom = await loadCustomToolDefs(await getContext()).catch(() => ({ defs: [], errors: [] }));
+const custom = await loadCustomToolDefs(await getContext()).catch((e) =>
+	degraded('custom_tools', e, { defs: [], errors: [] })
+);
 
 // Signed file links from read_media. A fresh secret per process, so a link from an
 // earlier run stops working, as it would after the hour anyway.
