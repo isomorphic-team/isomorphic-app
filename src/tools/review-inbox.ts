@@ -17,7 +17,7 @@ export const inboxKinds = [
 	'stale',
 	'structure'
 ] as const;
-type Kind = (typeof inboxKinds)[number];
+export type Kind = (typeof inboxKinds)[number];
 
 function kindOf(key: string): Kind {
 	if (key.startsWith('follow-up:') || isCommitmentKey(key)) return 'due';
@@ -56,7 +56,7 @@ const SECTIONS = ['overdue', 'week', 'later', 'decide', 'tidy'] as const;
 type Section = (typeof SECTIONS)[number];
 const WEEK = 7;
 
-interface Entry {
+export interface Entry {
 	f: Finding;
 	kind: Kind;
 	section: Section;
@@ -88,7 +88,7 @@ const when = (days: number) =>
 			: `${-days} day${days === -1 ? '' : 's'} ago`;
 
 // A brain's open items in inbox order.
-function rankedItems(open: OpenFindings): Entry[] {
+export function rankedItems(open: OpenFindings): Entry[] {
 	const today = todayIso();
 	const findings = new Map(
 		[...open.due.commitments, ...open.findings.list].map((f) => [f.key, f] as const)
@@ -215,7 +215,7 @@ const datesText = (entries: readonly Entry[], days: number) => {
 const unownedText = (n: number) =>
 	n > 0 && `${n} dated item(s) name no owner and are left out. Repeat without owner to see them.`;
 
-const inboxWarnings = (open: OpenFindings, args: InboxCounts) =>
+export const inboxWarnings = (open: OpenFindings, args: InboxCounts) =>
 	[
 		...(open.warnings ?? []),
 		args.truncated && 'Partial page index.',
@@ -232,7 +232,7 @@ const countsText = (counts: Partial<Record<Kind, number>>) =>
 		.map(([k, n]) => n + ' ' + k)
 		.join(' · ');
 
-const itemOf = ({ f, kind, date, section, reminder }: Entry) => ({
+export const itemOf = ({ f, kind, date, section, reminder }: Entry) => ({
 	kind,
 	summary: summary(f),
 	...(date ? { date, when: section } : {}),

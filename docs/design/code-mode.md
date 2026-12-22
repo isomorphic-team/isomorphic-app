@@ -1,8 +1,9 @@
 # Design: code mode
 
-Status: **proposed** (2026-11-13). Phase 0, a read-only `run_script`, is built on the
-experimental `code-mode` branch (draft pull request #211) and pinned by `pnpm test:code-mode`
-there; nothing is on `main`. Phase 1 decides whether the rest goes ahead.
+Status: **partly built** (2026-12-21). `run_script` is built, off unless `CODE_MODE` is set and
+then offered only to the people `CODE_MODE_USERS` names, and pinned by `pnpm test:code-mode`. It
+reads (Phase 0) and writes directly, without the staging Phase 3 describes. Phase 1 decides
+whether the rest goes ahead.
 
 ## The problem
 
@@ -48,16 +49,20 @@ Dynamic Worker, and route both rare actions and multi-step work through it:
 The pattern is Cloudflare's Code Mode (https://blog.cloudflare.com/code-mode). The runtime
 facts it rests on are in `docs/references.md` under Dynamic Workers.
 
-## Phase 0: read-only `run_script` (built on the `code-mode` branch)
+## Phase 0: `run_script` (built)
 
 `src/lib/code-mode.ts`, `src/tools/code-mode.ts`, `.claude/rules/code-mode.md`.
 
 - The model writes the body of an async function against `brain` (`search`, `read`,
-  `list`, `inbound`). The declaration it writes against is in the tool description.
+  `list`, `inbound`, `open`). The declaration it writes against is in the tool description.
 - The script runs in a Dynamic Worker with `globalOutbound: null`, no `env`, CPU and
   subrequest limits. `brain` crosses Workers RPC as a plain object whose functions are stubs
   into the MCP Worker, built from the caller's resolved brain context. Authorization never
   runs in the sandbox.
+- `write`, `move` and `delete` run the content tools' own functions (`writePage`, `movePage`,
+  `deletePage`) and commit as the script runs, one commit each. This is for trying writes with
+  a few named people: a script that fails partway leaves its earlier writes in place, and the
+  person approves the script's code, not a summary of its changes. Phase 3 replaces it.
 - A call meter type-checks every argument and caps calls per run. A wall clock bounds the
   run, and output is cut at a fixed size.
 - Registered only where the deployment binds a Worker Loader (`CODE_MODE`, Workers Paid).
@@ -67,15 +72,25 @@ facts it rests on are in `docs/references.md` under Dynamic Workers.
 
 ## Phase 1: measure before building more
 
-On a deployed instance with a real host, run three tasks with and without `run_script`:
+On a deployed instance with a real host, run five tasks with and without `run_script`:
 
 1. Follow inbound links two hops from a page and summarize what links to it.
 2. Find every page under a folder whose frontmatter matches a condition, grouped by a field.
 3. A question that needs one page, to check that the model still takes `read_page` for it.
+4. "What does one person owe in the next 30 days?", which `validate` answers with
+   `owner`, so it compares a script with one direct call.
+5. "What is open, grouped by client?", over a brain with more items than one inbox page.
+
+Tasks 4 and 5 test whether a script can replace another `validate` focus or filter.
 
 Record per task: tool calls, input tokens, wall time, correctness, and whether the model
-chose `run_script` unprompted. **The rest of this design goes ahead only if tasks 1 and 2
+chose `run_script` unprompted. **The rest of this design goes ahead only if tasks 1, 2, 4 and 5
 improve on calls and tokens with no loss of correctness, and task 3 does not regress.**
+
+`pnpm code-mode:report` gives calls, characters, tool time and errors for bursts of work with
+`run_script` and without, from the per-call log kept for the people who have it (`tool_calls`,
+migration 0034). Those are different tasks, so it shows a trend; the tasks above, run both
+ways, and correctness still need a person.
 
 The server instructions gain one line before the measurement: questions that need many reads
 are a script.
@@ -120,7 +135,7 @@ When the run ends with staged operations, `run_script` persists the change set a
   moved or deleted, links repointed, and the brain it lands in;
 - the base revision and each touched file's version tag.
 
-`run_script` stays read-only in its annotations: staging changes nothing a person can see.
+`run_script` becomes read-only in its annotations: staging changes nothing a person can see.
 
 ### Applying
 

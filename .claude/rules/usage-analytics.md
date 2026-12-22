@@ -1,6 +1,7 @@
 ---
 paths:
-  - "src/lib/{usage,usage-store,registered-tools}.ts"
+  - "src/lib/{usage,usage-store,registered-tools,call-log}.ts"
+  - "scripts/code-mode-report.ts"
   - "src/tools/analytics.ts"
   - "app/views/AnalyticsView.tsx"
   - "scripts/test-usage.ts"
@@ -30,6 +31,10 @@ day, per brain, per person. UI: `app/views/AnalyticsView.tsx`, an ORG-scope dest
   class (`RoleError`, `WriteConflictError`). The tag is a non-enumerable symbol, so it never
   reaches the wire. Untagged error results record `other`, untagged throws `thrown`. **Never
   store the message**: a refusal can quote page text. No tool reads the table yet; query it with SQL.
+- **One exception logs calls one by one: `tool_calls`** (migration 0034, `src/lib/call-log.ts`),
+  for people offered `run_script` only (`codeModeOn` in `worker.ts`), so work with it can be
+  compared with work without. Sizes, times and counts, never arguments, paths or text.
+  Developer telemetry: no tool or view shows it; `pnpm code-mode:report` summarizes an export. It says nothing about whether an answer was right.
 - **Two scopes:** org totals and per-brain rows are viewer+; the PEOPLE table is admin+ and is
   **withheld from the payload**, not hidden by the widget. Authorization reads `ctx.orgRole`.
 - **It measures the product, not the repository.** Edits made outside our tools are invisible
@@ -44,4 +49,4 @@ day, per brain, per person. UI: `app/views/AnalyticsView.tsx`, an ORG-scope dest
   `tests/ui/analytics.spec.ts`).
 - **No telemetry:** counters stay in the deployment's own D1. Sending any of it anywhere is
   forbidden.
-- **Not built:** retention/pruning, CSV export, per-brain analytics, sessions.
+- **Not built:** retention/pruning (`tool_calls` included), CSV export, per-brain analytics, sessions.

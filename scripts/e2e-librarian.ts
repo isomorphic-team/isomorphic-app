@@ -59,6 +59,7 @@ import {
 } from '../src/lib/orgs.ts';
 import { registerMediaTools } from '../src/tools/media.ts';
 import { registerCoreTools } from '../src/tools/core.ts';
+import { brainApi } from '../src/tools/code-mode.ts';
 import { registerBrainApp } from '../src/tools/apps.ts';
 import { loadCustomToolDefs, registerCustomTools } from '../src/tools/custom.ts';
 import { loadBrainConfig, loadOwnership } from '../src/lib/brain-config.ts';
@@ -1562,6 +1563,248 @@ try {
 	await settledHead();
 	callerOrgId = undefined;
 	callerOrgRole = 'owner';
+
+	// ══ run_script's brain: the API a sandboxed script reads through ══
+	// brainApi over the real index and store. The sandbox around it is pnpm test:code-mode.
+	await call('write_page', {
+		path: 'wiki/kb/pointer.md',
+		title: 'Pointer',
+		fields: { owner: 'ana' },
+		content: 'See [the marker](marker.md).\n'
+	});
+	await settledHead();
+	const api = brainApi(await getContext());
+	const found = await api.search('zorptastic', { limit: 10 });
+	check(
+		'brain.search finds a page by a term',
+		found.some((h) => h.path === 'wiki/kb/marker.md'),
+		JSON.stringify(found)
+	);
+	const pointer = await api.read('wiki/kb/pointer.md');
+	check(
+		'brain.read returns title, frontmatter fields and body',
+		pointer?.title === 'Pointer' &&
+			pointer.fields?.owner === 'ana' &&
+			/the marker/.test(pointer.body),
+		JSON.stringify(pointer)
+	);
+	check('brain.read of a missing page is null', (await api.read('wiki/kb/nope.md')) === null);
+	const kbPaths = (await api.list('wiki/kb/')).map((p) => p.path);
+	check(
+		'brain.list filters by prefix',
+		kbPaths.includes('wiki/kb/pointer.md') && kbPaths.every((p) => p.startsWith('wiki/kb/')),
+		kbPaths.join()
+	);
+	const linkers = await api.inbound('wiki/kb/marker.md');
+	check(
+		'brain.inbound lists the pages linking to one',
+		linkers.includes('wiki/kb/pointer.md'),
+		linkers.join()
+	);
+	const listing = (await api.list('wiki/kb/')).find((p) => p.path === 'wiki/kb/pointer.md');
+	check(
+		'brain.list carries indexed frontmatter, each value a list',
+		listing?.fields.owner?.join() === 'ana',
+		JSON.stringify(listing)
+	);
+
+	// brain.open must list what the inbox lists: one source, two readers.
+	await call('write_page', {
+		path: 'wiki/openlist/late.md',
+		title: 'Late decision',
+		type: 'Decision',
+		content: 'Late.',
+		fields: { owner: 'ana', expected: 'It ships', check_at: inDays(-4) }
+	});
+	await call('write_page', {
+		path: 'wiki/openlist/undated.md',
+		title: 'Undated decision',
+		type: 'Decision',
+		content: 'Undated.',
+		fields: { owner: 'ben', state: 'open' }
+	});
+	await call('write_page', {
+		path: 'wiki/openlist/soon.md',
+		title: 'Soon decision',
+		type: 'Decision',
+		content: 'Soon.',
+		fields: { owner: 'ana', expected: 'Signed', check_at: inDays(5) }
+	});
+	await call('write_page', {
+		path: 'wiki/openlist/client.md',
+		title: 'Client',
+		type: 'Client',
+		content: 'Client.',
+		fields: { owner: 'ana', next_step: 'Call them', next_step_due: inDays(-2) }
+	});
+	await settledHead();
+	const open = await brainApi(await getContext()).open();
+	const itemAt = (name: string) => open.items.find((i) => i.path === `wiki/openlist/${name}.md`);
+	const late = itemAt('late');
+	check(
+		'brain.open gives a due commitment as data',
+		late?.kind === 'due' &&
+			late.owner === 'ana' &&
+			late.title === 'Late decision' &&
+			late.date === inDays(-4) &&
+			late.expected === 'It ships' &&
+			!!late.key,
+		JSON.stringify(late)
+	);
+	check(
+		'brain.open names the page of an undated commitment',
+		itemAt('undated')?.kind === 'due' && itemAt('undated')?.owner === 'ben',
+		JSON.stringify(open.items)
+	);
+	check(
+		'brain.open lists a date still ahead as coming, with no key',
+		itemAt('soon')?.kind === 'coming' && itemAt('soon')?.date === inDays(5) && !itemAt('soon')?.key,
+		JSON.stringify(itemAt('soon'))
+	);
+	check(
+		'brain.open gives a passed follow-up date no key, since resolve does not take one',
+		itemAt('client')?.kind === 'due' &&
+			itemAt('client')?.date === inDays(-2) &&
+			!itemAt('client')?.key,
+		JSON.stringify(itemAt('client'))
+	);
+	// The inbox groups a page's dates and leaves tidying to its own kind; a script gets each alone.
+	type WireItem = {
+		key?: string;
+		date?: string;
+		followUp?: { sourcePath: string; date: string };
+		with?: WireItem[];
+	};
+	const inbox = await call('validate', { focus: 'inbox', limit: 20 });
+	const wire = inbox.sc as { total: number; items: WireItem[] };
+	const flat = (items: WireItem[]): string[] =>
+		items.flatMap((i) => [
+			i.key ?? `${i.followUp!.sourcePath}@${i.followUp!.date}`,
+			...flat(i.with ?? [])
+		]);
+	const scriptList = open.items
+		.filter((i) => i.kind !== 'structure')
+		.map((i) => i.key ?? `${i.path}@${i.date}`);
+	check(
+		'brain.open and the inbox list the same items, most urgent first',
+		wire.total === wire.items.length &&
+			scriptList.length > 0 &&
+			scriptList[0] === flat(wire.items)[0] &&
+			[...scriptList].sort().join() === flat(wire.items).sort().join(),
+		JSON.stringify([wire, scriptList])
+	);
+	// A conflict finding is for editors, so a viewer's script must not see it.
+	const shas = await (await getContext()).index.pageShas();
+	const paths = ['wiki/openlist/late.md', 'wiki/openlist/soon.md'];
+	const conflictOf = (o: Awaited<ReturnType<typeof api.open>>) =>
+		o.items.some((i) => i.key === 'conflict:openlist');
+	await upsertFindings(db as never, brainId, [
+		{
+			key: 'conflict:openlist',
+			kind: 'conflict',
+			paths,
+			headline: 'Two dates.',
+			evidence: [],
+			proposal: null,
+			scores: null,
+			pageShas: Object.fromEntries(paths.map((p) => [p, shas.get(p)!])),
+			runId: 'r0',
+			clusterId: null,
+			authorUserId: null
+		}
+	]);
+	const asOwner = await brainApi(await getContext()).open();
+	callerRole = 'viewer';
+	const asViewer = await brainApi(await getContext()).open();
+	callerRole = 'owner';
+	check(
+		'brain.open shows a conflict to an editor and not to a viewer',
+		conflictOf(asOwner) && !conflictOf(asViewer),
+		JSON.stringify([asOwner.items, asViewer.items])
+	);
+	await deleteFindings(db as never, brainId, ['conflict:openlist']);
+	// Writing through the script API lands exactly what the tools land.
+	const canWrite = async () => {
+		if (callerRole === 'viewer') throw new Error('This action requires editor access.');
+		return getContext();
+	};
+	const rw = brainApi(await getContext(), undefined, canWrite);
+	const why = (p: Promise<unknown>) =>
+		p.then(
+			() => 'no error',
+			(e: Error) => e.message
+		);
+	const commitsBefore = await commitCount();
+	await rw.list('wiki/scripted/');
+	const wroteText = await rw.write({
+		path: 'wiki/scripted/one.md',
+		title: 'Scripted one',
+		type: 'Note',
+		content: 'See [soon](../openlist/soon.md).',
+		fields: { owner: 'ana' }
+	});
+	await rw.write({ path: 'wiki/scripted/one.md', append: 'Added line.', fields: { owner: 'ben' } });
+	await rw.move('wiki/openlist/soon.md', 'wiki/scripted/soon.md');
+	const one = await rw.read('wiki/scripted/one.md');
+	check(
+		'brain.write creates and patches, and brain.move repoints links',
+		wroteText.includes('Brain: ') &&
+			one?.fields?.owner === 'ben' &&
+			one.body.includes('Added line.') &&
+			one.body.includes('(soon.md)'),
+		JSON.stringify([wroteText, one])
+	);
+	const scripted = await rw.list('wiki/scripted/');
+	check(
+		'a list after a write in the same run sees it',
+		scripted.map((p) => p.path).join() === 'wiki/scripted/one.md,wiki/scripted/soon.md' &&
+			scripted[0].fields.owner?.join() === 'ben',
+		JSON.stringify(scripted)
+	);
+	await rw.move('wiki/scripted/soon.md', 'wiki/openlist/soon.md');
+	await rw.delete('wiki/scripted/one.md');
+	const again = await rw.delete('wiki/scripted/one.md');
+	check(
+		'brain.delete removes a page, and an identical repeat is answered from the ledger',
+		(await rw.read('wiki/scripted/one.md')) === null && again.startsWith('Already made'),
+		again
+	);
+	const scriptedCommits = (await commitCount()) - commitsBefore;
+	check('each scripted write is one commit', scriptedCommits === 5, String(scriptedCommits));
+	const refusals = [
+		await why(rw.write({ path: 'source/raw.md', content: 'x' })),
+		await why(rw.write({ path: 'wiki/x.md', contents: 'x' })),
+		await why(rw.write({ path: 'wiki/x.md', content: 'x', brain: 'other' })),
+		await why(rw.delete('wiki/not-there.md')),
+		await why(brainApi(await getContext()).write({ path: 'wiki/x.md', content: 'x' }))
+	];
+	const elsewhereApi = brainApi(await getContext(), undefined, async () => ({
+		...(await getContext()),
+		brainId: 'another'
+	}));
+	refusals.push(await why(elsewhereApi.write({ path: 'wiki/x.md', content: 'x' })));
+	callerRole = 'viewer';
+	refusals.push(
+		await why(
+			brainApi(await getContext(), undefined, canWrite).write({ path: 'wiki/x.md', content: 'x' })
+		)
+	);
+	callerRole = 'owner';
+	check(
+		'a script write is refused as the tool refuses it, and commits nothing',
+		/source/.test(refusals[0]) &&
+			/contents/.test(refusals[1]) &&
+			/brain/.test(refusals[2]) &&
+			/does not exist/.test(refusals[3]) &&
+			/read-only/.test(refusals[4]) &&
+			/brain changed/.test(refusals[5]) &&
+			/requires editor/.test(refusals[6]) &&
+			(await commitCount()) - commitsBefore === scriptedCommits,
+		JSON.stringify(refusals)
+	);
+	for (const name of ['late', 'undated', 'soon', 'client'])
+		await call('delete_page', { path: `wiki/openlist/${name}.md` });
+	await settledHead();
 
 	// ══ findings: validate surfaces, resolve records, validate stops re-raising ═══
 	// The whole point of keying findings. Driven end to end because the ledger is a

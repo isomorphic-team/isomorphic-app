@@ -51,6 +51,7 @@ The table below lists how disconnect handles brain-scoped data.
 | `invitations`       | rows with `brain_id` set are pending brain invites, with the email   | Purged        |
 | `usage_daily`       | per-day call and error counts by org, brain, user, tool              | Kept          |
 | `usage_failures`    | per-day failure counts by the same keys and a reason category        | Kept          |
+| `tool_calls`        | sizes, times and counts per call, for people offered `run_script`    | Kept          |
 | `feedback_reports`  | product feedback; `brain_id` records the active brain at report time | Kept          |
 
 Why each disposition:
@@ -60,7 +61,8 @@ Why each disposition:
 - **`policy_baseline`** is being replaced by `brain_passes` (0023 is the expand step), but current
   code still writes it, so both are purged until a later migration drops it.
 - **`write_attempts`** rows are pruned after 10 minutes, but only when another write starts.
-- **`usage_daily`** and **`usage_failures`** hold only integers and categories, and are the
+- **`usage_daily`**, **`usage_failures`** and **`tool_calls`** hold only integers, tool names and
+  categories, and are the
   analytics history. Deleting one brain's rows
   would rewrite past totals. If keeping it becomes a problem, the fix is a retention window on
   the whole table.

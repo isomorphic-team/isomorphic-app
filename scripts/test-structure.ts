@@ -1870,6 +1870,7 @@ console.log('\nfeature offers: one line for a feature the brain does not use');
 			'read_page',
 			'view_page',
 			'list_pages',
+			'run_script',
 			'browse_brain',
 			'find_inbound_links',
 			'view_graph',

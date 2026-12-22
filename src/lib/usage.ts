@@ -53,6 +53,8 @@ export const TOOL_KINDS: Record<string, UsageKind> = {
 
 	// Writes: anything that changes brain content.
 	write_page: 'write',
+	// Whether a run writes is up to its script.
+	run_script: 'write',
 	move_page: 'write',
 	delete_page: 'write',
 	sync_records: 'write',
@@ -112,19 +114,25 @@ export function classifyTool(tool: string): UsageKind {
  *     (worker.ts clears the resolved scope, so a call that resolves no org records
  *     nothing rather than borrowing the previous call's org).
  *   • `after` runs exactly once per call, never twice, on every path, and gets a
- *     FailureReason (src/lib/failure-reason.ts) whenever `ok` is false.
+ *     FailureReason (src/lib/failure-reason.ts) whenever `ok` is false, and the result
+ *     when there is one.
  */
 export function countedCall<A extends unknown[]>(
 	inner: (...args: A) => unknown,
-	hooks: { before?: () => void; after: (ok: boolean, reason?: FailureReason) => void }
+	hooks: {
+		before?: (...args: A) => void;
+		after: (ok: boolean, reason?: FailureReason, result?: unknown) => void;
+	}
 ): (...args: A) => unknown {
 	const isErrorResult = (r: unknown) =>
 		!!(r && typeof r === 'object' && 'isError' in r && (r as { isError?: unknown }).isError);
 	const settled = (r: unknown) =>
-		isErrorResult(r) ? hooks.after(false, failureReason(r, false)) : hooks.after(true);
+		isErrorResult(r)
+			? hooks.after(false, failureReason(r, false), r)
+			: hooks.after(true, undefined, r);
 	const threw = (e: unknown) => hooks.after(false, failureReason(e, true));
 	return (...args: A) => {
-		hooks.before?.();
+		hooks.before?.(...args);
 		let result: unknown;
 		try {
 			result = inner(...args);
