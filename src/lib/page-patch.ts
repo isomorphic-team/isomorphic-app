@@ -108,12 +108,42 @@ export function nearMiss(body: string, find: string): string {
 	return ` The first ${lo} of its ${find.length} characters match the page; after ${JSON.stringify(before)} ${pageSide} where you wrote ${JSON.stringify(sent)}.`;
 }
 
+/**
+ * The frontmatter key a missed `find` was aimed at, or null. read_page shows the
+ * frontmatter above the body, so a caller can quote a line `edits` never sees. Matches
+ * on the text itself, else on a leading `key:` the page has, since the quoted value may
+ * be out of date.
+ */
+export function frontmatterTarget(block: string, find: string): string | null {
+	const wanted = find.trim();
+	if (!wanted) return null;
+	const keyAt = (line: string) => /^([A-Za-z0-9_-]+):/.exec(line)?.[1];
+	const at = block.indexOf(wanted);
+	if (at !== -1) {
+		const lines = block.slice(0, at + wanted.length).split('\n');
+		const first = block.slice(0, at).split('\n').length - 1;
+		// A list item or nested line belongs to the key above it.
+		for (let i = first; i >= 0; i--) {
+			const key = keyAt(lines[i]);
+			if (key) return key;
+		}
+	}
+	const key = keyAt(wanted.replace(/^---\s*\n/, ''));
+	return key && block.split('\n').some((line) => keyAt(line) === key) ? key : null;
+}
+
+function frontmatterAdvice(key: string): string {
+	if (key === 'updated') return `${MANAGED_FIELD_ADVICE.updated} Leave that edit out.`;
+	return MANAGED_FIELD_ADVICE[key] ?? `Use the "fields" argument, as {"${key}": ...}.`;
+}
+
 // Apply `edits` in order, then `append`, to a page BODY (frontmatter already
-// stripped by the caller). Each edit sees the result of the previous one, so a
-// caller can make several related changes in a single save.
+// stripped by the caller, who may pass its text as `frontmatter` so a missed anchor
+// aimed at it is named). Each edit sees the result of the previous one, so a caller
+// can make several related changes in a single save.
 export function applyPageEdits(
 	body: string,
-	opts: { append?: string; edits?: PageEdit[] }
+	opts: { append?: string; edits?: PageEdit[]; frontmatter?: string }
 ): PatchResult {
 	let next = body;
 	const notes: string[] = [];
@@ -130,6 +160,13 @@ export function applyPageEdits(
 		}
 		const hits = allIndexesOf(next, edit.find);
 		if (hits.length === 0) {
+			const key = opts.frontmatter ? frontmatterTarget(opts.frontmatter, edit.find) : null;
+			if (key)
+				return {
+					ok: false,
+					error: `"${excerpt(edit.find)}" is in the page's frontmatter ("${key}"), and edits change only the body, so nothing was changed. ${frontmatterAdvice(key)}`,
+					reason: 'anchor'
+				};
 			return {
 				ok: false,
 				error: `Couldn't find "${excerpt(edit.find)}" on the page, so nothing was changed.${nearMiss(next, edit.find)} Use a short anchor: the smallest phrase that occurs once, copied exactly (whitespace included), rather than a whole line, row or paragraph.`,
@@ -194,8 +231,9 @@ export function applyPageEdits(
 //      with a space or a dot would be written successfully and then disappear on
 //      the next read. A writer must not be able to produce files our own reader
 //      loses.
-//   2. Keys write_page manages itself are refused, with a pointer to the argument
-//      that owns them. `title` is the reason this is a rule rather than a
+//   2. Keys write_page manages itself are refused here, with a pointer to the argument
+//      that owns them. write_page moves them to those arguments first
+//      (`foldManagedFields` in page-write.ts). `title` is the reason this is a rule rather than a
 //      preference: retitling repoints every inbound wikilink in the same save, so
 //      a title set through here would break links silently. `updated` is stamped
 //      on every write.

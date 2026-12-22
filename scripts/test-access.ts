@@ -954,6 +954,26 @@ console.log('\nchooseBrain: which brain a read or a write actually lands on');
 		'no brains at all throws',
 		throws(() => chooseBrain([], {}))
 	);
+	for (const reachable of [aliceBrains, [aliceBrains[0]]])
+		check(
+			`an exact call with no handle is refused with ${reachable.length} reachable, and says what to pass`,
+			(() => {
+				try {
+					chooseBrain(reachable, { exact: true, activeBrainId: reachable[0].brain_id });
+					return false;
+				} catch (e) {
+					return /`brain`.*omit `exact`/.test((e as Error).message);
+				}
+			})()
+		);
+	check(
+		'...and a wrong handle is refused even with one brain',
+		throws(() => chooseBrain([aliceBrains[0]], { exact: true, brain: 'nonexistent' }))
+	);
+	check(
+		'...and no brains throws',
+		throws(() => chooseBrain([], { exact: true }))
+	);
 	// A blank handle THROWS rather than falling through to the active brain. That is
 	// the behavior the Worker already had and it matches chooseOrg: a caller who
 	// passed a `brain` argument asked for a specific one, and quietly acting on a

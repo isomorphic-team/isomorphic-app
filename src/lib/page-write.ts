@@ -4,7 +4,8 @@
 // Two halves, split where the tool has to read the repository:
 //
 //   checkPageWrite  refusals that need no page: the path, the argument mix, a bad
-//                   field patch. Answered before a round trip is spent.
+//                   field patch. Answered before a round trip is spent. Also moves
+//                   managed keys out of `fields` (foldManagedFields).
 //   planPageWrite   given the page as it stands (or its absence), whether this is a
 //                   create, an update, or a refusal, and for an update the patched body.
 //
@@ -23,11 +24,14 @@ import {
 	applyFieldPatch,
 	applyPageEdits,
 	validateFieldPatch,
+	MANAGED_FIELD_KEYS,
+	OKF_PAGE_STATUSES,
 	type FieldPatch,
 	type OkfPageStatus,
 	type PageEdit
 } from './page-patch.ts';
 import {
+	frontmatterText,
 	pageTitle,
 	parseFrontmatter,
 	withFrontmatter,
@@ -60,11 +64,57 @@ export function isPatching(args: Pick<PageWriteArgs, 'append' | 'edits'>): boole
 	return args.append !== undefined || (args.edits !== undefined && args.edits.length > 0);
 }
 
-/** Refusals that need no page. On success, the normalized target path. */
+/**
+ * Move the keys write_page manages out of `fields` and into the arguments that own them,
+ * so `fields: {status: "stable"}` does what `status: "stable"` does. `updated` is dropped
+ * with a note, since every save stamps it. Refused rather than guessed at: a key given in
+ * both places with different values, a removal, and a value its argument would not take.
+ */
+export function foldManagedFields(
+	args: PageWriteArgs
+): Refusal | { ok: true; args: PageWriteArgs; notes: string[] } {
+	const given = Object.keys(args.fields ?? {}).filter((k) =>
+		(MANAGED_FIELD_KEYS as readonly string[]).includes(k)
+	);
+	if (!args.fields || given.length === 0) return { ok: true, args, notes: [] };
+	const refuse = (error: string): Refusal => ({ ok: false, error, reason: 'invalid' });
+	const rest = { ...args.fields };
+	const out: PageWriteArgs = { ...args };
+	const notes: string[] = [];
+	for (const key of given) {
+		const value = rest[key];
+		delete rest[key];
+		if (key === 'updated') {
+			notes.push('the `updated` value was ignored, since every save stamps it');
+			continue;
+		}
+		const own = key as 'title' | 'type' | 'description' | 'status';
+		if (value === null) return refuse(`"${own}" cannot be removed, only changed.`);
+		const text = typeof value === 'string' || typeof value === 'number' ? `${value}`.trim() : '';
+		if (!text) return refuse(`"${own}" must be non-empty text.`);
+		if (own === 'status' && !(OKF_PAGE_STATUSES as readonly string[]).includes(text))
+			return refuse(
+				`"status" is the page's lifecycle and must be one of ${OKF_PAGE_STATUSES.join(', ')}, not "${text}". Track any other state under a different key, e.g. "stage".`
+			);
+		if (args[own] !== undefined && args[own] !== text)
+			return refuse(
+				`"${own}" was given twice with different values, as an argument and in "fields". Pass it once.`
+			);
+		if (own === 'status') out.status = text as OkfPageStatus;
+		else out[own] = text;
+	}
+	out.fields = Object.keys(rest).length ? rest : undefined;
+	return { ok: true, args: out, notes };
+}
+
+/**
+ * Refusals that need no page. On success, the normalized target path and the arguments
+ * to plan and compose with, with managed keys moved out of `fields`.
+ */
 export function checkPageWrite(
 	args: PageWriteArgs,
 	config: PathPolicy
-): Refusal | { ok: true; target: string } {
+): Refusal | { ok: true; target: string; args: PageWriteArgs; notes: string[] } {
 	const target = normPagePath(args.path);
 	if (!target.endsWith('.md'))
 		return {
@@ -85,11 +135,13 @@ export function checkPageWrite(
 	// planPageWrite: an existing page outside it is still updatable.
 	const refusal = writeRefusal(target, config, 'written', { content: false });
 	if (refusal) return { ok: false, error: refusal, reason: 'invalid' };
-	if (args.fields) {
-		const invalid = validateFieldPatch(args.fields);
+	const folded = foldManagedFields(args);
+	if (!folded.ok) return folded;
+	if (folded.args.fields) {
+		const invalid = validateFieldPatch(folded.args.fields);
 		if (invalid) return { ok: false, error: invalid, reason: 'invalid' };
 	}
-	return { ok: true, target };
+	return { ok: true, target, args: folded.args, notes: folded.notes };
 }
 
 export type PageWritePlan =
@@ -100,7 +152,8 @@ export type PageWritePlan =
 /**
  * Create, update, or refuse, given the page as the branch holds it now (null when
  * there is none). For an update carrying append / edits, the patch is applied here
- * against the AUTHORITATIVE body, so an anchor can never match frontmatter.
+ * against the AUTHORITATIVE body, so an anchor can never match frontmatter; one aimed
+ * there is refused with the argument to use.
  */
 export function planPageWrite(
 	args: PageWriteArgs,
@@ -167,7 +220,8 @@ export function planPageWrite(
 	if (!patching) return { ok: true, kind: 'update' };
 	const patched = applyPageEdits(parseFrontmatter(existing.content).body, {
 		append: args.append,
-		edits: args.edits
+		edits: args.edits,
+		frontmatter: frontmatterText(existing.content)
 	});
 	if (!patched.ok) return patched;
 	return { ok: true, kind: 'update', rawBody: patched.body, changeSummary: patched.summary };

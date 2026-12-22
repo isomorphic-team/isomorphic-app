@@ -1629,11 +1629,19 @@ export function chooseOrg(
 // name. A BLANK handle throws too: a caller who passed `brain` asked for a specific
 // one, and falling back to a different brain is the same failure. Callers resolve the empty-list case before reaching here (it means
 // provision, not fail), but throwing is still the right answer if one does not.
+//
+// An `exact` call names a page reference, so with no handle it is refused even when one
+// brain is reachable: the referenced brain may be the one access was just removed from,
+// and the same path in the brain that is left is a different page.
+export const EXACT_NEEDS_BRAIN =
+	'An exact read needs the `brain` from the page reference. Pass it, or omit `exact` to read this path in the active brain.';
+
 export function chooseBrain<B extends BrainRef>(
 	brains: B[],
 	opts: { brain?: string; activeBrainId?: string; exact?: boolean } = {}
 ): B {
 	if (opts.exact) {
+		if (!opts.brain?.trim()) throw new Error(EXACT_NEEDS_BRAIN);
 		// Only public IDs from the accessible list. A rename keeps its random
 		// handle. Never match a repo name or offer a closed brain as a hint.
 		const id = opts.brain;

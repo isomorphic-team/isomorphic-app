@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { pageTitle } from '../lib/wiki.ts';
 import { isAssetPath } from '../lib/brain-config.ts';
 import { backlinksTo, searchBrains } from '../lib/brain-index.ts';
-import { recordSearch, searchRecords } from './record-search.ts';
+import { recordSearch, recordsRefusal, searchRecords } from './record-search.ts';
 import { ownedSubjects, type OwnershipState } from '../lib/ownership.ts';
 import { describeProbe } from '../lib/advisories.ts';
 import { scoreProbe } from '../lib/probe.ts';
@@ -127,8 +127,8 @@ export function registerSearchTool(
 			const ctx = await getContext({ brain });
 			const across = scope === 'org' || scope === 'all' ? scope : undefined;
 			if (records) {
-				if (query !== undefined || prefix !== undefined || across || expect !== undefined)
-					return fail('For records omit query, prefix, expect and cross-brain scope.');
+				const refusal = recordsRefusal({ query, prefix, expect, scope });
+				if (refusal) return fail(refusal);
 				return searchRecords(ctx, records);
 			}
 			if (!query) return fail('Supply query for pages or records for dated occurrences.');

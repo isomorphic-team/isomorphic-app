@@ -197,6 +197,8 @@ export type Change =
 			title: string;
 			status?: string;
 			description?: string;
+			/** What the caller should know about how its arguments were read. */
+			notes?: string[];
 			/** Set for a write that may need the commitment prompt. */
 			expectation?: Omit<ExpectationInput, 'kind'>;
 	  }
@@ -272,6 +274,7 @@ export function describeChange(c: Change): ChangeRecord {
 		case 'create': {
 			const statusNote = c.status ? ` with status ${c.status}` : '';
 			const exp = c.expectation ? expectationNote({ kind: 'create', ...c.expectation }) : '';
+			const notes = c.notes?.length ? ` Note: ${c.notes.join('; ')}.` : '';
 			const tools = toolRosterNote(c.path) + (exp ? `\n\n${exp}` : '');
 			return {
 				bullet: `Created "${c.title}" (\`${c.path}\`).`,
@@ -281,8 +284,8 @@ export function describeChange(c: Change): ChangeRecord {
 					prTitle: `Add ${c.title}`,
 					prBody: `Create \`${c.path}\`${c.description ? `: ${c.description}` : ''}. ${VIA}`
 				},
-				done: `Created "${c.title}" at ${c.path}${statusNote}. The change was logged.${tools}${deferredReview(c)}`,
-				proposed: `Proposed a new page "${c.title}" at ${c.path}${statusNote}.${tools}`
+				done: `Created "${c.title}" at ${c.path}${statusNote}. The change was logged.${notes}${tools}${deferredReview(c)}`,
+				proposed: `Proposed a new page "${c.title}" at ${c.path}${statusNote}.${notes}${tools}`
 			};
 		}
 		case 'update': {

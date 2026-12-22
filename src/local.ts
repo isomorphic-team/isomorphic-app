@@ -54,6 +54,7 @@ import { SERVER_INSTRUCTIONS, staticWithDueLine } from './lib/server-instruction
 import { isHandshake, peekJsonRpc } from './lib/mcp-preamble.ts';
 import { pastDueLine } from './lib/open-findings.ts';
 import { todayIso } from './lib/wiki.ts';
+import { EXACT_NEEDS_BRAIN } from './lib/orgs.ts';
 import { ensureGitRepo, fsBrainStore } from './local/brain-store-fs.ts';
 import type { BrainLocator } from './lib/brain-repo.ts';
 import { guardStore } from './lib/policy-guard.ts';
@@ -149,7 +150,11 @@ function resolveBrain(handle?: string): LocalBrain {
 // One user, full rights. Both roles report owner, as the Worker's single-tenant path
 // does. `opts.brain` is honoured, as it is in the Worker.
 async function getContext(opts?: { brain?: string; exact?: boolean }): Promise<BrainContext> {
-	const b = opts?.exact ? brains.get(opts.brain ?? '') : resolveBrain(opts?.brain);
+	// The folders are fixed at launch, so an exact call with no brain is unambiguous when
+	// there is one. The Worker refuses it (`chooseBrain`): access there can change.
+	const named = opts?.brain?.trim() || (brains.size === 1 ? defaultBrainId : undefined);
+	if (opts?.exact && !named) throw new Error(EXACT_NEEDS_BRAIN);
+	const b = opts?.exact ? brains.get(named!) : resolveBrain(opts?.brain);
 	if (!b) throw new Error('Page reference unavailable. Check the local brain folder name.');
 	const config = await loadBrainConfig(b.store, b.locator);
 	return {

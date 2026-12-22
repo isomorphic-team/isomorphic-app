@@ -529,11 +529,75 @@ const refuses = (
 	check(
 		'check: a bad field patch is refused before any read',
 		refuses(
-			checkPageWrite({ path: 'wiki/a.md', fields: { title: 'x' } }, POLICY),
-			'title',
+			checkPageWrite({ path: 'wiki/a.md', fields: { 'due date': 'x' } }, POLICY),
+			'due date',
 			'invalid'
 		)
 	);
+
+	// Managed keys in `fields` act as the arguments that own them.
+	const fold = (args: Omit<PageWriteArgs, 'path'>) =>
+		checkPageWrite({ path: 'wiki/a.md', ...args }, POLICY);
+	{
+		const r = fold({
+			append: 'x',
+			fields: { title: 'T', type: 'Note', description: 'D', status: 'stable', outcome: 'Met' }
+		});
+		check(
+			'fold: managed keys become arguments, and the rest stay fields',
+			r.ok &&
+				r.args.title === 'T' &&
+				r.args.type === 'Note' &&
+				r.args.description === 'D' &&
+				r.args.status === 'stable' &&
+				r.args.append === 'x' &&
+				JSON.stringify(r.args.fields) === '{"outcome":"Met"}' &&
+				r.notes.length === 0,
+			JSON.stringify(r)
+		);
+	}
+	{
+		const given = { updated: '2026-01-01', owner: 'ana' };
+		const r = fold({ fields: given });
+		check(
+			'fold: `updated` is dropped with a note',
+			r.ok && JSON.stringify(r.args.fields) === '{"owner":"ana"}' && /updated/.test(r.notes[0]),
+			JSON.stringify(r)
+		);
+		check("fold: the caller's object is not changed", given.updated === '2026-01-01');
+	}
+	check(
+		'fold: only managed keys leaves no empty patch behind',
+		(() => {
+			const r = fold({ fields: { status: 'draft' } });
+			return r.ok && r.args.fields === undefined && r.args.status === 'draft';
+		})()
+	);
+	check(
+		'fold: the same value in both places passes',
+		fold({ title: 'T', fields: { title: 'T' } }).ok
+	);
+	check(
+		'fold: different values are refused, not silently picked',
+		refuses(fold({ title: 'T', fields: { title: 'U' } }), 'given twice', 'invalid')
+	);
+	check(
+		'fold: a removal is refused',
+		refuses(fold({ fields: { title: null } }), 'cannot be removed', 'invalid')
+	);
+	check(
+		'fold: a list is refused',
+		refuses(fold({ fields: { type: ['a'] } }), 'non-empty text', 'invalid')
+	);
+	check(
+		'fold: empty text is refused',
+		refuses(fold({ fields: { description: ' ' } }), 'non-empty text', 'invalid')
+	);
+	check(
+		'fold: a status outside the lifecycle is refused, listing the valid ones',
+		refuses(fold({ fields: { status: 'in progress' } }), 'draft, stable, deprecated', 'invalid')
+	);
+	check('fold: an empty patch is still an error', !fold({ fields: {} }).ok);
 	check('isPatching: append', isPatching({ append: '' }));
 	check('isPatching: edits', isPatching({ edits: [{ find: 'a', replace: 'b' }] }));
 	check('isPatching: neither', !isPatching({}));
@@ -585,6 +649,44 @@ console.log('\nwrite_page: create, update, or refuse (planPageWrite)');
 		(() => {
 			const p = plan({ content: 'x' }, PAGE_NOW, 'README.md');
 			return p.ok && p.kind === 'update';
+		})()
+	);
+
+	// read_page shows the frontmatter, and `edits` match only the body.
+	const FM_PAGE = {
+		content: `---\ntype: Client\ndescription: "Client: 6 of 6 done"\nupdated: 2026-01-05\ntags:\n  - alpha\noutcome: Pending review\n---\n\n${BODY}`,
+		version: 'v'
+	};
+	for (const [label, find, says] of [
+		['a quoted line', 'description: "Client: 6 of 6 done"', '"description" argument'],
+		['a stale value', 'description: Client. 5 of 5 done', '"description" argument'],
+		['text inside a value', '6 of 6 done', '"description" argument'],
+		['the updated date', 'updated: 2026-01-05', 'stamped automatically'],
+		['a custom key', 'outcome: Pending review', '{"outcome": ...}'],
+		['a list item', '- alpha', '{"tags": ...}']
+	])
+		check(
+			`plan: an edit aimed at frontmatter (${label}) names the argument to use`,
+			(() => {
+				const p = plan({ edits: [{ find, replace: 'x' }] }, FM_PAGE);
+				return refuses(p, says, 'anchor') && refuses(p, 'frontmatter', 'anchor');
+			})(),
+			JSON.stringify(plan({ edits: [{ find, replace: 'x' }] }, FM_PAGE))
+		);
+	check(
+		'plan: a body miss, and a key the page does not have, keep the ordinary refusal',
+		['nowhere on this page', 'priority: high'].every((find) =>
+			refuses(plan({ edits: [{ find, replace: 'x' }] }, FM_PAGE), "Couldn't find", 'anchor')
+		)
+	);
+	check(
+		'plan: text in both the frontmatter and the body edits the body',
+		(() => {
+			const p = plan(
+				{ edits: [{ find: 'Pending review', replace: 'Done' }] },
+				{ ...FM_PAGE, content: `${FM_PAGE.content}\n\nPending review\n` }
+			);
+			return p.ok && p.kind === 'update' && p.rawBody!.endsWith('Done\n');
 		})()
 	);
 

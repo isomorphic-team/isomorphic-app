@@ -101,7 +101,7 @@ const fieldsArg = z
 	)
 	.optional()
 	.describe(
-		'Frontmatter fields to set on the page, as {key: value}. The BODY IS LEFT ALONE, so you do not need to read the page first: use this for any metadata the brain tracks its own way ("done", "owner", "due", "priority", "client"). A value may be text, a number, true/false, or a list. Pass null to REMOVE a key. Keys use letters, digits, dashes and underscores only. For a decision testing a claim use {tests: "[[Claim title]]", expected: "...", check_at: "YYYY-MM-DD"}. Record observed results in outcome. Save a lesson only when the person asks to preserve their interpretation. Every key set here becomes filterable by okf-view. Not for title / type / description / status: those have their own arguments, because setting them does more than write a value.'
+		'Frontmatter fields to set on the page, as {key: value}. The BODY IS LEFT ALONE, so you do not need to read the page first: use this for any metadata the brain tracks its own way ("done", "owner", "due", "priority", "client"). A value may be text, a number, true/false, or a list. Pass null to REMOVE a key. Keys use letters, digits, dashes and underscores only. For a decision testing a claim use {tests: "[[Claim title]]", expected: "...", check_at: "YYYY-MM-DD"}. Record observed results in outcome. Save a lesson only when the person asks to preserve their interpretation. Every key set here becomes filterable by okf-view. title, type, description and status have their own arguments; given here they are handled as those arguments. `updated` is stamped on every save, so never set it.'
 	);
 
 // The one write chokepoint for the librarian tools: commitOrPR plus a write-through
@@ -378,7 +378,7 @@ async function createPageWrite(
 	ctx: BrainContext,
 	base: Revision,
 	target: string,
-	args: Parameters<typeof composeCreate>[1]
+	args: Parameters<typeof composeCreate>[1] & { notes: string[] }
 ) {
 	const { config } = ctx;
 	const today = todayIso();
@@ -401,6 +401,7 @@ async function createPageWrite(
 		title: composed.title,
 		status: composed.status,
 		description: args.description,
+		notes: args.notes,
 		expectation
 	});
 	const writes = [{ path: target, content: newContent }];
@@ -420,7 +421,12 @@ async function updatePageWrite(
 	ctx: BrainContext,
 	base: Revision,
 	existing: { content: string; version: string },
-	args: Parameters<typeof composeUpdate>[2] & { path: string; sha?: string; added?: string[] }
+	args: Parameters<typeof composeUpdate>[2] & {
+		path: string;
+		sha?: string;
+		added?: string[];
+		notes: string[];
+	}
 ) {
 	const { store, locator, config } = ctx;
 	const { path, sha } = args;
@@ -435,7 +441,7 @@ async function updatePageWrite(
 	const newContent = await withFreshSnapshots(ctx, path, composed.content);
 
 	const writes: FileWrite[] = [{ path, content: newContent }];
-	const notes = [...composed.notes];
+	const notes = [...composed.notes, ...args.notes];
 
 	// Retitling breaks [[Old Title]] wikilinks: repoint them in the same save. Only the
 	// pages that actually link to this one are fetched (via the index), so this is bounded
@@ -763,7 +769,7 @@ export const writePageInput = z.object({
 		)
 		.optional()
 		.describe(
-			'Find/replace edits applied in order to an existing page, leaving the rest untouched. Non-destructive: no need to read the whole page first. Not combinable with content.'
+			'Find/replace edits applied in order to the BODY of an existing page, leaving the rest untouched. The frontmatter read_page shows above the body is not part of it: change that with `description`, `status`, `title`, `type` or `fields`. Non-destructive: no need to read the whole page first. Not combinable with content.'
 		),
 	title: z
 		.string()
@@ -808,20 +814,20 @@ export type WritePageInput = z.infer<typeof writePageInput>;
 
 /** What `write_page` does, for a `ctx` already gated at `editor`. */
 export async function writePage(ctx: BrainContext, args: WritePageInput) {
-	const { content, title, type, description, status, fields, sources, sha } = args;
 	return guardedWrite(ctx, 'write_page', args, async () => {
 		const { store, locator, config } = ctx;
 		// Refusals that need no page are answered before a round trip is spent.
 		const checked = checkPageWrite(args, config);
 		if (!checked.ok) return fail(checked.error, checked.reason);
-		const { target } = checked;
+		const { target, notes } = checked;
+		const { content, title, type, description, status, fields, sources, sha } = checked.args;
 
 		// Capture the commit base before reading authoritative content. If the
 		// branch moves afterwards, updateRef rejects this write instead of letting
 		// content read from an older revision overwrite the newer commit.
 		const base = await writeBase(ctx);
 		const existing = await store.readFile(locator, target, base.id);
-		const plan = planPageWrite(args, target, existing, config);
+		const plan = planPageWrite(checked.args, target, existing, config);
 		if (!plan.ok) return fail(plan.error, plan.reason);
 		if (plan.kind === 'create')
 			return createPageWrite(ctx, base, target, {
@@ -831,7 +837,8 @@ export async function writePage(ctx: BrainContext, args: WritePageInput) {
 				description,
 				status,
 				fields,
-				sources
+				sources,
+				notes
 			});
 		return updatePageWrite(ctx, base, existing!, {
 			path: target,
@@ -844,6 +851,7 @@ export async function writePage(ctx: BrainContext, args: WritePageInput) {
 			status,
 			fields,
 			sha,
+			notes,
 			added: addedText(args)
 		});
 	});
