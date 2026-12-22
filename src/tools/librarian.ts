@@ -18,6 +18,7 @@
 // preserved and merged.
 
 import {
+	datedItemOf,
 	inboxKinds,
 	organizationInbox,
 	readInboxes,
@@ -70,9 +71,17 @@ import {
 import { isMediaPath, mediaTypeOf } from '../lib/media.ts';
 import { draftCount, draftSummary } from '../lib/pending-records.ts';
 import { recordSearch, searchRecords } from './record-search.ts';
+import { INBOX_DAYS_AHEAD } from '../lib/dated-items.ts';
+import { sinceDue } from '../lib/since-due.ts';
 import { reconsiderations, reconsiderReport } from '../lib/reconsider.ts';
 import { ownershipReport } from './ownership-report.ts';
-import { subject as ownershipSubject, type OwnershipState } from '../lib/ownership.ts';
+import {
+	ownedSubjects,
+	ownersAsked,
+	subject as ownershipSubject,
+	type OwnershipState
+} from '../lib/ownership.ts';
+import { withFallback } from '../lib/mcp-preamble.ts';
 import { weeklyReview } from '../lib/weekly-review.ts';
 import { relatedResults } from '../lib/claim-record.ts';
 import { tryRenderViews, type ViewDeps } from '../lib/views.ts';
@@ -965,8 +974,7 @@ export interface LibrarianDeps {
 	orgChecksNow?: OrgChecksNow;
 }
 
-// Which brains a search runs over. The active brain always leads, so it wins the
-// round-robin under the global cap and reads first in the output. `within: 'org'` keeps to
+// Which brains a search runs over, the active one first. `within: 'org'` keeps to
 // the organization of the brain the call resolved to, and to that brain alone when its
 // organization is not known. `key` is the content-index key (`brain_id`); `handle` is what
 // a hit reports as its brain, the handle a follow-up read_page passes back.
@@ -996,6 +1004,44 @@ export async function searchTargets(
 		// the wider set could not be resolved.
 		return [here];
 	}
+}
+
+// How many brains' declarations one search reads, best-matching brains first, and how long
+// it waits for each: a label is worth less than an answer.
+const MAX_OWNERSHIP_READS = 8;
+const OWNERSHIP_READ_MS = 1500;
+
+// What the brains with results declare about the subjects of a query, by index key, with
+// only the declarations the query asks about. `unread` counts the brains that could not be
+// asked.
+export async function askedOwners(
+	ctx: Pick<BrainContext, 'brainId' | 'config'>,
+	deps: LibrarianDeps | undefined,
+	query: string,
+	keys: string[]
+): Promise<{ byBrain: Map<string, OwnershipState>; unread: number }> {
+	const byBrain = new Map<string, OwnershipState>();
+	const read = deps?.readOwnership;
+	if (!read) return { byBrain, unread: 0 };
+	const unreadable: OwnershipState = { problem: 'Could not be read.' };
+	const listed = new Map(
+		((await deps.listBrains?.().catch(() => null)) ?? []).map((b) => [b.brain_id, b])
+	);
+	const asked = keys.slice(0, MAX_OWNERSHIP_READS);
+	const states = await Promise.all(
+		asked.map(async (key) => {
+			if (key === ctx.brainId) return ctx.config.ownership;
+			const brain = listed.get(key);
+			if (!brain) return unreadable;
+			return withFallback((async () => read(brain))(), OWNERSHIP_READ_MS, unreadable);
+		})
+	);
+	let unread = keys.length - asked.length;
+	states.forEach((state, i) => {
+		if (!state || 'problem' in state) unread++;
+		else byBrain.set(asked[i], { owns: ownersAsked(state, query), watches: [] });
+	});
+	return { byBrain, unread };
 }
 
 // The other brains a brain's findings quote, as far as this caller can open them. This
@@ -1072,10 +1118,15 @@ async function linksBetweenBrains(
 	}
 }
 
+const MAX_DAYS_AHEAD = 366;
+const NO_CALLER =
+	'This connection does not say who is asking. Pass owner with the name the pages use.';
+
 // Everything a brain's inbox lists, read from its live revision with this caller's role on it.
 export async function loadInbox(
 	ctx: BrainContext,
-	deps: LibrarianDeps | undefined
+	deps: LibrarianDeps | undefined,
+	days: number
 ): Promise<BrainInbox> {
 	const { store, locator, config, db, brainId, index, role, actorUserId, openIndex } = ctx;
 	// A temporary queue failure must not block an unrelated validation.
@@ -1085,7 +1136,7 @@ export async function loadInbox(
 	const graph = await index.graph(config);
 	const across = await linksBetweenBrains(ctx, graph.pages, deps);
 	const open = await openFindings({
-		individualFindings: true,
+		inboxDays: days,
 		recordsPending,
 		store,
 		locator,
@@ -1549,7 +1600,7 @@ export function registerLibrarianTools(
 		{
 			...toolAnnotations('Check the brain for problems', 'read'),
 			description:
-				'`validate` checks a brain. For “what needs attention?” start with focus "inbox". Scan one line per finding, use the returned Next arguments to continue, or pass finding with a single key to see evidence before acting. For what is open or on someone\'s plate across their whole organization pass scope "org": one list over every brain they can open, each item naming its brain. Use resolve for a deliberate decision on a keyed finding. For an inline follow-up, confirm and update or clear its date on the existing page. Refresh after changes. Omit focus for a full audit including broken links, custom tools and check coverage. Broken links must be fixed and cannot be dismissed. For follow-ups and commitments use focus "due". To recognize custom date fields, admins can use configure_brain follow_ups. Ask before moving dates or recording outcomes. Questions live on wiki/open-questions.md. Answer there by checking the box or striking through and linking the answer. To verify who owns a subject use focus "ownership" across accessible brains in the selected organization.',
+				'`validate` checks a brain. For “what needs attention?” start with focus "inbox". It lists dated work first (overdue, the next 7 days, then later), then what needs a decision, and counts tidying (kind "structure" lists it). Scan one line per item, use the returned Next arguments to continue, or pass finding with a single key to see evidence before acting. Expand an overdue item before asking about it: the reply shows what linked pages and records say happened since, and the write for each answer (done, moved, no longer relevant). For “what do I owe?” or “get me ready for the week” pass scope "org": one list over every brain they can open, each item naming its brain. Add owner "me" for only their own items. Use resolve for a deliberate decision on a keyed finding. For an inline follow-up, confirm and update or clear its date on the existing page. Refresh after changes. Omit focus for a full audit including broken links, custom tools and check coverage. Broken links must be fixed and cannot be dismissed. For follow-ups and commitments use focus "due". To recognize custom date fields, admins can use configure_brain follow_ups. Ask before moving dates or recording outcomes. Questions live on wiki/open-questions.md. Answer there by checking the box or striking through and linking the answer. To verify who owns a subject use focus "ownership" across accessible brains in the selected organization.',
 			inputSchema: z.object({
 				brain: brainArg,
 				scope: z
@@ -1582,7 +1633,27 @@ export function registerLibrarianTools(
 					.string()
 					.min(1)
 					.optional()
-					.describe('With inbox, expand one current key without brackets. Omit paging and kind.'),
+					.describe(
+						'With inbox, expand one current key without its outer brackets. An overdue date also shows what linked pages record since it. Omit paging and kind.'
+					),
+				owner: z
+					.string()
+					.trim()
+					.min(1)
+					.max(100)
+					.optional()
+					.describe(
+						'With inbox, also with scope "org": only items whose page names this owner. Pass "me" for the person you are working with, or a name as the pages write it.'
+					),
+				days: z
+					.number()
+					.int()
+					.min(1)
+					.max(MAX_DAYS_AHEAD)
+					.optional()
+					.describe(
+						`With inbox, how many days ahead to list dates. Default ${INBOX_DAYS_AHEAD}. Includes any date field still ahead, such as a renewal or a meeting.`
+					),
 				subject: ownershipSubject
 					.optional()
 					.describe(
@@ -1610,7 +1681,9 @@ export function registerLibrarianTools(
 			kind,
 			limit,
 			after,
-			finding
+			finding,
+			owner,
+			days: asked_days
 		}) => {
 			// Only the inbox reads across brains, so asking for the organization means it.
 			const focus = asked ?? (scope === 'org' ? 'inbox' : undefined);
@@ -1618,11 +1691,23 @@ export function registerLibrarianTools(
 				return fail('Use scope "org" with focus inbox, or name one brain for this focus.');
 			if (scope === 'org' && finding)
 				return fail('Expand a finding with its own brain, without scope.');
-			if (focus !== 'inbox' && (kind || limit || after || finding))
-				return fail('Use kind, limit, after and finding only with focus inbox.');
+			if (focus !== 'inbox' && (kind || limit || after || finding || owner || asked_days))
+				return fail('Use kind, limit, after, finding, owner and days only with focus inbox.');
 			if (focus === 'inbox' && weekEnding) return fail('Use weekEnding only with focus week.');
-			if (finding && (kind || limit || after))
-				return fail('Expand one finding without kind, limit or after.');
+			if (finding && (kind || limit || after || owner || asked_days))
+				return fail('Expand one finding without kind, limit, after, owner or days.');
+			const days = asked_days ?? INBOX_DAYS_AHEAD;
+			const mine = owner?.toLowerCase() === 'me';
+			// "me" is the signed-in person's name, or the part of their address that names them.
+			const ownerNames = ({ author }: BrainContext) =>
+				!owner
+					? {}
+					: {
+							owner,
+							ownerNames: mine
+								? [author?.name, author?.email?.split('@')[0]].filter((n): n is string => !!n)
+								: [owner]
+						};
 			if (after && !brain) return fail('Use the complete Next arguments including brain.');
 			if (focus === 'ownership') {
 				if (weekEnding) return fail('Use weekEnding only with focus week.');
@@ -1639,6 +1724,7 @@ export function registerLibrarianTools(
 				return fail('Use subject and ownership_offset with focus ownership.');
 			if (scope === 'org') {
 				const home = await getContext({ brain, exact: !!after });
+				if (mine && !home.author) return fail(NO_CALLER);
 				// One read of the caller's brain list serves every brain's report.
 				const list = await deps?.listBrains?.().catch(() => null);
 				const shared = { ...deps, listBrains: list ? async () => list : undefined };
@@ -1648,8 +1734,8 @@ export function registerLibrarianTools(
 				}));
 				const { inboxes, unread } = await readInboxes(targets, async (b) =>
 					b.brainId === home.brainId
-						? loadInbox(home, shared)
-						: loadInbox(await getContext({ brain: b.handle, exact: true }), shared)
+						? loadInbox(home, shared, days)
+						: loadInbox(await getContext({ brain: b.handle, exact: true }), shared, days)
 				);
 				// Resolved last, so the call is counted against the brain it named.
 				await getContext({ brain: home.activeBrain.id, exact: true });
@@ -1660,19 +1746,34 @@ export function registerLibrarianTools(
 					unread,
 					unlisted: list === null,
 					kind,
+					days,
+					...ownerNames(home),
 					limit,
 					after
 				});
 			}
 			const ctx = await getContext({ brain, exact: !!after });
-			if (focus === 'inbox')
-				return reviewInbox(await loadInbox(ctx, deps), {
+			if (mine && !ctx.author) return fail(NO_CALLER);
+			if (focus === 'inbox') {
+				// An item is opened by key, whatever window the list it came from had.
+				const inbox = await loadInbox(ctx, deps, finding ? MAX_DAYS_AHEAD : days);
+				const item = finding ? datedItemOf(inbox.open, finding) : undefined;
+				const today = todayIso();
+				const since =
+					item && item.date <= today
+						? await sinceDue(ctx.index, await ctx.index.graph(ctx.config), ctx.config, item, today)
+						: undefined;
+				return reviewInbox(inbox, {
 					brain: ctx.activeBrain.id,
 					kind,
+					days,
+					...ownerNames(ctx),
 					limit,
 					after,
-					finding
+					finding,
+					since: since && { ...since, partial: since.partial || !!inbox.recordsPending }
 				});
+			}
 			const {
 				store,
 				locator,
@@ -1689,9 +1790,9 @@ export function registerLibrarianTools(
 				openIndex,
 				activeBrain
 			} = ctx;
-			const owner = { db, brainId, actorUserId };
+			const caller = { db, brainId, actorUserId };
 			if (focus === 'pending') {
-				const batches = role === 'viewer' ? [] : await draftSummary(owner);
+				const batches = role === 'viewer' ? [] : await draftSummary(caller);
 				if (!batches.length) return ok('No pending harvests for you in this brain.', { batches });
 				return ok(
 					'Your pending harvests (unapproved). Preview via sync_records with records: [] and the arguments below. Add review: true for per-item decisions or open the browser link from view_review.\n' +
@@ -1739,7 +1840,7 @@ export function registerLibrarianTools(
 			}
 			// A temporary queue failure must not block an unrelated validation.
 			const count =
-				focus === 'due' || role === 'viewer' ? 0 : await draftCount(owner).catch(() => 0);
+				focus === 'due' || role === 'viewer' ? 0 : await draftCount(caller).catch(() => 0);
 			const draftHint = count
 				? '\n\nYou have ' +
 					count +
@@ -1983,7 +2084,7 @@ export function registerLibrarianTools(
 			// It also states that a question works, since a model tends to arrive
 			// assuming search takes keywords only.
 			description:
-				'search_pages: for counts, groups or evidence from dated records use records with table, from and through. Omit query. Discover tables via list_pages with tables: true. For pages use full-text search across a brain\'s wiki pages, case-insensitive. Takes a phrase, a question, or a single term: the query is split into words and pages are ranked by how many of them they carry, rare words counting most, so "who owns the referral program" works as well as "referral". Returns the best matching lines, best page first, each with its page path and line number. By default it searches the brain you are in. When you are not sure which brain holds something, pass scope: "org" to search every brain you can reach in this brain\'s organization, or scope: "all" to search across all your organizations; every result then names the brain it came from. For a declared source use validate with focus "ownership". Pass a structuredContent.references entry unchanged to read_page for an exact, access-checked read. Results from other brains are served from the search index and can lag a very recent edit there; read_page on any hit always returns the authoritative page.',
+				'search_pages: for counts, groups or evidence from dated records use records with table, from and through. Omit query. Discover tables via list_pages with tables: true. For pages use full-text search across a brain\'s wiki pages, case-insensitive. Takes a phrase, a question, or a single term: the query is split into words and pages are ranked by how many of them they carry, rare words counting most, so "who owns the referral program" works as well as "referral". Returns the best matching lines, best page first, each with its page path and line number; a page whose status says it is deprecated or archived ranks lower and is marked "no longer current". By default it searches the brain you are in. When you are not sure which brain holds something, pass scope: "org" to search every brain you can reach in this brain\'s organization, or scope: "all" to search across all your organizations; the best pages come first whichever brain they are in, every result names its brain, and a page its brain declares as the source for a subject in the query is marked with it. For the full list of declared sources use validate with focus "ownership". Pass a structuredContent.references entry unchanged to read_page for an exact, access-checked read. Results from other brains are served from the search index and can lag a very recent edit there; read_page on any hit always returns the authoritative page.',
 			inputSchema: z.object({
 				brain: brainArg,
 				records: recordSearch
@@ -2050,6 +2151,13 @@ export function registerLibrarianTools(
 				{ perBrain, total: opts.max, perPage: opts.perPage }
 			);
 			const { terms } = found;
+			const owners = across
+				? await askedOwners(ctx, deps, query, [...new Set(found.hits.map((h) => h.brainId))])
+				: { byBrain: new Map<string, OwnershipState>(), unread: 0 };
+			const ownsAt = (h: { brainId: string; path: string }) => {
+				const owns = ownedSubjects(owners.byBrain.get(h.brainId), h.path);
+				return owns.length ? { owns } : {};
+			};
 			// Structured hits ride along for UI consumers (the brain MCP App); the text
 			// block stays the source of truth for chat/agent consumers. Both carry the
 			// brain, because a result set that does not say where each line came from is
@@ -2058,6 +2166,8 @@ export function registerLibrarianTools(
 				path: h.path,
 				line: h.line,
 				text: h.text,
+				...(h.retired ? { retired: true } : {}),
+				...ownsAt(h),
 				brain: byKey.get(h.brainId)?.handle ?? h.brainId,
 				brainLabel: byKey.get(h.brainId)?.label ?? h.brainId
 			}));
@@ -2103,7 +2213,12 @@ export function registerLibrarianTools(
 			const lines = hits
 				.map(
 					(h) =>
-						(across ? `${h.brainLabel} [${h.brain}] · ` : '') + `${h.path}:${h.line}: ${h.text}`
+						(across ? `${h.brainLabel} [${h.brain}] · ` : '') +
+						(h.owns
+							? `declared source for ${h.owns.map((s) => JSON.stringify(s)).join(', ')} · `
+							: '') +
+						(h.retired ? 'no longer current · ' : '') +
+						`${h.path}:${h.line}: ${h.text}`
 				)
 				.join('\n');
 			const references = across
@@ -2116,6 +2231,25 @@ export function registerLibrarianTools(
 						).values()
 					]
 				: undefined;
+			// A declared page that did not make the results is still the place to look.
+			const missing = [...owners.byBrain].flatMap(([key, state]) =>
+				'problem' in state
+					? []
+					: state.owns
+							.filter(
+								(o) =>
+									!found.hits.some((h) => h.brainId === key && ownsAt(h).owns?.includes(o.subject))
+							)
+							.map(
+								(o) =>
+									`\n${byKey.get(key)?.label ?? key} [${byKey.get(key)?.handle ?? key}] declares ${o.path} as the source for ${JSON.stringify(o.subject)}; it is not among these results.`
+							)
+			);
+			const declared =
+				missing.join('') +
+				(owners.unread
+					? `\nWhich pages are declared sources could not be read for ${owners.unread} brain(s).`
+					: '');
 			const pagesShown = references?.length ?? here?.pagesShown ?? 0;
 			const elision = wide
 				? `\nOther brains are searched from the index. Use read_page with the bracketed brain, path and exact: true for the live source.`
@@ -2124,7 +2258,7 @@ export function registerLibrarianTools(
 					: '';
 			return {
 				...ok(
-					`${hits.length} match(es)${capped} for "${query}"${where} across ${pagesShown} page(s), best first${wide ? ', grouped by brain' : ''}.${note}\n${lines}` +
+					`${hits.length} match(es)${capped} for "${query}"${where} across ${pagesShown} page(s), best first${wide ? ', whichever brain they are in' : ''}.${note}${declared}\n${lines}` +
 						`${elision}${probeNote}${truncationNote(truncated)}`
 				),
 				structuredContent: {

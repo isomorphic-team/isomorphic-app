@@ -38,15 +38,17 @@ host: Phase 1 of `docs/design/code-mode.md` decides whether it goes further.
   test:code-mode` checks it names exactly `BRAIN_API_METHODS`. Change both together.
 - **`brain.open` is the inbox as data.** `openItems` (`src/tools/code-mode.ts`, pure) reads the
   `BrainInbox` that `validate` with `focus: "inbox"` prints (`loadInbox`, `rankedItems`,
-  `itemOf`), so the two list the same items in the same order. It adds the dates still ahead as
-  `coming`. A list that was cut or a partial index is in `warnings`. A change to
+  `itemOf`), so the two list the same items in the same order. A date ahead, within
+  `INBOX_DAYS_AHEAD`, is `coming`. Tidying is included and nothing is grouped. A partial index
+  is in `warnings`. A change to
   what is open goes in `openFindings`, never here.
 - **`brain.list` carries the indexed frontmatter**, each value a list, so filtering by a field
   costs one call. `read` returns the page's own frontmatter.
 - **Every argument from the sandbox is untrusted.** `meteredApi` type-checks each one, caps
   `search`'s limit, and counts calls (`MAX_API_CALLS`); `runScript` adds a wall clock
   (`SCRIPT_WALL_MS`) and `formatScriptResult` cuts output at `OUTPUT_MAX_CHARS`.
-- **The worker id is a hash of the modules**, so one script reuses a warm isolate and counts
+- **The worker id is a hash of the modules and the caller's scope** (person and brain), because a
+  warm isolate keeps its globals and must not be shared. One script reuses its isolate and counts
   once toward the billed daily total of Dynamic Workers. Output is collected per run by a
   `console` the harness passes in, so two runs in one isolate never mix lines.
 - **Local workerd does not enforce `cpuMs`**: a busy loop hangs the caller. The battery pins

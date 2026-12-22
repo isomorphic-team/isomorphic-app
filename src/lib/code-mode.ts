@@ -10,6 +10,8 @@
 // This module is pure and Worker-safe. The `brain` implementation over a BrainContext
 // is `src/tools/code-mode.ts`; `pnpm test:code-mode` runs the sandbox in workerd.
 
+import { INBOX_DAYS_AHEAD } from './dated-items.ts';
+
 /** The methods a script may call on `brain`. The last three write. */
 export const BRAIN_API_METHODS = [
 	'search',
@@ -42,7 +44,7 @@ export interface ScriptListing {
 
 /** One thing that is open in the brain: a finding, or a follow-up date on a page. */
 export interface OpenItem {
-	/** `coming` for a date still ahead, else the inbox kind (due, conflict, structure, ...). */
+	/** `coming` for a date ahead, within INBOX_DAYS_AHEAD, else the inbox kind (due, conflict, structure, ...). */
 	kind: string;
 	summary: string;
 	/** What `resolve` takes. Absent on a date, which is changed on its page. */
@@ -90,8 +92,8 @@ export const BRAIN_API_DECLARATION = `declare const brain: {
   list(prefix?: string): Promise<{ path: string; title: string; fields: Record<string, string[]> }[]>;
   // Paths of the pages that link to this one.
   inbound(path: string): Promise<string[]>;
-  // What needs attention. kind is "due" (reached or missing a check date), "coming" (the next
-  // 7 days), "conflict", "reconsider", "import", "policy", "stale" or "structure" (tidying).
+  // What needs attention. kind is "due" (reached or missing a check date), "coming" (a date in
+  // the next ${INBOX_DAYS_AHEAD} days, including fields such as a renewal), "conflict", "reconsider", "import", "policy", "stale" or "structure" (tidying).
   // Report any warnings: they say what the list leaves out.
   open(): Promise<{ items: { kind: string; summary: string; key?: string; path?: string; title?: string; owner?: string; date?: string; expected?: string }[]; questions: string[]; warnings: string[] }>;
   // The three below COMMIT AS THEY RUN, one commit each, and throw if refused. The rules are
@@ -359,17 +361,25 @@ async function sha256(text: string): Promise<string> {
 }
 
 /**
- * Run a script in a Dynamic Worker. The worker id is a hash of its modules, so the same
- * script reuses a warm isolate and counts once toward the daily Dynamic Worker total.
+ * Run a script in a Dynamic Worker. The worker id is a hash of its modules and `scope`, so the
+ * same script reuses a warm isolate and counts once toward the daily Dynamic Worker total.
+ * A warm isolate keeps its globals, so `scope` names the person and the brain: nothing a
+ * script leaves behind can reach anyone else.
  */
 export async function runScript(
 	loader: ScriptLoader,
 	code: string,
 	api: BrainApi,
-	opts: { maxCalls?: number; maxWrites?: number; wallMs?: number; settleMs?: number } = {}
+	opts: {
+		scope: string;
+		maxCalls?: number;
+		maxWrites?: number;
+		wallMs?: number;
+		settleMs?: number;
+	}
 ): Promise<ScriptResult> {
 	const modules = sandboxModules(code);
-	const id = 'run-script-' + (await sha256(JSON.stringify(modules)));
+	const id = 'run-script-' + (await sha256(JSON.stringify([opts.scope, modules])));
 	const metered = meteredApi(api, opts.maxCalls, opts.maxWrites);
 	const worker = loader.get(id, async () => ({
 		compatibilityDate: COMPATIBILITY_DATE,

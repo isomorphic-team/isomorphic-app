@@ -80,6 +80,8 @@ function SearchView({ query, hits, scope }: { query: string; hits: Hit[]; scope?
 								<span class="min-w-0 truncate">
 									{h.path}:{h.line}
 								</span>
+								{h.owns && <span class="shrink-0">Source for {h.owns.join(', ')}</span>}
+								{h.retired && <span class="shrink-0">No longer current</span>}
 							</div>
 							<div>{h.text}</div>
 						</button>

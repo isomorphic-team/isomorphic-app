@@ -77,8 +77,8 @@ On a deployed instance with a real host, run five tasks with and without `run_sc
 1. Follow inbound links two hops from a page and summarize what links to it.
 2. Find every page under a folder whose frontmatter matches a condition, grouped by a field.
 3. A question that needs one page, to check that the model still takes `read_page` for it.
-4. "What does one person owe in the next 30 days?", which `validate` has no argument for:
-   it needs `brain.open`, and `brain.list` for dates past the coming week.
+4. "What does one person owe in the next 30 days?", which `validate` answers with
+   `owner`, so it compares a script with one direct call.
 5. "What is open, grouped by client?", over a brain with more items than one inbox page.
 
 Tasks 4 and 5 test whether a script can replace another `validate` focus or filter.

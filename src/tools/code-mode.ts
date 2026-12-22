@@ -18,6 +18,7 @@ import {
 import { inboxWarnings, itemOf, rankedItems, type BrainInbox } from './review-inbox.ts';
 import type { TenantOpts } from '../lib/orgs.ts';
 import { backlinksTo, type PageFields } from '../lib/brain-index.ts';
+import { INBOX_DAYS_AHEAD } from '../lib/dated-items.ts';
 import { runStats, type RunStats } from '../lib/call-log.ts';
 import { parseFrontmatter, todayIso } from '../lib/wiki.ts';
 import { toolAnnotations } from '../lib/tool-annotations.ts';
@@ -37,9 +38,9 @@ import {
 } from '../lib/code-mode.ts';
 
 /**
- * A brain's inbox as data: the findings `validate` lists with `focus: "inbox"`, in the same
- * order, then the dates still ahead. Pure, so a script and the inbox cannot disagree on
- * what is open.
+ * A brain's inbox as data: what `validate` lists with `focus: "inbox"`, in the same order,
+ * with tidying included and each date its own item. Pure, so a script and the inbox cannot
+ * disagree on what is open.
  */
 export function openItems(
 	inbox: BrainInbox,
@@ -56,37 +57,18 @@ export function openItems(
 			?.find((v) => v.trim() !== '');
 		return { path, ...(title ? { title } : {}), ...(owner ? { owner } : {}) };
 	};
-	const { ranked, reminders } = rankedItems(inbox.open);
-	const items: OpenItem[] = ranked.map((f) => {
-		const reminder = reminders.get(f.key);
-		const { kind, summary } = itemOf(f, reminder);
-		const date = reminder?.date ?? f.check?.date;
+	const items: OpenItem[] = rankedItems(inbox.open).map((entry) => {
+		const { f, date, item, reminder } = entry;
 		return {
-			kind,
-			summary,
+			kind: date && date > today ? 'coming' : entry.kind,
+			summary: itemOf(entry).summary,
 			...(reminder ? {} : { key: f.key }),
 			...page(f.sourcePath),
 			...(date ? { date } : {}),
-			...(f.check?.expected ? { expected: f.check.expected } : {})
+			...(item?.expected ? { expected: item.expected } : {})
 		};
 	});
 	const warnings = inboxWarnings(inbox.open, inbox);
-	const text = (line: string) => line.replace(/^- /, '').replace(/\s+/g, ' ');
-	const ahead = [
-		...inbox.open.due.coming,
-		...inbox.open.otherDates.filter((r) => !('date' in r) || r.date > today)
-	];
-	for (const row of ahead) {
-		if ('date' in row)
-			items.push({
-				kind: 'coming',
-				summary: text(row.headline),
-				...page(row.sourcePath),
-				date: row.date
-			});
-		// Past its cap a list of dates ends in a line counting the rest.
-		else warnings.push(`Dates ahead: ${text(row.headline)}`);
-	}
 	const { questions } = inbox.open;
 	if (questions && questions.total > questions.items.length)
 		warnings.push(`${questions.total - questions.items.length} more questions not listed.`);
@@ -158,7 +140,7 @@ export function brainApi(
 			return backlinksTo(await index.graph(config), path).map((r) => r.path);
 		},
 		async open() {
-			const inbox = await loadInbox(ctx, deps);
+			const inbox = await loadInbox(ctx, deps, INBOX_DAYS_AHEAD);
 			const [pages, fields] = await Promise.all([index.listPages(), index.allFields()]);
 			return openItems(inbox, fields, new Map(pages.map((p) => [p.path, p.title])));
 		},
@@ -223,7 +205,8 @@ export function registerCodeModeTools(
 				code,
 				brainApi(ctx, deps, () =>
 					getContext({ requires: 'editor', brain: ctx.activeBrain.id, exact: true })
-				)
+				),
+				{ scope: `${ctx.actorUserId ?? ''} ${ctx.brainId}` }
 			);
 			onRun?.(runStats(result));
 			const { text, isError } = formatScriptResult(result);

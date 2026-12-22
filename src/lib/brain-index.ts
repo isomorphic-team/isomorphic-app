@@ -30,6 +30,7 @@ import {
 	challengeRows,
 	hasObservation,
 	observationRows,
+	linkedRecords,
 	recordIdentities,
 	recordWindow,
 	queryRecords,
@@ -1100,8 +1101,8 @@ export async function loadPageContents(
 }
 
 // The same search over a SET of brains. Each brain runs through its own index's search,
-// with its own budget, and the global ceiling is spent by mergeBrainResults, which is
-// where the round-robin lives so pnpm test:search can pin it without a database.
+// with its own budget, and mergeBrainResults decides the order and how the global ceiling is
+// spent, so pnpm test:search can pin both without a database.
 //
 // What fan-out costs is not here. Every brain's index lives in the same D1 and the
 // phase-1 query is a handful of booleans per matching page, so N brains are N cheap
@@ -1171,6 +1172,7 @@ export interface BrainIndex {
 	queryRecords(query: RecordQuery, multi: ReadonlySet<string>): ReturnType<typeof queryRecords>;
 	recordIdentities(table: string, keys: string[]): ReturnType<typeof recordIdentities>;
 	recordWindow(start: string, end: string, limit: number): ReturnType<typeof recordWindow>;
+	linkedRecords(paths: string[], start: string, end: string): ReturnType<typeof linkedRecords>;
 	listPages(): Promise<{ path: string; title: string }[]>;
 	/** Each page's git blob sha, as indexed. */
 	pageShas(): Promise<Map<string, string>>;
@@ -1242,6 +1244,7 @@ export const d1Index =
 		queryRecords: (query, multi) => queryRecords(db, brainId, query, multi),
 		recordIdentities: (table, keys) => recordIdentities(db, brainId, table, keys),
 		recordWindow: (start, end, limit) => recordWindow(db, brainId, start, end, limit),
+		linkedRecords: (paths, start, end) => linkedRecords(db, brainId, paths, start, end),
 		listPages: () => listIndexedPages(db, brainId),
 		pageShas: () => readPageShas(db, brainId),
 		pageContents: (paths, maxBytes) => loadPageContents(db, brainId, paths, maxBytes),

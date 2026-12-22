@@ -136,12 +136,13 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 		move: async () => 'Moved.',
 		delete: async () => 'Deleted.'
 	};
-	await runScript(loader, 'return 1;', none);
-	await runScript(loader, 'return 1;', none);
-	await runScript(loader, 'return 2;', none);
+	await runScript(loader, 'return 1;', none, { scope: 'a' });
+	await runScript(loader, 'return 1;', none, { scope: 'a' });
+	await runScript(loader, 'return 2;', none, { scope: 'a' });
+	await runScript(loader, 'return 1;', none, { scope: 'b' });
 	check(
 		'every load has no network and the sandbox limits',
-		seen.length === 3 &&
+		seen.length === 4 &&
 			seen.every(
 				(c) =>
 					c.globalOutbound === null && JSON.stringify(c.limits) === JSON.stringify(SANDBOX_LIMITS)
@@ -149,8 +150,8 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 		JSON.stringify(seen)
 	);
 	check(
-		'one script keeps one worker id, another script gets another',
-		seen[0].id === seen[1].id && seen[0].id !== seen[2].id
+		'one script keeps one worker id for a scope; another script or scope gets another',
+		seen[0].id === seen[1].id && new Set(seen.map((c) => c.id)).size === 3
 	);
 }
 
@@ -306,7 +307,7 @@ const PAGES = [
 
 const run = async (
 	code: string,
-	extra: { maxCalls?: number; wallMs?: number; settleMs?: number } = {}
+	extra: { scope?: string; maxCalls?: number; wallMs?: number; settleMs?: number } = {}
 ) =>
 	(await (
 		await fetch(origin, { method: 'POST', body: JSON.stringify({ code, pages: PAGES, ...extra }) })
@@ -427,6 +428,16 @@ return (await brain.list()).map((p) => p.path);`);
 		'a write still under way after the wall clock is reported as unknown',
 		!!stuck.error && stuck.unfinished === 'write wiki/a.md' && stuck.writes.length === 0,
 		JSON.stringify(stuck)
+	);
+
+	const leave =
+		'const was = globalThis.left ?? "nothing"; globalThis.left = "a secret"; return was;';
+	const left: (string | null)[] = [];
+	for (const scope of ['ana', 'ana', 'ben']) left.push((await run(leave, { scope })).value);
+	check(
+		'what a script leaves in a warm isolate reaches nobody else',
+		left.join() === 'nothing,a secret,nothing',
+		left.join()
 	);
 
 	const net = await run(

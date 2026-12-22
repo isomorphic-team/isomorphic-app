@@ -11,6 +11,8 @@
 // The seam with brain-index.ts is deliberate: SQL narrows candidates (which pages
 // contain a term at all) and everything that ORDERS or DROPS a result happens here.
 
+import { compareFtsPages, type FtsSignal } from './search-fts.ts';
+
 // A query is split on every character that is not a letter, a digit, `%` or `_`.
 //
 // Those two are held inside the token deliberately, and the reason is the contract
@@ -396,6 +398,8 @@ export interface SearchHit {
 	path: string;
 	line: number;
 	text: string;
+	/** Set when the page's own `status` says it is no longer current. */
+	retired?: boolean;
 }
 
 export interface SearchOptions {
@@ -409,6 +413,8 @@ export const DEFAULT_SEARCH_OPTIONS: SearchOptions = { max: 50, perPage: 3 };
 
 export interface SearchResult {
 	hits: SearchHit[];
+	/** The pages in `hits`, best first, with what they were ranked on. */
+	ranked: FtsSignal[];
 	/** The terms searched for, after stopword removal. */
 	terms: string[];
 	/** Distinct pages containing at least one term. */
@@ -444,44 +450,42 @@ export interface BrainSearchHit extends SearchHit {
 }
 
 /**
- * Fold one ranked result per brain into a single list under a global ceiling.
+ * Fold one ranked result per brain into a single list, best page first whichever brain it
+ * is in, with a page's lines kept together.
  *
- * Each brain is searched on its own, with its own budget, because ranking is per
- * brain: scores are relative to a corpus and mean nothing across two of them. What
- * this decides is how the global ceiling is spent. It is taken ROUND-ROBIN, one hit
- * from each brain in turn in the caller's order, rather than in path order or brain
- * order, because a single cap filled from the first brain silently starves every brain
- * after it: the result reads as "the other brains have no matches" when the truth is
- * "we stopped looking". With one brain the loop is the identity and the hits come back
- * exactly as the engine ranked them.
+ * The brains share one full-text table, so their scores compare (FtsSignal.bm25). The order
+ * brains are passed in decides nothing but a tie between two pages at the same path.
  *
- * Selection is interleaved so the ceiling stays fair; presentation is GROUPED by brain
- * in the caller's order (the active brain first), because interleaved output is
- * unreadable. Within a brain the engine's order survives, since the sort is stable and
- * keys on the brain alone.
+ * The ceiling is spent in rank order after every brain's best page has a place: a brain left
+ * out entirely reads as "no matches there" when the truth is "we stopped looking".
  */
 export function mergeBrainResults(
 	results: { brainId: string; result: SearchResult }[],
 	total: number
 ): { hits: BrainSearchHit[]; budgetHit: boolean; pagesMatched: number } {
-	const buckets = results.map((r) => r.result.hits.map((h) => ({ ...h, brainId: r.brainId })));
-	const picked: BrainSearchHit[] = [];
-	let budgetHit = results.some((r) => r.result.budgetHit);
-	outer: for (let i = 0; ; i++) {
-		let more = false;
-		for (const b of buckets) {
-			if (i >= b.length) continue;
-			more = true;
-			if (picked.length >= total) {
-				budgetHit = true;
-				break outer;
-			}
-			picked.push(b[i]);
-		}
-		if (!more) break;
+	const terms = results.find((r) => r.result.ranked.length)?.result.terms.length ?? 1;
+	const order = compareFtsPages(terms);
+	const pages = results
+		.flatMap(({ brainId, result }) =>
+			result.ranked.map((signal, i) => ({
+				signal,
+				best: i === 0,
+				hits: result.hits.filter((h) => h.path === signal.path).map((h) => ({ ...h, brainId }))
+			}))
+		)
+		.sort((a, b) => order(a.signal, b.signal));
+	const shown = new Map<(typeof pages)[number], BrainSearchHit[]>();
+	let room = total;
+	for (const page of [...pages.filter((p) => p.best), ...pages.filter((p) => !p.best)]) {
+		const taken = page.hits.slice(0, room);
+		room -= taken.length;
+		shown.set(page, taken);
 	}
-	const rank = new Map(results.map((r, i) => [r.brainId, i]));
-	const hits = picked.slice().sort((a, b) => rank.get(a.brainId)! - rank.get(b.brainId)!);
-	const pagesMatched = results.reduce((n, r) => n + r.result.pagesMatched, 0);
-	return { hits, budgetHit, pagesMatched };
+	const hits = pages.flatMap((p) => shown.get(p) ?? []);
+	const found = results.reduce((n, r) => n + r.result.hits.length, 0);
+	return {
+		hits,
+		budgetHit: hits.length < found || results.some((r) => r.result.budgetHit),
+		pagesMatched: results.reduce((n, r) => n + r.result.pagesMatched, 0)
+	};
 }

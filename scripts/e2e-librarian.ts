@@ -1319,14 +1319,13 @@ try {
 	// Text-only journey: walk past the full report cap without dismissing anything.
 	{
 		const overview = await call('validate', { focus: 'inbox' });
-		const rows = overview.sc.items as { key: string; kind: string }[] | undefined;
+		const rows = overview.sc.items as { key?: string; kind: string }[] | undefined;
 		check(
-			'inbox: the first eight fit in a short reply with commitments ahead of maintenance and a next page',
-			rows?.length === 8 &&
-				!!overview.sc.next &&
-				rows[0].kind !== 'structure' &&
-				rows.some((row) => row.kind === 'due') &&
-				rows.every((row) => overview.text.includes('[' + row.key + ']')) &&
+			'inbox: dated work comes first in a short reply, and tidying is counted, not listed',
+			rows?.[0].key?.startsWith('prediction-due:wiki/decisions/ship.md@') === true &&
+				rows.every((row) => row.kind !== 'structure') &&
+				rows.every((row) => !row.key || overview.text.includes('[' + row.key + ']')) &&
+				(overview.sc.counts as { structure: number }).structure > 12 &&
 				overview.text.length < r.text.length,
 			overview.text
 		);
@@ -1416,7 +1415,8 @@ try {
 		'moving a follow-up keeps its action and retires the old date',
 		rescheduled.text.includes(step) &&
 			rescheduled.text.includes(inDays(2)) &&
-			!(await scanDue()).text.includes(step),
+			(await scanDue()).text.split(step).length === 2 &&
+			!(await scanDue()).text.includes(inDays(-4)),
 		rescheduled.text
 	);
 	await call('write_page', { path: clientPath, fields: { next_step_due: null } });
@@ -1668,13 +1668,30 @@ try {
 			!itemAt('client')?.key,
 		JSON.stringify(itemAt('client'))
 	);
+	// The inbox groups a page's dates and leaves tidying to its own kind; a script gets each alone.
+	type WireItem = {
+		key?: string;
+		date?: string;
+		followUp?: { sourcePath: string; date: string };
+		with?: WireItem[];
+	};
 	const inbox = await call('validate', { focus: 'inbox', limit: 20 });
-	const wire = inbox.sc as { total: number; items: { key?: string }[] };
-	const now = open.items.filter((i) => i.kind !== 'coming');
+	const wire = inbox.sc as { total: number; items: WireItem[] };
+	const flat = (items: WireItem[]): string[] =>
+		items.flatMap((i) => [
+			i.key ?? `${i.followUp!.sourcePath}@${i.followUp!.date}`,
+			...flat(i.with ?? [])
+		]);
+	const scriptList = open.items
+		.filter((i) => i.kind !== 'structure')
+		.map((i) => i.key ?? `${i.path}@${i.date}`);
 	check(
-		'brain.open and the inbox list the same items in the same order',
-		now.length === wire.total && wire.items.every((i, n) => i.key === now[n].key),
-		JSON.stringify([wire, now])
+		'brain.open and the inbox list the same items, most urgent first',
+		wire.total === wire.items.length &&
+			scriptList.length > 0 &&
+			scriptList[0] === flat(wire.items)[0] &&
+			[...scriptList].sort().join() === flat(wire.items).sort().join(),
+		JSON.stringify([wire, scriptList])
 	);
 	// A conflict finding is for editors, so a viewer's script must not see it.
 	const shas = await (await getContext()).index.pageShas();
@@ -3217,6 +3234,115 @@ try {
 				weekly.text
 			);
 			callerRole = 'owner';
+		}
+		{
+			// A follow-up on a project page, a meeting and a record that name only the customer.
+			const due = inDays(-7);
+			const table = 'wiki/records/touches';
+			const day = inDays(-3);
+			const seed: Record<string, unknown>[] = [
+				{ path: 'wiki/since/globex.md', title: 'Globex', type: 'Customer', content: 'A customer.' },
+				{ path: 'wiki/since/initech.md', title: 'Initech', type: 'Customer', content: 'Other.' },
+				{
+					path: 'wiki/since/rollout.md',
+					title: 'Globex rollout',
+					type: 'Project',
+					content: 'For [[Globex]].',
+					fields: {
+						next_step: 'Prepare the steering readout',
+						next_step_due: due,
+						outcome: 'Interim: pilot accepted'
+					}
+				},
+				{
+					path: 'wiki/since/terms.md',
+					title: 'Globex terms',
+					type: 'Decision',
+					content: 'For [[Globex]].',
+					fields: { check_at: due, expected: 'Signed' }
+				},
+				{
+					path: `wiki/since/${day}-steering.md`,
+					type: 'Meeting',
+					content: '# Steering\n\nReadout presented to [[Globex]].'
+				},
+				{
+					path: `wiki/since/${inDays(-30)}-kickoff.md`,
+					type: 'Meeting',
+					content: '# Kickoff\n\nBefore the date, [[Globex]].'
+				},
+				{
+					path: `wiki/since/${day}-other.md`,
+					type: 'Meeting',
+					content: '# Other\n\nAbout [[Initech]].'
+				},
+				{
+					path: table + '.md',
+					content:
+						'---\ntype: Record Table\n---\n# Schema\n```okf-table\nfield: occurred_at (date, required)\n```'
+				},
+				{
+					path: `${table}/${day.slice(0, 7)}.md`,
+					content:
+						`## call:1\n\n- occurred_at: ${day}\n- subject: [[Globex]]\n- gist: Steering group met\n- outcome: Approved\n\n` +
+						`## call:2\n\n- occurred_at: ${day}\n- subject: [[Initech]]\n- gist: Unrelated call`
+				}
+			];
+			for (const args of seed) {
+				const saved = await call('write_page', args);
+				check('seed ' + args.path, !saved.isError, saved.text);
+			}
+			const key = `follow-up:wiki/since/rollout.md@${due}#next_step_due`;
+			const list = async () => call('validate', { focus: 'inbox', kind: 'due', limit: 20 });
+			let listed = await list();
+			check(
+				'an interim outcome leaves the next step in the list, with a key that opens it',
+				listed.text.includes(`[${key}]`) && listed.text.includes('expand it by key'),
+				listed.text
+			);
+			const before = await headSha();
+			const opened = await call('validate', { focus: 'inbox', finding: key });
+			check(
+				'opening it quotes the meeting and the record on the shared customer, and nothing else',
+				!opened.isError &&
+					[
+						'Readout presented to',
+						'Steering group met Outcome: Approved',
+						'through wiki/since/globex.md',
+						'done, moved to a new date, or no longer relevant?'
+					].every((t) => opened.text.includes(t)) &&
+					!['kickoff', 'other.md', 'Unrelated call'].some((t) => opened.text.includes(t)) &&
+					before === (await headSha()),
+				opened.text
+			);
+			const check1 = await call('validate', {
+				focus: 'inbox',
+				finding: `prediction-due:wiki/since/terms.md@${due}`
+			});
+			check(
+				'an overdue check opens the same way and is done by recording its outcome',
+				check1.text.includes('Steering group met') &&
+					check1.text.includes('"outcome":"<what happened>"') &&
+					check1.text.includes('"action":"dismiss"'),
+				check1.text
+			);
+			const refused = await call('resolve', {
+				decisions: [{ finding: key, action: 'dismiss', why: 'x' }]
+			});
+			check(
+				'resolve refuses a follow-up and says where it is answered',
+				refused.isError && refused.text.includes('write_page'),
+				refused.text
+			);
+			const offered = /^Done: write_page (\{.*?\}\})/m.exec(opened.text)?.[1] ?? '{}';
+			const done = await call('write_page', JSON.parse(offered));
+			listed = await list();
+			check(
+				'the write it offers for done settles the follow-up',
+				!done.isError && !listed.text.includes('wiki/since/rollout.md'),
+				done.text + listed.text
+			);
+			for (const { path } of seed) await call('delete_page', { path });
 		}
 		{
 			const path = 'wiki/open-questions.md';

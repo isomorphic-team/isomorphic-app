@@ -2,7 +2,7 @@
 // runScript over a real Worker Loader binding, against a `brain` over pages the test
 // posts, so what crosses into the sandbox and back is what crosses in production.
 //
-//   POST /run { code, pages, maxCalls?, wallMs?, settleMs? } -> ScriptResult
+//   POST /run { code, pages, scope?, maxCalls?, wallMs?, settleMs? } -> ScriptResult
 
 import { runScript, type BrainApi, type ScriptLoader } from '../../src/lib/code-mode.ts';
 
@@ -86,15 +86,21 @@ function pagesApi(pages: Page[]): BrainApi {
 export default {
 	async fetch(request: Request, env: Env): Promise<Response> {
 		if (request.method !== 'POST') return new Response('ok');
-		const { code, pages, maxCalls, wallMs, settleMs } = (await request.json()) as {
+		const { code, pages, scope, maxCalls, wallMs, settleMs } = (await request.json()) as {
 			code: string;
+			scope?: string;
 			pages: Page[];
 			maxCalls?: number;
 			wallMs?: number;
 			settleMs?: number;
 		};
 		return Response.json(
-			await runScript(env.LOADER, code, pagesApi(pages), { maxCalls, wallMs, settleMs })
+			await runScript(env.LOADER, code, pagesApi(pages), {
+				scope: scope ?? 'test',
+				maxCalls,
+				wallMs,
+				settleMs
+			})
 		);
 	}
 };
