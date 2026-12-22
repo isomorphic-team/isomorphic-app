@@ -18,6 +18,7 @@
 // preserved and merged.
 
 import {
+	datedItemOf,
 	inboxKinds,
 	organizationInbox,
 	readInboxes,
@@ -71,6 +72,7 @@ import { isMediaPath, mediaTypeOf } from '../lib/media.ts';
 import { draftCount, draftSummary } from '../lib/pending-records.ts';
 import { recordSearch, searchRecords } from './record-search.ts';
 import { INBOX_DAYS_AHEAD } from '../lib/dated-items.ts';
+import { sinceDue } from '../lib/since-due.ts';
 import { reconsiderations, reconsiderReport } from '../lib/reconsider.ts';
 import { ownershipReport } from './ownership-report.ts';
 import {
@@ -1113,6 +1115,7 @@ async function linksBetweenBrains(
 	}
 }
 
+const MAX_DAYS_AHEAD = 366;
 const NO_CALLER =
 	'This connection does not say who is asking. Pass owner with the name the pages use.';
 
@@ -1580,7 +1583,7 @@ export function registerLibrarianTools(
 		{
 			...toolAnnotations('Check the brain for problems', 'read'),
 			description:
-				'`validate` checks a brain. For “what needs attention?” start with focus "inbox". It lists dated work first (overdue, the next 7 days, then later), then what needs a decision, and counts tidying (kind "structure" lists it). Scan one line per item, use the returned Next arguments to continue, or pass finding with a single key to see evidence before acting. For “what do I owe?” or “get me ready for the week” pass scope "org": one list over every brain they can open, each item naming its brain. Add owner "me" for only their own items. Use resolve for a deliberate decision on a keyed finding. For an inline follow-up, confirm and update or clear its date on the existing page. Refresh after changes. Omit focus for a full audit including broken links, custom tools and check coverage. Broken links must be fixed and cannot be dismissed. For follow-ups and commitments use focus "due". To recognize custom date fields, admins can use configure_brain follow_ups. Ask before moving dates or recording outcomes. Questions live on wiki/open-questions.md. Answer there by checking the box or striking through and linking the answer. To verify who owns a subject use focus "ownership" across accessible brains in the selected organization.',
+				'`validate` checks a brain. For “what needs attention?” start with focus "inbox". It lists dated work first (overdue, the next 7 days, then later), then what needs a decision, and counts tidying (kind "structure" lists it). Scan one line per item, use the returned Next arguments to continue, or pass finding with a single key to see evidence before acting. Expand an overdue item before asking about it: the reply shows what linked pages and records say happened since, and the write for each answer (done, moved, no longer relevant). For “what do I owe?” or “get me ready for the week” pass scope "org": one list over every brain they can open, each item naming its brain. Add owner "me" for only their own items. Use resolve for a deliberate decision on a keyed finding. For an inline follow-up, confirm and update or clear its date on the existing page. Refresh after changes. Omit focus for a full audit including broken links, custom tools and check coverage. Broken links must be fixed and cannot be dismissed. For follow-ups and commitments use focus "due". To recognize custom date fields, admins can use configure_brain follow_ups. Ask before moving dates or recording outcomes. Questions live on wiki/open-questions.md. Answer there by checking the box or striking through and linking the answer. To verify who owns a subject use focus "ownership" across accessible brains in the selected organization.',
 			inputSchema: z.object({
 				brain: brainArg,
 				scope: z
@@ -1613,7 +1616,9 @@ export function registerLibrarianTools(
 					.string()
 					.min(1)
 					.optional()
-					.describe('With inbox, expand one current key without brackets. Omit paging and kind.'),
+					.describe(
+						'With inbox, expand one current key without its outer brackets. An overdue date also shows what linked pages record since it. Omit paging and kind.'
+					),
 				owner: z
 					.string()
 					.trim()
@@ -1627,7 +1632,7 @@ export function registerLibrarianTools(
 					.number()
 					.int()
 					.min(1)
-					.max(366)
+					.max(MAX_DAYS_AHEAD)
 					.optional()
 					.describe(
 						`With inbox, how many days ahead to list dates. Default ${INBOX_DAYS_AHEAD}. Includes any date field still ahead, such as a renewal or a meeting.`
@@ -1732,16 +1737,26 @@ export function registerLibrarianTools(
 			}
 			const ctx = await getContext({ brain, exact: !!after });
 			if (mine && !ctx.author) return fail(NO_CALLER);
-			if (focus === 'inbox')
-				return reviewInbox(await loadInbox(ctx, deps, days), {
+			if (focus === 'inbox') {
+				// An item is opened by key, whatever window the list it came from had.
+				const inbox = await loadInbox(ctx, deps, finding ? MAX_DAYS_AHEAD : days);
+				const item = finding ? datedItemOf(inbox.open, finding) : undefined;
+				const today = todayIso();
+				const since =
+					item && item.date <= today
+						? await sinceDue(ctx.index, await ctx.index.graph(ctx.config), ctx.config, item, today)
+						: undefined;
+				return reviewInbox(inbox, {
 					brain: ctx.activeBrain.id,
 					kind,
 					days,
 					...ownerNames(ctx),
 					limit,
 					after,
-					finding
+					finding,
+					since: since && { ...since, partial: since.partial || !!inbox.recordsPending }
 				});
+			}
 			const {
 				store,
 				locator,

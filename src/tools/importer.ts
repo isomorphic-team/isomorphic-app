@@ -447,6 +447,10 @@ export function registerImportTools(
 			const expanded = await expandClusterDecisions(requested, () => readFindings(db, brainId));
 			if (typeof expanded === 'string') return fail(expanded);
 			const allDecisions = expanded;
+			if (allDecisions.some((d) => d.finding.startsWith('follow-up:')))
+				return fail(
+					'A follow-up is a date on its page, not a finding. Change or clear that field with write_page.'
+				);
 
 			const importDecisions = allDecisions.filter((d) => isImportKey(d.finding));
 			const reviewDecisions = allDecisions.filter((d) => !isImportKey(d.finding));

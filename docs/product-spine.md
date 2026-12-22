@@ -247,7 +247,9 @@ person's items, and `"me"` is the person signed in. A decision and the customer 
 it is linked with are one item when both have dates. Use
 `{"focus":"inbox","kind":"conflict"}` to narrow the list. Follow the returned
 `Next` arguments to continue in the same brain. Expand a single item with
-`{"focus":"inbox","brain":"<handle>","finding":"<key>"}`. Read its sources before
+`{"focus":"inbox","brain":"<handle>","finding":"<key>"}`. An overdue date
+opens with what linked pages and records say happened since, and the write for each answer: done,
+moved, or no longer relevant. Read its sources before
 acting and use the same key with `resolve` for a deliberate dismissal. Restart
 after changes because each page reflects the current open list.
 

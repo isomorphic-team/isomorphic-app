@@ -120,6 +120,45 @@ export async function observationRows(db: D1Database, brain: string, target: str
 	return rows.results;
 }
 
+// The dated rows of the given monthly files, newest first, each with the links in it.
+const MAX_LINKED_RECORDS = 200;
+export async function linkedRecords(
+	db: D1Database,
+	brain: string,
+	paths: string[],
+	start: string,
+	end: string
+) {
+	if (!paths.length) return { rows: [], partial: false };
+	const { results } = await db
+		.prepare(
+			`SELECT r.path, r.record_key AS key, r.occurred_at AS date, r.fields, substr(r.prose,1,320) prose,
+        (SELECT json_group_array(json_object('kind',l.kind,'target',l.raw_target))
+         FROM brain_record_links l
+         WHERE l.brain_id=r.brain_id AND l.path=r.path AND l.ordinal=r.ordinal) links
+        ${eligible} AND r.path IN (SELECT value FROM json_each(?4))
+        AND length(r.fields)<=4096 AND NOT ${conflict}
+        ORDER BY r.occurred_at DESC, r.path, r.ordinal LIMIT ${MAX_LINKED_RECORDS + 1}`
+		)
+		.bind(brain, start, end, JSON.stringify(paths))
+		.all<{
+			path: string;
+			key: string;
+			date: string;
+			fields: string;
+			prose: string;
+			links: string;
+		}>();
+	return {
+		rows: results.slice(0, MAX_LINKED_RECORDS).map((r) => ({
+			...r,
+			fields: JSON.parse(r.fields) as Record<string, string>,
+			links: JSON.parse(r.links) as { kind: 'md' | 'wiki'; target: string }[]
+		})),
+		partial: results.length > MAX_LINKED_RECORDS
+	};
+}
+
 // Bound the scan by the date index and the payload by candidate count. The
 // exact path join excludes deleted targets and links by title or alias.
 export async function challengeRows(db: D1Database, brain: string, start: string, end: string) {

@@ -2993,6 +2993,115 @@ try {
 			callerRole = 'owner';
 		}
 		{
+			// A follow-up on a project page, a meeting and a record that name only the customer.
+			const due = inDays(-7);
+			const table = 'wiki/records/touches';
+			const day = inDays(-3);
+			const seed: Record<string, unknown>[] = [
+				{ path: 'wiki/since/globex.md', title: 'Globex', type: 'Customer', content: 'A customer.' },
+				{ path: 'wiki/since/initech.md', title: 'Initech', type: 'Customer', content: 'Other.' },
+				{
+					path: 'wiki/since/rollout.md',
+					title: 'Globex rollout',
+					type: 'Project',
+					content: 'For [[Globex]].',
+					fields: {
+						next_step: 'Prepare the steering readout',
+						next_step_due: due,
+						outcome: 'Interim: pilot accepted'
+					}
+				},
+				{
+					path: 'wiki/since/terms.md',
+					title: 'Globex terms',
+					type: 'Decision',
+					content: 'For [[Globex]].',
+					fields: { check_at: due, expected: 'Signed' }
+				},
+				{
+					path: `wiki/since/${day}-steering.md`,
+					type: 'Meeting',
+					content: '# Steering\n\nReadout presented to [[Globex]].'
+				},
+				{
+					path: `wiki/since/${inDays(-30)}-kickoff.md`,
+					type: 'Meeting',
+					content: '# Kickoff\n\nBefore the date, [[Globex]].'
+				},
+				{
+					path: `wiki/since/${day}-other.md`,
+					type: 'Meeting',
+					content: '# Other\n\nAbout [[Initech]].'
+				},
+				{
+					path: table + '.md',
+					content:
+						'---\ntype: Record Table\n---\n# Schema\n```okf-table\nfield: occurred_at (date, required)\n```'
+				},
+				{
+					path: `${table}/${day.slice(0, 7)}.md`,
+					content:
+						`## call:1\n\n- occurred_at: ${day}\n- subject: [[Globex]]\n- gist: Steering group met\n- outcome: Approved\n\n` +
+						`## call:2\n\n- occurred_at: ${day}\n- subject: [[Initech]]\n- gist: Unrelated call`
+				}
+			];
+			for (const args of seed) {
+				const saved = await call('write_page', args);
+				check('seed ' + args.path, !saved.isError, saved.text);
+			}
+			const key = `follow-up:wiki/since/rollout.md@${due}#next_step_due`;
+			const list = async () => call('validate', { focus: 'inbox', kind: 'due', limit: 20 });
+			let listed = await list();
+			check(
+				'an interim outcome leaves the next step in the list, with a key that opens it',
+				listed.text.includes(`[${key}]`) && listed.text.includes('expand it by key'),
+				listed.text
+			);
+			const before = await headSha();
+			const opened = await call('validate', { focus: 'inbox', finding: key });
+			check(
+				'opening it quotes the meeting and the record on the shared customer, and nothing else',
+				!opened.isError &&
+					[
+						'Readout presented to',
+						'Steering group met Outcome: Approved',
+						'through wiki/since/globex.md',
+						'done, moved to a new date, or no longer relevant?'
+					].every((t) => opened.text.includes(t)) &&
+					!['kickoff', 'other.md', 'Unrelated call'].some((t) => opened.text.includes(t)) &&
+					before === (await headSha()),
+				opened.text
+			);
+			const check1 = await call('validate', {
+				focus: 'inbox',
+				finding: `prediction-due:wiki/since/terms.md@${due}`
+			});
+			check(
+				'an overdue check opens the same way and is done by recording its outcome',
+				check1.text.includes('Steering group met') &&
+					check1.text.includes('"outcome":"<what happened>"') &&
+					check1.text.includes('"action":"dismiss"'),
+				check1.text
+			);
+			const refused = await call('resolve', {
+				decisions: [{ finding: key, action: 'dismiss', why: 'x' }]
+			});
+			check(
+				'resolve refuses a follow-up and says where it is answered',
+				refused.isError && refused.text.includes('write_page'),
+				refused.text
+			);
+			const offered = /^Done: write_page (\{.*?\}\})/m.exec(opened.text)?.[1] ?? '{}';
+			const done = await call('write_page', JSON.parse(offered));
+			listed = await list();
+			check(
+				'the write it offers for done settles the follow-up',
+				!done.isError && !listed.text.includes('wiki/since/rollout.md'),
+				done.text + listed.text
+			);
+			for (const { path } of seed) await call('delete_page', { path });
+		}
+		{
 			const path = 'wiki/open-questions.md';
 			const question = 'Which decision sets the renewal date?';
 			const saved = await call('write_page', {
