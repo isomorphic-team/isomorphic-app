@@ -1595,11 +1595,23 @@ console.log('\nfolder-note advisory: a note-less folder holding its own overview
 				other({ next_step_due: ['2026-11-20'], [k]: [v] }).length === 0
 			);
 		check(
-			'other due: an open stage, an outcome or an import skips nothing but the last two',
+			'other due: only an import skips the page, not an open stage or an outcome',
 			other({ next_step_due: ['2026-11-20'], stage: ['negotiation'] }).length === 1 &&
-				other({ next_step_due: ['2026-11-20'], outcome: ['signed'] }).length === 0 &&
+				other({ next_step_due: ['2026-11-20'], outcome: ['signed'] }).length === 1 &&
 				other({ next_step_due: ['2026-11-20'], source_key: ['crm-1'] }).length === 0 &&
 				other({ next_step_due: ['2026-11-20'], source_keys: ['crm-1'] }).length === 0
+		);
+		check(
+			'other due: an outcome answers check_at, so a separate due stays; alone, due is answered',
+			other({ check_at: ['2026-11-01'], due: ['2026-11-20'], outcome: ['held'] }).length === 1 &&
+				other({ check_at: ['2026-11-01'], due: ['2026-11-20'] }).length === 0 &&
+				other({ due: ['2026-11-20'], outcome: ['held'] }).length === 0 &&
+				other({
+					check_at: ['2026-11-01'],
+					due: ['2026-11-20'],
+					outcome: ['held'],
+					status: ['done']
+				}).length === 0
 		);
 		check(
 			'other due: two keys on a page are two lines',

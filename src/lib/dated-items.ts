@@ -30,6 +30,8 @@ export interface DatedItem {
 	/** What is to be done, when the page says. */
 	action?: string;
 	expected?: string;
+	/** Another field holding the same deadline, written together with this one. */
+	mirror?: string;
 	/** The `prediction-due` key `resolve` takes, on a check whose date has come. */
 	key?: string;
 	/** The dated page this commitment belongs to, when it links to exactly one. */
@@ -53,7 +55,7 @@ const PAGE_DATE_KEYS = new Set([
 /**
  * The dates open on concept pages up to `ahead` days after `today`, unordered:
  * - a check (`check_at`, else `due`) with no `outcome`, past or ahead;
- * - a deadline-named or configured follow-up field, past or ahead;
+ * - a deadline-named or configured follow-up field, past or ahead, also beside an `outcome`;
  * - any other field holding a date still ahead (`renewal`, `option_ends`, `meeting`). Such a
  *   field is read forward only: once its date has passed it is history, not something owed.
  *   A `won` page keeps these, since a signed customer still renews.
@@ -74,7 +76,9 @@ export function datedItems(
 		const get = (k: string) => fields.get(k);
 		const has = (k: string) => (get(k) ?? []).some((v) => v.trim() !== '');
 		const before = out.length;
-		const add = (item: Pick<DatedItem, 'field' | 'date' | 'action' | 'expected' | 'key'>) => {
+		const add = (
+			item: Pick<DatedItem, 'field' | 'date' | 'action' | 'expected' | 'mirror' | 'key'>
+		) => {
 			if (daysBetween(today, item.date) > ahead) return;
 			out.push({
 				path: p.path,
@@ -95,10 +99,16 @@ export function datedItems(
 			});
 		if (has(SOURCE_KEY_FIELD) || has(SOURCE_KEYS_FIELD)) continue;
 		const steps = inlineDates(fields, rules);
-		if (!has('outcome') && !hasClosedValue(get)) {
+		if (!hasClosedValue(get)) {
 			const mirror = mirroredDue(fields);
 			for (const { key, date, action } of steps)
-				add({ field: key, date, action: mirror === key ? `${action} (also in \`due\`)` : action });
+				add({
+					field: key,
+					date,
+					...(mirror === key
+						? { action: `${action} (also in \`due\`)`, mirror: 'due' }
+						: { action })
+				});
 		}
 		if (!hasClosedValue(get, ['won'])) {
 			const read = new Set(['check_at', 'due', ...steps.map((s) => s.key)]);

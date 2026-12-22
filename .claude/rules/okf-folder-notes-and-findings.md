@@ -1,6 +1,6 @@
 ---
 paths:
-  - "src/lib/{advisories,dated-items,findings,consolidate,probe,wiki,view-directives,server-instructions,review-checks}.ts"
+  - "src/lib/{advisories,dated-items,since-due,findings,consolidate,probe,wiki,view-directives,server-instructions,review-checks}.ts"
   - "src/tools/{librarian,importer,review-inbox}.ts"
   - "brain-template/**"
   - "app/core/util.ts"
@@ -99,7 +99,15 @@ not from the capped lines of the due area:
 - A deadline-named or configured field is listed past or ahead. **Any other field holding a
   date is listed while the date is ahead** (`renewal`, `option_ends`), so a brain declares
   nothing for it, and never once it has passed, because it is then history.
-- A date that is not a `prediction-due` finding has no key to dismiss, only a cursor.
+- A date that is not a `prediction-due` finding has a `follow-up:` key that opens it and
+  pages past it. `resolve` refuses that key, because the date is changed on its page.
+- **An `outcome` answers one date**, the check (`check_at`, else `due`; `openCheck`). A page's
+  other deadline fields stay listed until the page's own status is closed or they are cleared.
+- **Opening an overdue date shows what is recorded since it** (`sinceDue`,
+  `src/lib/since-due.ts`): dated pages and records linked with its page, or with a page it is
+  linked with, up to `MAX_SINCE`. It matches on links and dates, never on wording, and closes
+  nothing: the reply asks one question and gives the write for each answer (`settleCalls`).
+  It reads only that brain. The list itself does not look this up.
 - A page's dates are one item, and a Decision or Commitment joins the one dated page it is
   linked with (`under`). With two candidates it joins neither.
 - `owner` filters by the page's `owner` (`ownerMatches`). `"me"` is the signed-in person and is
@@ -174,8 +182,8 @@ are in the list, with keys.
   There is no dismissal key.
 - **`otherDueLines`** (`advisories.ts`, pure) lists, unkeyed and after the due block, the dates
   kept under any other deadline-named key (`DUE_KEY` in `view-directives.ts`: a key ending in
-  `_due`, `-due`, `_due_date` or `-due-date`, shared with the `display` rendering; never `check_at` or a `FOLLOW_UP_DATE_KEYS` key) that are today, past or
-  within `COMING_DUE_DAYS`, on a concept page with no `outcome`, `source_key` or closed value.
+  `_due`, `-due`, `_due_date` or `-due-date`, shared with the `display` rendering; never `check_at`, nor `due` unless an `outcome` answered a separate `check_at`) that are today, past or
+  within `COMING_DUE_DAYS`, on a concept page with no `source_key` or closed value.
   Next days first, then the most recently passed; `MAX_OTHER_DUE_LINES` (40), then a tail line
   counting the rest, which are further from today. Each line is label, key, date and when; the
   header (`otherDueBlock`) states once how to move a date (read the page first, ask the person what comes next if its next step is past), how to remove one with `{key: null}`, and to ask the person first. Not a finding: these dates recur, so an outcome does not fit. Both

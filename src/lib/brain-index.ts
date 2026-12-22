@@ -30,6 +30,7 @@ import {
 	challengeRows,
 	hasObservation,
 	observationRows,
+	linkedRecords,
 	recordIdentities,
 	recordWindow,
 	queryRecords,
@@ -1171,6 +1172,7 @@ export interface BrainIndex {
 	queryRecords(query: RecordQuery, multi: ReadonlySet<string>): ReturnType<typeof queryRecords>;
 	recordIdentities(table: string, keys: string[]): ReturnType<typeof recordIdentities>;
 	recordWindow(start: string, end: string, limit: number): ReturnType<typeof recordWindow>;
+	linkedRecords(paths: string[], start: string, end: string): ReturnType<typeof linkedRecords>;
 	listPages(): Promise<{ path: string; title: string }[]>;
 	/** Each page's git blob sha, as indexed. */
 	pageShas(): Promise<Map<string, string>>;
@@ -1242,6 +1244,7 @@ export const d1Index =
 		queryRecords: (query, multi) => queryRecords(db, brainId, query, multi),
 		recordIdentities: (table, keys) => recordIdentities(db, brainId, table, keys),
 		recordWindow: (start, end, limit) => recordWindow(db, brainId, start, end, limit),
+		linkedRecords: (paths, start, end) => linkedRecords(db, brainId, paths, start, end),
 		listPages: () => listIndexedPages(db, brainId),
 		pageShas: () => readPageShas(db, brainId),
 		pageContents: (paths, maxBytes) => loadPageContents(db, brainId, paths, maxBytes),

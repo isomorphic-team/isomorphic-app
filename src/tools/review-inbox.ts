@@ -1,9 +1,10 @@
 // A page of live, individually actionable findings. Only accept keys from
 // the caller's freshly filtered report, including when expanding one item.
-import { daysBetween, ownerMatches } from '../lib/dated-items.ts';
+import { daysBetween, ownerMatches, type DatedItem } from '../lib/dated-items.ts';
 import { isCommitmentKey, isImportKey, type Finding } from '../lib/findings.ts';
 import type { OpenFindings } from '../lib/open-findings.ts';
 import { isPolicyKey } from '../lib/review-queue.ts';
+import { settleCalls, settleLines, type Since } from '../lib/since-due.ts';
 import { todayIso } from '../lib/wiki.ts';
 import { fail, ok } from './shared.ts';
 
@@ -63,7 +64,9 @@ interface Entry {
 	owners: string[];
 	/** Entries with one group are one item: a page's dates, and the decisions about it. */
 	group: string;
-	/** Set on a date that is not a finding, so its key is a cursor and never for `resolve`. */
+	/** The date behind the entry, when it is one. */
+	item?: DatedItem;
+	/** Set on a date that is not a finding: its key opens it and is never for `resolve`. */
 	reminder?: Reminder;
 }
 
@@ -107,7 +110,7 @@ function rankedItems(open: OpenFindings): Entry[] {
 		const f = item.key
 			? { ...findings.get(item.key)!, summary }
 			: {
-					key: 'follow-up:' + JSON.stringify([date, sourcePath, field]),
+					key: `follow-up:${sourcePath}@${date}#${field}`,
 					sourcePath,
 					weight: 3,
 					headline: summary,
@@ -119,6 +122,7 @@ function rankedItems(open: OpenFindings): Entry[] {
 			kind: 'due',
 			section: days < 0 ? 'overdue' : days <= WEEK ? 'week' : 'later',
 			date,
+			item,
 			owners: item.owners,
 			group: 'page:' + (item.under ?? sourcePath),
 			...(item.key ? {} : { reminder: { sourcePath, field, date } })
@@ -232,12 +236,20 @@ const itemOf = ({ f, kind, date, section, reminder }: Entry) => ({
 	kind,
 	summary: summary(f),
 	...(date ? { date, when: section } : {}),
-	...(reminder ? { followUp: reminder } : { key: f.key })
+	...(reminder ? { followUp: { ...reminder, open: f.key } } : { key: f.key })
 });
 const groupItem = ([lead, ...rest]: readonly Entry[]) => ({
 	...itemOf(lead),
 	...(rest.length ? { with: rest.map(itemOf) } : {})
 });
+
+const OPEN_NOTE =
+	'Before asking about an overdue item, expand it by key: it shows what linked pages record since, and how to write the answer.';
+const isOverdue = (e: Entry) => e.section === 'overdue';
+
+/** The dated item an inbox key opens, if it is one. */
+export const datedItemOf = (open: OpenFindings, key: string): DatedItem | undefined =>
+	rankedItems(open).find((e) => e.f.key === key)?.item;
 
 export function reviewInbox(
 	inbox: InboxCounts & { open: OpenFindings },
@@ -246,22 +258,30 @@ export function reviewInbox(
 		limit?: number;
 		after?: string;
 		finding?: string;
+		/** What linked pages record since the date of the `finding` being opened. */
+		since?: Since;
 	}
 ) {
-	const { brain, kind, owner, days, limit = 8, after, finding } = args;
+	const { brain, kind, owner, days, limit = 8, after, finding, since } = args;
 	const { open } = inbox;
 	const ranked = rankedItems(open);
 	const warnings = inboxWarnings(open, inbox);
 	if (finding) {
-		const item = ranked.find((e) => e.f.key === finding && !e.reminder)?.f;
+		const entry = ranked.find((e) => e.f.key === finding);
+		const item = entry?.f;
 		if (!item) return fail('This finding is no longer open or visible. Refresh the inbox.');
-		return ok([`[${item.key}] ${brain}`, item.headline, ...warnings].join('\n'), {
+		const dated = entry.item;
+		const lines = dated
+			? [item.summary ?? item.headline, ...settleLines(dated, brain, since)]
+			: [item.headline];
+		return ok([`[${item.key}] ${brain}`, ...lines, ...warnings].join('\n'), {
 			brain,
 			key: item.key,
 			kind: kindOf(item.key),
 			headline: item.headline,
 			sourcePath: item.sourcePath,
 			check: item.check,
+			...(dated ? { since, answers: settleCalls(dated, brain) } : {}),
 			warnings
 		});
 	}
@@ -298,10 +318,11 @@ export function reviewInbox(
 		!kind && !owner && countsText(counts),
 		...sectionLines(page, days, (e) =>
 			e.reminder
-				? 'Follow-up · ' + summary(e.f)
+				? `${isOverdue(e) ? `[${e.f.key}] ` : ''}Follow-up · ${summary(e.f)}`
 				: `[${e.f.key}] ${kind ? '' : e.kind + ' · '}${summary(e.f)}`
 		),
 		next && 'Next: ' + JSON.stringify(next),
+		page.flat().some(isOverdue) && OPEN_NOTE,
 		unownedText(unowned),
 		!kind && !after && related.join(' · '),
 		!kind && !after && !!counts.structure && TIDYING_NOTE,
@@ -497,7 +518,7 @@ export function organizationInbox(
 				holder && `${holder} declares it owns the subject of its page`
 			].filter(Boolean);
 			return (
-				(e.reminder ? 'Follow-up' : `[${e.f.key}]`) +
+				(e.reminder && !isOverdue(e) ? 'Follow-up' : `[${e.f.key}]`) +
 				` ${e.inbox.handle} · ${kind ? '' : e.kind + ' · '}${summary(e.f)}` +
 				(tail.length ? ` (${tail.join('; ')})` : '')
 			);
@@ -509,6 +530,7 @@ export function organizationInbox(
 		unread.length > 0 &&
 			`Not read this time, so this list is incomplete: ${unread.join(', ')}. Repeat the call to include them.`,
 		...(after ? [] : ['By brain:', ...perBrain]),
+		!after && page.flat().some(isOverdue) && OPEN_NOTE,
 		!after &&
 			items.length > 0 &&
 			'To expand or resolve an item, pass its brain and key, without scope.',

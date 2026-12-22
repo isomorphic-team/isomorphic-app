@@ -815,11 +815,14 @@ function capLines<T extends { path: string; key: string; date: string }>(
 
 // Routine next steps belong to the page that carries them. Keep the date
 // field so rescheduling can update that exact field without closing the page.
+// `due` is one of them once an `outcome` has answered a separate `check_at`.
 export function inlineDates(fields: PageFields, rules: FollowUpField[] = []) {
 	const dates = [];
+	const answered =
+		!!fields.get('outcome')?.some((v) => v.trim()) && !!fields.get('check_at')?.some(datePart);
 	for (const key of fields.keys()) {
 		const rule = rules.find((r) => r.date === key);
-		if (!rule && (!DUE_KEY.test(key) || FOLLOW_UP_DATE_KEYS.includes(key))) continue;
+		if (!rule && (FOLLOW_UP_DATE_KEYS.includes(key) ? !answered : !DUE_KEY.test(key))) continue;
 		const date = fields
 			.get(key)
 			?.map(datePart)
@@ -846,7 +849,8 @@ export const MAX_OTHER_DUE_LINES = 40;
 // A page's dates in deadline-named fields (`next_step_due`, `follow_up_due_date`: keys matching DUE_KEY, ending in `_due`, `-due`, `_due_date` or `-due-date`)
 // other than the follow-up keys, `check_at` and `due`, which the due block reads. Listed for a
 // date that is today or past, or within COMING_DUE_DAYS, on a concept page that is not
-// imported, has no `outcome` and has no closed `status`, `state` or `stage`. Not a finding:
+// imported and has no closed `status`, `state` or `stage`. An `outcome` answers the check date
+// only (`openCheck`), so it hides none of these. Not a finding:
 // no key, nothing to dismiss, and these dates recur, so an outcome does not fit. The next
 // days first, then the most recently passed, so the stalest fall into the count. A page and
 // key are never in this list and the due block.
@@ -871,8 +875,7 @@ export function otherDueLines(
 		if (!fields) continue;
 		const get = (k: string) => fields.get(k);
 		const has = (k: string) => (get(k) ?? []).some((v) => v.trim() !== '');
-		if (has('outcome') || has(SOURCE_KEY_FIELD) || has(SOURCE_KEYS_FIELD) || hasClosedValue(get))
-			continue;
+		if (has(SOURCE_KEY_FIELD) || has(SOURCE_KEYS_FIELD) || hasClosedValue(get)) continue;
 		const mirror = mirroredDue(fields);
 		for (const { key, date, action } of inlineDates(fields, rules)) {
 			const days = Math.round(dayNumber(date) - t);

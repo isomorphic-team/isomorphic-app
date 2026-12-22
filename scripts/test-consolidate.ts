@@ -81,6 +81,7 @@ import {
 } from '../src/lib/review-checks.ts';
 import { savePass } from '../src/lib/brain-pass.ts';
 import { datedItems, ownerMatches } from '../src/lib/dated-items.ts';
+import { settleCalls } from '../src/lib/since-due.ts';
 import { todayIso } from '../src/lib/wiki.ts';
 import {
 	organizationInbox,
@@ -1877,6 +1878,17 @@ console.log('\nreview_brain: what may run, and what validate says about the cont
 		fieldsOf({ stage: 'Won', renewal: day(5), next_step_due: day(2) }) === 'renewal' &&
 			fieldsOf({ stage: 'lost', renewal: day(5) }) === '' &&
 			fieldsOf({ source_key: 'x:1', starts: day(5) }) === ''
+	);
+	const [both] = dated({
+		'rollout.md': { type: 'Project', due: day(-2), next_step_due: day(-2), next_step: 'Send it' }
+	});
+	const answers = settleCalls(both, 'h-a');
+	check(
+		'settle: a deadline kept in two fields is cleared or moved in both',
+		[answers.done, answers.moved, answers.dropped].every(
+			(c) => c.includes('"next_step_due":') && c.includes('"due":')
+		),
+		JSON.stringify(answers)
 	);
 	const about = (links: string[][]) =>
 		dated(
